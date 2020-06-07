@@ -6,6 +6,7 @@
 #include <map>
 #include <utility>
 #include <cstdint>
+#include <memory>
 
 namespace splitio {
 
@@ -14,16 +15,22 @@ class TrackProperties;
 class Factory;
 class Client;
 class Manager;
-struct SplitView;
-struct Key;
+class SDKConfig;
+class SplitView;
+class Key;
 
 using TreatmentWithConfig = std::pair<std::string, std::string>;
 
 class Factory
 {
     public:
+        static Factory create(const std::string& apikey, const SDKConfig* cfg);
         Client& client() const;
         Manager& manager() const;
+
+    private:
+        class Impl;
+        std::unique_ptr<Impl> impl_;
 };
 
 class Client
@@ -42,6 +49,15 @@ class Manager
     SplitView split(const std::string& name) const;
     std::vector<SplitView> splits() const;
     std::vector<std::string> split_names() const;
+};
+
+class SDKConfig
+{
+    public:
+        SDKConfig& httpTimeout(int64_t timeout);
+    private:
+        class Impl;
+        std::unique_ptr<Impl> impl_;
 };
 
 struct SplitView

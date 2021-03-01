@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_CLIENT_H
-#define __SPLITIO_CLIENT_H
+#ifndef SPLITIO_CLIENT_H
+#define SPLITIO_CLIENT_H
 
 #include <string>
 #include <vector>
@@ -77,4 +77,4 @@ struct Key
 };    
 
 } // namespace splitio
-#endif // __SPLITIO_CLIENT_H
+#endif // SPLITIO_CLIENT_H

@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_ATTRIBUTES_H
-#define __SPLITIO_ATTRIBUTES_H
+#ifndef SPLITIO_ATTRIBUTES_H
+#define SPLITIO_ATTRIBUTES_H
 
 #include <string>
 #include <map>
@@ -84,4 +84,4 @@ class Attributes
 
 } // namespace splitio
 
-#endif // __SPLITIO_ATTRIBUTES_H
+#endif // SPLITIO_ATTRIBUTES_H

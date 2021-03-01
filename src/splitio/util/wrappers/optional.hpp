@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_WRAPPERS_OPTIONAL_H
-#define __SPLITIO_WRAPPERS_OPTIONAL_H
+#ifndef SPLITIO_WRAPPERS_OPTIONAL_H
+#define SPLITIO_WRAPPERS_OPTIONAL_H
 
 #ifdef USE_BOOST_PRIMITIVES
     #include "boost/optional.hpp"
@@ -46,4 +46,4 @@ namespace wrappers {
 } // namespace util
 } // namespace splitio
 
-#endif // __SPLITIO_WRAPPERS_OPTIONAL_H
+#endif // SPLITIO_WRAPPERS_OPTIONAL_H

@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_H
-#define __SPLITIO_H
+#ifndef SPLITIO_H
+#define SPLITIO_H
 
 #include "splitio/attributes.hpp"
 #include <string>
@@ -16,4 +16,4 @@ class Factory
 
 }
 
-#endif // __SPLITIO_H
+#endif // SPLITIO_H

@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_WRAPPERS_VARIANT_H
-#define __SPLITIO_WRAPPERS_VARIANT_H
+#ifndef SPLITIO_WRAPPERS_VARIANT_H
+#define SPLITIO_WRAPPERS_VARIANT_H
 
 #include "splitio/util/config.hpp"
 
@@ -95,4 +95,4 @@ namespace wrappers {
 } // namespace util
 } // namespace splitio
 
-#endif // __SPLITIO_WRAPPERS_VARIANT_H
+#endif // SPLITIO_WRAPPERS_VARIANT_H

@@ -1,5 +1,5 @@
-#ifndef __SPLITIO_CONFIGURATION_H
-#define __SPLITIO_CONFIGURATION_H
+#ifndef SPLITIO_CONFIGURATION_H
+#define SPLITIO_CONFIGURATION_H
 
 #include<string>
 
@@ -13,6 +13,6 @@ struct Configuration
     ~Configuration() = default;
 };
 
-}
+} // namespace splitio
 
-#endif // __SPLITIO_CONFIGURATION_H
+#endif // SPLITIO_CONFIGURATION_H

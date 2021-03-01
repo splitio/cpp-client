@@ -1,7 +1,7 @@
-set(SPLITIO_SOURCES
-    splitio/attributes.cpp)
-
-add_library(splitio ${SPLITIO_SOURCES})
+add_library(splitio 
+    splitio/attributes.cpp
+    splitio/client.cpp
+    splitio/csplitio.cpp)
 
 target_include_directories(splitio
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

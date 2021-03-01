@@ -1,87 +1,83 @@
-#ifndef SPLITIO_ATTRIBUTES_H
-#define SPLITIO_ATTRIBUTES_H
+#ifndef SPLITIO_ATTRIBUTES_HPP
+#define SPLITIO_ATTRIBUTES_HPP
 
+#include "splitio/util/backports/any.hpp"
+#include "splitio/util/config.hpp"
+
+#include <initializer_list>
+#include <cstdint>
 #include <string>
-#include <map>
 #include <vector>
-#include "splitio/util/wrappers/variant.hpp"
-#include "splitio/util/wrappers/optional.hpp"
+#include <unordered_map>
 
 namespace splitio {
+inline namespace SPLITIO_NAMESPACE { // NOLINT(readability-identifier-naming)
 
-/**
- * @brief Attributes to be passed when performing an evaluation
- */
+/// \brief  Attributes-storage class
 class Attributes
 {
-    public:
-        /**
-         * @brief Default constructor
-         */
-        Attributes() = default;
-
-        /**
-         * @brief Copy constructor
-         *
-         * @param Attributes original attributes to copy
-         */
-        Attributes(const Attributes&) = default;
-
-        /**
-         * @brief Move constructor
-         *
-         * @param Attributes R-Value reference
-         */
-        Attributes(Attributes&&) = default;
-
-        /**
-         * @brief Destructor
-         */
-        ~Attributes() = default;
-
-
-        /**
-         * @brief Copy assignment
-         */
-        Attributes& operator=(const Attributes& a) = default;
-
-        /**
-         * @brief Move assignment
-         */
-        Attributes& operator=(Attributes&& a) = default;
-
-        /**
-         * @brief Add a new attribute to the attribute container
-         *
-         * @tparam T    Type of the attribute to add
-         * @param name  Name of the attribute to add
-         * @param value Value of the attribute to add
-         */
-        template<typename T> void put(const std::string& name, T value);
-
-        /**
-         * @brief Get the value of an added attribute
-         *
-         * @tparam T    Type of the attribute
-         * @param name  Name of the attribute
-         *
-         * @return      An optional that may or not contain the requested attribute
-         */
-        template<typename T> util::wrappers::optional<T> get(const std::string& name) const;
-
-        /**
-         * @brief Remove an attribute
-         *
-         * @param name  name of the attribute to remove.
-         */
-        void remove(const std::string& name);
-
     private:
-        using attr_t = util::wrappers::variant<std::string, double, std::vector<std::string>, std::vector<double>>; 
-        using attr_map_t = std::map<const std::string, attr_t>;
-        attr_map_t attributes_;
+
+    /// \brief  Wrapper for `any` objects with implicit conversion operators for supported attribute types
+    class Value
+    {
+        public:
+                
+        /// \brief  Default special members
+        /// \{
+        Value() = default;
+        Value(const Value&) = default;
+        Value(Value&&) = default;
+        Value& operator=(const Value&) = default;
+        Value& operator=(Value&&) = default;
+        ~Value() = default;
+        /// \}
+
+        /// \brief  Overload set for implicit conversions (constructors) for each supported type
+        /// \{
+        Value(std::string value);                // NOLINT(google-explicit-constructor)
+        Value(const char* value);                       // NOLINT(google-explicit-constructor)
+        Value(std::vector<std::string> value);   // NOLINT(google-explicit-constructor)
+        Value(uint8_t value);                           // NOLINT(google-explicit-constructor)
+        Value(uint16_t value);                           // NOLINT(google-explicit-constructor)
+        Value(uint32_t value);                           // NOLINT(google-explicit-constructor)
+        Value(uint64_t value);                           // NOLINT(google-explicit-constructor)
+        Value(int8_t value);                           // NOLINT(google-explicit-constructor)
+        Value(int16_t value);                           // NOLINT(google-explicit-constructor)
+        Value(int32_t value);                           // NOLINT(google-explicit-constructor)
+        Value(int64_t value);                           // NOLINT(google-explicit-constructor)
+        Value(bool value);                              // NOLINT(google-explicit-constructor)
+        /// \}
+
+        private:
+        friend Attributes;
+        splitio::util::backports::any value_;
+    };
+
+    using map_type = std::unordered_map<std::string, Value>;
+    using map_value = map_type::value_type;
+
+    public:
+    Attributes(std::initializer_list<map_value> attr_pairs);
+    Attributes() = default;
+    Attributes(const Attributes&) = default;
+    Attributes(Attributes&&) = default;
+    Attributes& operator=(const Attributes&) = default;
+    Attributes& operator=(Attributes&&) = default;
+    
+    void put(const std::string& name, Value&& value);
+//    void put(std::string&& name, Value&& value); // TODO: See .cpp for explanation on why this is commented right now.
+
+    template <typename T>
+    const T* get(const std::string& name) const;
+
+    bool remove(const std::string& name);
+        
+    private:
+    map_type map_;
 };
 
-} // namespace splitio
+}  // namespace SPLITIO_NAMESPACE  // NOLINT(google-readability-namespace-comments) -- clang-tidy doesn't detect macro expansion
+}  // namespace splitio
 
-#endif // SPLITIO_ATTRIBUTES_H
+#endif

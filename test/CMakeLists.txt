@@ -4,7 +4,13 @@ add_subdirectory("${CATCH2_DIR}" "${CATCH2_DIR}")
 
 add_executable(tests
     main.cpp
-    splitio/attributes_test.cpp)
+    splitio/util/backports/test_any.cpp
+    splitio/util/backports/test_span.cpp
+    splitio/util/backports/test_string_view.cpp
+    splitio/util/test_result.cpp
+    splitio/test_client.cpp
+    splitio/test_attributes.cpp
+    splitio/test_c.cpp)
 
 target_link_libraries(tests 
     Catch2::Catch2

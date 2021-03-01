@@ -6,9 +6,10 @@ project("splitio-client"
         VERSION "${PROJECT_VERSION}"
         LANGUAGES CXX)
 
+set(CMAKE_CXX_STANDARD 11)
+
 option(BUILD_SHARED_LIBS "Build splitio as a shared library" ON)
 option(SPLITIO_BUILD_TESTING "Build splitio-client tests" ON)
-option(USE_BOOST_PRIMITIVES "Use lib-boost for optional, filesystem & variant implementations" OFF)
 option(BUILD_EXAMPLES "Build example snippets" OFF)
 
 if (BUILD_TESTING AND SPLITIO_BUILD_TESTING)
@@ -20,18 +21,10 @@ else()
     set(CMAKE_CXX_VISIBILITY_INLINES_HIDDEN YES)
 endif()
 
-# Requires C++17 || (C++11 && Boost)
-if (USE_BOOST_PRIMITIVES)
-    set(CMAKE_CXX_STANDARD 11)
-    find_package(Boost 1.60 REQUIRED COMPONENTS filesystem)
-else()
-    set(CMAKE_CXX_STANDARD 17)
-endif()
-
-# Let the code know whether we're using boost or not
-configure_file(
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp.in"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp")
+# # Let the code know whether we're using boost or not
+# configure_file(
+#         "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp.in"
+#         "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp")
 
 # Enforce the resolved C++ standard
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

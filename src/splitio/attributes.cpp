@@ -1,52 +1,67 @@
-#include "splitio/attributes.hpp"
-#include "splitio/util/wrappers/optional.hpp"
+#include "attributes.hpp"
 
 namespace splitio {
+inline namespace SPLITIO_NAMESPACE { // NOLINT(readability-identifier-naming)
 
-template<typename T>
-void Attributes::put(const std::string& name, T value)
+// Attribute::Value implicit conversions
+Attributes::Value::Value(std::string value)                 : value_(std::move(value))   {}
+Attributes::Value::Value(const char* value)                 : value_(std::string(value)) {}
+Attributes::Value::Value(std::vector<std::string> value)    : value_(std::move(value))   {}
+Attributes::Value::Value(uint8_t value)                     : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(uint16_t value)                    : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(uint32_t value)                    : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(uint64_t value)                    : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(int8_t value)                      : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(int16_t value)                     : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(int32_t value)                     : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(int64_t value)                     : value_(static_cast<int64_t>(value)) {} // NOLINT(google-explicit-constructor)
+Attributes::Value::Value(bool value)                        : value_(value) {}
+
+
+// Attribute constructor & members
+Attributes::Attributes(std::initializer_list<map_value> attr_pairs) : map_(attr_pairs) {}
+
+void Attributes::put(const std::string& name, Value&& value)
 {
-    static_assert(std::is_same<T, std::string>::value
-            || std::is_same<T, const char*>::value
-            || std::is_same<T, double>::value
-            || std::is_same<T, std::vector<std::string>>::value
-            || std::is_same<T, std::vector<double>>::value,
-            "Attribute must be string || double || vector<string> || vector<double>");
-
-    attributes_[name] = value;
-}
-
-template<typename T>
-util::wrappers::optional<T> Attributes::get(const std::string& name) const
-{
-    const auto it = attributes_.find(name);
-    if (it == attributes_.end()) {
-        return util::wrappers::nullopt;
-    }
-
-    if (util::wrappers::holds_alternative<T>(it->second)) {
-        return util::wrappers::optional<T>{util::wrappers::get<T>(it->second)};
-    }
-
-    return util::wrappers::nullopt;
-}
-
-void Attributes::remove(const std::string& name)
-{
-    const auto it = attributes_.find(name);
-    if (it != attributes_.end()) {
-        attributes_.erase(it);
+    Attributes::map_type::iterator it;
+    bool inserted;
+    std::tie(it, inserted) = map_.insert({name, value});
+    if (!inserted) { // Element already exists, overwrite
+        it->second = value;
     }
 }
 
-template util::wrappers::optional<std::string> Attributes::get<std::string>(const std::string&) const;
-template util::wrappers::optional<double> Attributes::get<double>(const std::string&) const;
-template util::wrappers::optional<std::vector<std::string>> Attributes::get<std::vector<std::string>>(const std::string&) const;
-template util::wrappers::optional<std::vector<double>> Attributes::get<std::vector<double>>(const std::string&) const;
-template void Attributes::put<std::string>(const std::string&, std::string);
-template void Attributes::put<const char*>(const std::string&, const char*);
-template void Attributes::put<double>(const std::string&, double);
-template void Attributes::put<std::vector<std::string>>(const std::string&, std::vector<std::string>);
-template void Attributes::put<std::vector<double>>(const std::string&, std::vector<double>);
+/*  TODO: Lookup in C++11 stardad if move insertion is really supported
+void Attributes::put(std::string&& name, Value&& value)
+{
+    Attributes::map_type::iterator it;
+    bool inserted;
+    std::tie(it, inserted) = map_.insert({std::move(name), std::move(value)});
+    if (!inserted) { // Element already exists, overwrite
+        it->second = std::move(value);
+    }
+}
+*/
 
+template <typename T>
+const T* Attributes::get(const std::string& name) const
+{
+    const auto it = map_.find(name);
+    if (it == map_.cend()) {
+        return nullptr;
+    }
+    return splitio::util::backports::any_cast<T>(&(it->second.value_));
+}
+
+bool Attributes::remove(const std::string& name)
+{
+    return map_.erase(name) == 1;
+}
+
+template const std::string* Attributes::get(const std::string& name) const;
+template const int64_t* Attributes::get(const std::string& name) const;
+template const bool* Attributes::get(const std::string& name) const;
+template const std::vector<std::string>* Attributes::get(const std::string& name) const;
+
+} // namespace SPLITIO_NAMESPACE
 } // namespace splitio

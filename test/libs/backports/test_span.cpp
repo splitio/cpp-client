@@ -1,9 +1,9 @@
-#include "catch2/catch.hpp"
-#include "splitio/util/backports/span.hpp"
+#include <catch2/catch.hpp>
+#include <splitio/foundation/backports/span.hpp>
 
 #include <deque>
 
-using splitio::util::backports::span;
+using splitio::foundation::backports::span;
 
 TEST_CASE("default construction", "[constructors]")
 {

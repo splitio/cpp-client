@@ -8,13 +8,15 @@ if [ "$CURRENT_DIR" != "build" ]; then
 fi
 
 cmake \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DCMAKE_BUILD_TYPE=Debug \
     -DBUILD_TESTING=ON \
     -DSPLITIO_BUILD_TESTING=ON \
-    -DUSE_BOOST_PRIMITIVES=OFF \
-    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-    -DCMAKE_CXX_CLANG_TIDY="$(which clang-tidy)" \
-    -DCMAKE_CXX_CPPCHECK="$(which cppcheck);--error-exitcode=1" \
+    -DSPLITIO_STATIC_ANALYSIS=ON \
+    -DSPLITIO_LOG_LEVEL=SPLITIO_LOG_LEVEL_TRACE \
     ..
+#    -DCMAKE_CXX_CLANG_TIDY="$(which clang-tidy)" \
+#    -DCMAKE_CXX_CPPCHECK="$(which cppcheck);--error-exitcode=1;--suppress=internalAstError" \
 
 if [ $? -ne 0 ]; then
     echo "Cmake build generation failed. exiting."
@@ -27,4 +29,4 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
-ARGS="-VV" ctest
+#ARGS="-VV" ctest

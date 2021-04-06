@@ -1,0 +1,6 @@
+function(SetupLinting target)
+    if (SPLITIO_STATIC_ANALYSIS) 
+        set_property(TARGET ${target} PROPERTY CXX_CPPCHECK "cppcheck")
+        set_property(TARGET ${target} PROPERTY CXX_CLANG_TIDY "clang-tidy")
+    endif()
+endfunction()

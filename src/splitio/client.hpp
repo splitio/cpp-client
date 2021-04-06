@@ -1,7 +1,6 @@
 #ifndef SPLITIO_CLIENT_HPP
 #define SPLITIO_CLIENT_HPP
 
-#include "splitio/util/config.hpp"
 #include "splitio/util/result.hpp"
 
 #include "splitio/attributes.hpp"

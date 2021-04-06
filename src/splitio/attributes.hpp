@@ -2,7 +2,6 @@
 #define SPLITIO_ATTRIBUTES_HPP
 
 #include "splitio/util/backports/any.hpp"
-#include "splitio/util/config.hpp"
 
 #include <initializer_list>
 #include <cstdint>

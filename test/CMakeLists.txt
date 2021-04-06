@@ -1,34 +1,32 @@
 set(CATCH2_DIR "extern/catch2")
-
 add_subdirectory("${CATCH2_DIR}" "${CATCH2_DIR}")
 
+add_subdirectory(libs/backports)
+add_subdirectory(libs/coreutil)
+add_subdirectory(splitio)
+
+# TODO(mredolatti):
+# Migrate this to independent targets
 add_executable(tests
-    main.cpp
-    splitio/util/backports/test_any.cpp
-    splitio/util/backports/test_span.cpp
-    splitio/util/backports/test_string_view.cpp
-    splitio/util/test_result.cpp
-    splitio/test_client.cpp
-    splitio/test_attributes.cpp
-    splitio/test_c.cpp)
+    ${BACKPORTS_TEST_FILES}
+    ${COREUTIL_TEST_FILES}
+    ${SPLITIO_INTERFACE_TEST_FILES}
+    main.cpp)
 
-target_link_libraries(tests 
+target_link_libraries(tests
     Catch2::Catch2
-    splitio 
-    $<TARGET_PROPERTY:splitio,LINK_LIBRARIES>)
+    splitio
+    backports
+    coreutil)
 
-# Catch2 headers have a flakey fail on a macro expansion. avoid that check
-if (CMAKE_CXX_CPPCHECK) 
-    set_property(
-        TARGET tests
-        PROPERTY CXX_CPPCHECK "${CMAKE_CXX_CPPCHECK};--suppress=preprocessorErrorDirective")
-endif()
-
+# Grant the tests access to non-public headers:
 target_include_directories(tests
     PRIVATE $<TARGET_PROPERTY:splitio,INCLUDE_DIRECTORIES>)
 
+# Enable using catch's cmake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/${CATCH2_DIR}/contrib")
 
+# Discover tests
 include(CTest)
 include(Catch)
 catch_discover_tests(tests)

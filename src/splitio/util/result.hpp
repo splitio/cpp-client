@@ -1,7 +1,6 @@
 #ifndef SPLITIO_UTIL_RESULT_HPP
 #define SPLITIO_UTIL_RESULT_HPP
 
-#include "splitio/util/config.hpp"
 #include "splitio/util/backports/helpers.hpp"
 #include <type_traits>
 

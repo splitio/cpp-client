@@ -8,10 +8,13 @@ project("splitio-client"
 
 set(CMAKE_CXX_STANDARD 11)
 
-option(BUILD_SHARED_LIBS "Build splitio as a shared library" ON)
-option(SPLITIO_BUILD_TESTING "Build splitio-client tests" ON)
-option(BUILD_EXAMPLES "Build example snippets" OFF)
+# CXX_VISIBILITY_PRESET
+cmake_policy(SET CMP0063 NEW) 
 
+option(BUILD_SHARED_LIBS "Build splitio as a shared library" OFF)
+option(SPLITIO_BUILD_TESTING "Build splitio-client tests" OFF)
+option(SPLITIO_BUILD_EXAMPLES "Build example snippets" OFF)
+option(SPLIITO_STATIC_ANALYSYS "Run static analysis tools" ON)
 if (BUILD_TESTING AND SPLITIO_BUILD_TESTING)
     enable_testing()
     set(CMAKE_WINDOWS_EXPORT_ALL_SYMBOLS YES)
@@ -20,11 +23,6 @@ else()
     set(CMAKE_CXX_VISIBILITY_PRESET hidden)
     set(CMAKE_CXX_VISIBILITY_INLINES_HIDDEN YES)
 endif()
-
-# # Let the code know whether we're using boost or not
-# configure_file(
-#         "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp.in"
-#         "${CMAKE_CURRENT_SOURCE_DIR}/src/splitio/util/config.hpp")
 
 # Enforce the resolved C++ standard
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,10 +33,19 @@ if (NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
-include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
-include(GNUInstallDirs)
+# TODO: REVIEW THIS!
+# include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+# include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
+# include(GNUInstallDirs)
 
+# Include linting helper
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
+include(linting)
+
+# Internal libraries
+add_subdirectory(libs)
+
+# Main project
 add_subdirectory(src)
 
 include(GenerateExportHeader)

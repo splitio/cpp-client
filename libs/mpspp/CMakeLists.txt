@@ -14,6 +14,7 @@ add_library(mpspp OBJECT
 
 target_include_directories (mpspp PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(mpspp 
+    PRIVATE backports
     PRIVATE Threads::Threads
     PUBLIC logging      # Used internally, accepted in the constructor interface
 )

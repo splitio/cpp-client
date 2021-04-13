@@ -1,0 +1,9 @@
+// All bundled dependencies
+*:*/extern/*
+
+// cppcheck's own warning unmatched suppression (apparently buggy)
+unmatchedSuppression
+
+// The modular/library design design of the foundation components warn about functions that are locally unused,
+// even though they're meant to be used by other modules which act as consumers. Not useful and noisy in libraries.
+unusedFunction

@@ -1,5 +1,6 @@
 add_executable(main main.cpp)
 target_link_libraries(main
+    sse
     coreutil
     backports
     mpspp
@@ -7,13 +8,14 @@ target_link_libraries(main
     mpspp_curl
     logging)
 
+EnableCompilerWarnings(main)
+
 add_library(splitio 
     splitio/attributes.cpp
     splitio/client.cpp
     splitio/csplitio.cpp)
 
-SetupLinting(splitio)
-SetupLinting(main)
+EnableCompilerWarnings(splitio)
 
 target_include_directories(splitio
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

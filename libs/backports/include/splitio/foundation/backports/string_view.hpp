@@ -1,6 +1,8 @@
 #ifndef SPLITIO_UTIL_STRING_VIEW_HPP
 #define SPLITIO_UTIL_STRING_VIEW_HPP
 
+#define NOMINMAX
+
 #include <algorithm>  // std::
 #include <string>     // std::char_traits
 #include <ostream>    // std::basic_ostream

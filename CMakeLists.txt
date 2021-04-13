@@ -38,15 +38,19 @@ endif()
 # include_directories(${CMAKE_CURRENT_BINARY_DIR}/include)
 # include(GNUInstallDirs)
 
-# Include linting helper
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/cmake")
-include(linting)
+# Setup compiler warnings
+include(cmake/compiler_warnings.cmake)
+
+# Setup static analysis
+include(cmake/static_analysis.cmake)
 
 # Internal libraries
 add_subdirectory(libs)
 
 # Main project
 add_subdirectory(src)
+
+
 
 include(GenerateExportHeader)
 # generate_export_header("splitio")

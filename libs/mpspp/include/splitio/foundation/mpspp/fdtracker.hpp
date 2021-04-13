@@ -9,6 +9,7 @@
 
 #include <splitio/foundation/mpspp/event.hpp>
 #include <splitio/foundation/mpspp/eventhandle.hpp>
+#include <splitio/foundation/logging/logging.hpp>
 
 namespace splitio {
 namespace foundation {
@@ -69,7 +70,8 @@ class FDTracker
     using iterator_type = FDMap::iterator;
     using const_iterator_type = FDMap::const_iterator;
 
-    FDTracker() = default;
+    FDTracker() = delete;
+    explicit FDTracker(logging::Logger logger);
     ~FDTracker() = default;
     FDTracker(const FDTracker&) = default;
     FDTracker(FDTracker&&) = default;
@@ -92,6 +94,7 @@ class FDTracker
     platform::Handle highest_fd_{0};
     FDMap tracked_;
     std::deque<platform::Handle> pending_;
+    logging::Logger logger_;
 };
 } // namespace mpspp
 } // namespace foundation

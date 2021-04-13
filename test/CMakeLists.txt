@@ -1,6 +1,15 @@
+option(SPLITIO_TESTING_STATIC_ANALYSIS "Run static analysis on unit tests" OFF)
+if(NOT ${SPLITIO_TESTING_STATIC_ANALYSIS})
+    set(CMAKE_CXX_CPPCHECK "")
+    set(CMAKE_CXX_CLANG_TIDY "")
+    set(CMAKE_CXX_INCLUDE_WHAT_YOU_USE "")
+endif()
+
+# Add test framework dependency
 set(CATCH2_DIR "extern/catch2")
 add_subdirectory("${CATCH2_DIR}" "${CATCH2_DIR}")
 
+# Add test cases
 add_subdirectory(libs/backports)
 add_subdirectory(libs/coreutil)
 add_subdirectory(splitio)

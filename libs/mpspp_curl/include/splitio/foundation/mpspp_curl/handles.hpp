@@ -3,12 +3,15 @@
 
 #include <memory>
 
-extern "C" {
-    // TODO:
-    // Take some time to setup a forward-declared env in order to prevent CURL headers
-    // to be propagated down the path.
-    #include <curl/curl.h>
-}
+#ifdef _WIN32
+    #define NOMINMAX
+#endif
+
+#include <curl/curl.h>
+
+#ifdef _WIN32
+    #undef NOMINMAX
+#endif
 
 namespace splitio {
 namespace foundation {
@@ -28,6 +31,9 @@ class EasyHandle
 
     CURL* raw() const;
     int64_t fetch_response_status_code() const;
+    void* fetch_private_data() const;
+
+    static void* private_data_from_raw(CURL* raw);
 
     template<typename OptionType, typename ValueType>
     CURLcode setopt(OptionType&& option, ValueType&& value);

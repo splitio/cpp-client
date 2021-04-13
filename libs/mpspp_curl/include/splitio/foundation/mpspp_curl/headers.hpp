@@ -5,6 +5,8 @@
 #include <map>
 #include <string>
 
+#include <splitio/foundation/http/headers.hpp>
+
 extern "C" {
     struct curl_slist;
 }
@@ -13,13 +15,11 @@ namespace splitio {
 namespace foundation {
 namespace mpspp_curl {
 
-using Headers = std::map<std::string, std::string>;
-
 class HeaderList    
 {    
     public:    
     /// \brief  Default constructs a HeaderList    
-    HeaderList(const Headers&);    
+    explicit HeaderList(const http::Headers&);    
     /// \brief  Copy-constructs a HeaderList    
     HeaderList(const HeaderList&) = delete;    
     /// \brief Move constructs a HeaderList    
@@ -30,8 +30,12 @@ class HeaderList
     HeaderList& operator=(HeaderList&&) noexcept = default;    
     /// \brief  Default destructor    
     ~HeaderList() noexcept = default;    
-    const curl_slist* get() const;    
-    private:    
+
+    const curl_slist* raw() const;
+    bool empty() const;
+
+    private:
+    bool empty_{true};
     std::unique_ptr<curl_slist, void(*)(curl_slist*)> headers_;    
 };
 

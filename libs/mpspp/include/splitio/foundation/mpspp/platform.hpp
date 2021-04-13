@@ -1,7 +1,6 @@
 #ifndef MPSPP_PLATFORM_POSIX_HPP
 #define MPSPP_PLATFORM_POSIX_HPP
 
-#include <splitio/foundation/mpspp/plat_common.hpp>
 #include <array>
 
 #ifdef _WIN32
@@ -44,8 +43,6 @@ class FileDescriptorSets
 #ifdef _WIN32
     fd_set vec_eo_;
 #endif
-
-    // TODO(mredolatti): add win32 with ifdef
 };
     
 int ERRNO();

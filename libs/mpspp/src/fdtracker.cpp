@@ -1,11 +1,17 @@
 #include <splitio/foundation/mpspp/fdtracker.hpp>
+
 #include <memory>
 #include <algorithm>
+
+#include <splitio/foundation/backports/memory.hpp>
 
 namespace splitio {
 namespace foundation {
 namespace mpspp {
 
+FDTracker::FDTracker(logging::Logger logger) :
+    logger_{std::move(logger)}
+{}
 
 platform::Handle FDTracker::highest_fd() const
 {
@@ -22,7 +28,7 @@ FDTracker::HandlePointer FDTracker::track(platform::Handle handle, FileDescripto
     if (handle > highest_fd_) {
         highest_fd_ = handle;
     }
-    return FDTracker::HandlePointer(new EventHandle<FileDescriptorEvent>(new_value));
+    return FDTracker::HandlePointer(backports::make_unique<EventHandle<FileDescriptorEvent>>(new_value));
 }
 
 void FDTracker::untrack(HandlePointer&& handle)
@@ -62,7 +68,7 @@ std::shared_ptr<FileDescriptorEvent> FDTracker::pop_pending()
 
     const auto it{tracked_.find(fd)};
     if (it == tracked_.end()) {
-        // TODO(mredolatti): BUG!!!
+        SPLITIO_LOG_CRITICAL(logger_, "FileDescriptorTracker: No event associated with Fd: This is a bug. Please report.");
         return std::shared_ptr<FileDescriptorEvent>();
     }
 

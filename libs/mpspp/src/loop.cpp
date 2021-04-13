@@ -9,6 +9,7 @@ namespace foundation {
 namespace mpspp {
 
 EventLoop::EventLoop(logging::Logger logger) :
+    fds_{logger},
     select_wrapper_{backend::SelectWrapper{logger}},
     io_blocktime_{std::chrono::system_clock::duration::zero()},
     timeout_blocktime_{std::chrono::system_clock::duration::zero()},

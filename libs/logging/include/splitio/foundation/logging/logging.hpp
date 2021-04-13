@@ -5,7 +5,6 @@
 
 #include <splitio/foundation/logging/options.hpp>
 
-// TODO(mredolatti): Move this definitions to an external configuration
 #define SPLITIO_LOG_LEVEL_TRACE 0
 #define SPLITIO_LOG_LEVEL_DEBUG 1
 #define SPLITIO_LOG_LEVEL_INFO 2
@@ -17,6 +16,7 @@
 #include <splitio/foundation/logging/logcfg.hpp>
 
 #include <spdlog/spdlog.h>
+#include <spdlog/fmt/ostr.h>
 
 namespace splitio {
 namespace foundation {

@@ -72,23 +72,23 @@ void SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration t
         if (res == EINVAL) {
             const auto milliseconds{static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(timeout).count())};
             if (milliseconds) {
-                Sleep(milliseconds ? milliseconds : 1);
+                Sleep(1); // We sleep only one millisecond in case we are awaken by an async event
             }
-  
             return;
         }
 #endif // _WIN32
 
-// TODO(mredolatti)!
-//        if (errno == EBADF) {
-//            fd_ebadf (loop);
-//        } else if (errno == ENOMEM && !syserr_cb) {
-//            fd_enomem (loop);
-//        } else if (errno != EINTR) {
-//            // TODO(mredolatti): Fix and uncomment
-//            // ev_syserr ("(libev) select");
-//        }
-//  
+        switch (err) {
+            case EBADF: // NOLINT
+                SPLITIO_LOG_CRITICAL(logger_, "SelectWrapper: A bad file descriptor is being tracked. This is a bug :(");
+                break;
+            case ENOMEM:
+                SPLITIO_LOG_CRITICAL(logger_, "SelectWrapper: Select operation failed to allocate memory. Start praying.");
+                break;
+            case EINTR:
+                SPLITIO_LOG_INFO(logger_, "SelectWrapper: select() call interrupted by a signal.");
+                break;
+        }
         return;
     }
 

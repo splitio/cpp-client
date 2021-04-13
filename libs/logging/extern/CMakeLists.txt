@@ -1,0 +1,7 @@
+set(CMAKE_CXX_CPPCHECK "")
+set(CMAKE_CXX_CLANG_TIDY "")
+set(CMAKE_CXX_INCLUDE_WHAT_YOU_USE "")
+
+set(SPDLOG_BUILD_SHARED OFF)
+#set (SPDLOG_FMT_EXTERNAL ON)
+add_subdirectory(spdlog)

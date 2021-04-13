@@ -18,6 +18,17 @@ int64_t EasyHandle::fetch_response_status_code() const
     return static_cast<int64_t>(response_code);
 }
 
+void* EasyHandle::fetch_private_data() const
+{
+    return private_data_from_raw(raw());
+}
+
+void* EasyHandle::private_data_from_raw(CURL* raw)
+{
+    void* private_data;
+    curl_easy_getinfo(raw, CURLINFO_PRIVATE, &private_data);
+    return private_data;
+}
 
 // MultiHandle method implementations
 

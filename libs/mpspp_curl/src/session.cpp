@@ -1,7 +1,14 @@
+#include "splitio/foundation/sse/callbacks.hpp"
+#include <splitio/foundation/http/request.hpp>
+#include <splitio/foundation/mpspp_curl/errormap.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
-#include <splitio/foundation/mpspp/loop.hpp>
+
 #include <utility>
 #include <cassert>
+
+#include <splitio/foundation/http/callback.hpp>
+#include <splitio/foundation/mpspp/loop.hpp>
+#include <splitio/foundation/backports/memory.hpp>
 
 namespace splitio {
 namespace foundation {
@@ -13,9 +20,14 @@ extern "C" {
     static int multi_timer_cb(CURLM *multi, long timeout_ms, void *ptr); // NOLINT(google-runtime-int) -- Honour libcur's internal type
 }
 
+http::Request::Id detail::RequestIdGenerator::next()
+{
+    std::lock_guard<std::mutex> lock{mutex_};
+    return next_++;
+}
+
 std::shared_ptr<Session> Session::make(LoopPointer loop, logging::Logger logger)
 {
-    // TODO(mredolatti): see if there's some way to call make_shared with a private constructor
     return std::shared_ptr<Session>{new Session{std::move(loop), std::move(logger)}};
 }
 
@@ -29,7 +41,7 @@ Session::Session(LoopPointer loop, logging::Logger logger) :
     handle_.setopt(CURLMOPT_TIMERDATA, this);
 }
 
-void Session::add_transfer(Request request, Callback callback)
+http::Request::Id Session::add_transfer(http::Request request, http::Callback callback)
 {
     // Two things here:
     // 1:
@@ -43,61 +55,114 @@ void Session::add_transfer(Request request, Callback callback)
     // C++11 lacks lambda capture init functionality which supports moving into a lambda.
     // As a work-around we create a bind object accepts parameters as moved into, and allows them to be moved again
     // within the closure.
+    auto id{id_gen_.next()};
     loop_->submit(std::bind(
-        [this](Request& request, Callback& callback, EventLoop&) {
-            EasyHandle easy;
-            CURL* raw{easy.raw()};
-            connections_.emplace(std::piecewise_construct,
-                    std::forward_as_tuple(raw), 
-                    std::forward_as_tuple(std::move(easy), std::move(request), shared_from_this(), std::move(callback)));
+        [this, id](http::Request& request, http::Callback& callback, mpspp::EventLoop&) {
+            connections_.emplace(id, backports::make_unique<RegularRequestContext>(id, logger_, std::move(request), shared_from_this(), std::move(callback)));
 
-            auto it{connections_.find(raw)};
+            auto it{connections_.find(id)};
             assert (it != connections_.end());
 
-            auto rc{handle_.add_easy_handle(it->second.handle())};
+            auto rc{handle_.add_easy_handle(it->second->handle())};
             if (rc != CURLM_OK) {
-                // Special case here:
-                // If the easy-handle cannot be added to the multi-handle, the request will never be executed.
-                // We therefore need to remove such request from the connection map, and execute the callback
-                // right away signaling an error condition
-                
-                // TODO(mredolatti): LOG
-                // TODO(mredolatti): Check if it's worth propagating different reasons for not scheduling the request.
-                it->second.invoke_callback_failure(HttpError::RequestNotScheduled);
-                connections_.erase(it);
+                handle_request_not_scheduled(it, rc);
             }
         },
         std::move(request),
         std::move(callback),
         std::placeholders::_1
     ));
+    return id;
+}
+
+http::Request::Id Session::add_streaming_transfer(http::Request request, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close)
+{
+    // Two things here:
+    // 1:
+    // add_transfer is intended to be run from any thread, as a means of requesting that a an HTTP Request is executed.
+    // curl & event-looop logic are run in it's own thread which handles I/O blocking operations. In order to submit the request,
+    // we need to signal the loop to be interrupted, pick our `closure` from the incoming queue and execute it in the correct thread.
+    // Because request bodies and headers can get somewhat large, we do our best to move that that into the closure instead of copying
+    // it to a new object from an old one that will be destroyed soon after.
+    //
+    // 2:
+    // C++11 lacks lambda capture init functionality which supports moving into a lambda.
+    // As a work-around we create a bind object accepts parameters as moved into, and allows them to be moved again
+    // within the closure.
+    auto id{id_gen_.next()};
+    loop_->submit(std::bind(
+        [this, id](http::Request& request, sse::OnEventCallback& on_event, sse::OnConnectionCloseCallback& on_close, mpspp::EventLoop&) {
+            connections_.emplace(id, backports::make_unique<StreamingRequestContext>(
+                id, logger_, std::move(request), shared_from_this(), std::move(on_event), std::move(on_close))
+            );
+
+            auto it{connections_.find(id)};
+            assert (it != connections_.end());
+            auto rc{handle_.add_easy_handle(it->second->handle())};
+            if (rc != CURLM_OK) {
+                handle_request_not_scheduled(it, rc);
+            }
+        },
+        std::move(request),
+        std::move(on_event),
+        std::move(on_close),
+        std::placeholders::_1
+    ));
+    return id;
+}
+
+void Session::cancel_transfer(http::Request::Id id)
+{
+    loop_->submit([this, id](mpspp::EventLoop&) {
+        const auto it{connections_.find(id)};
+        if (it == connections_.cend()) {
+            SPLITIO_LOG_WARN(logger_, "Http Session: tried to close connection with id '{}' which is not currently active. Ignoring.", id); // NOLINT
+            return;
+        }
+
+        it->second->invoke_callback_failure(http::Error::Interrupted);
+        handle_.remove_easy_handle(it->second->handle());
+        connections_.erase(it);
+
+    });
+}
+
+
+void Session::handle_request_not_scheduled(Session::ContextMap::iterator it, int64_t rc)
+{
+    // Special case here:
+    // If the easy-handle cannot be added to the multi-handle, the request will never be executed.
+    // We therefore need to remove such request from the connection map, and execute the callback
+    // right away signaling an error condition. The original curl message is hidden but logged, since it's
+    // nothing the user can react to.
+    SPLITIO_LOG_ERROR(logger_, "Http Session - Regular Request with id '{}' could not be scheduled. Invoking callback now.", it->first); //NOLINT
+    SPLITIO_LOG_DEBUG(logger_, "Http Session - Internal curl code for not scheduling the request: {}", rc); //NOLINT
+    it->second->invoke_callback_failure(http::Error::RequestNotScheduled);
+    connections_.erase(it);
 }
 
 void Session::clear_finished_transfers()
 {
-    while (auto* msg = handle_.info_read()) {
+    while (auto* msg{handle_.info_read()}) {
         // As of 29/03/2021, curl specifies that the only possible message is CURLMSG_DONE.
         // There's currently no need to react to any other code.
         if(msg->msg == CURLMSG_DONE) {
-            auto res{msg->data.result};
-            auto it{connections_.find(msg->easy_handle)};
-            if (it == connections_.end()) {
-                // TODO(mredolatti): LOG
+            auto* prdata{EasyHandle::private_data_from_raw(msg->easy_handle)};
+            if (prdata == nullptr) {
+                SPLITIO_LOG_ERROR(logger_, "Curl handle with no private data reported as done. This is most likely a bug!");
                 continue;
             }
-
-            auto& conn{it->second};
+            auto* context{reinterpret_cast<BaseRequestContext*>(prdata)};
+            auto res{msg->data.result};
             if (res == CURLE_OK) {
-                auto response_code{conn.handle().fetch_response_status_code()};
-                conn.invoke_callback_success(response_code, conn.response_body_builder().str());
+                context->invoke_callback_success();
             } else {
-                // TODO(mredolatti): Pass proper error
-                conn.invoke_callback_failure(HttpError::UnreachableHost);
+                context->invoke_callback_failure(map_curl_status(res));
             }
 
-            handle_.remove_easy_handle(it->second.handle());
+            handle_.remove_easy_handle(context->handle());
+            connections_.erase(context->id());
         }
-        connections_.erase(msg->easy_handle);
     }
 }
 
@@ -106,7 +171,9 @@ void Session::reset_timer(std::chrono::milliseconds how_long)
     stop_timer();
     timer_handle_ = loop_->setup_timer(how_long, [this]() {
         CURLMcode rc = handle_.socket_action(CURL_SOCKET_TIMEOUT, 0);
-        // TODO(mredolatti): check RC
+        if (rc != CURLM_OK) {
+            SPLITIO_LOG_ERROR(logger_, "Http Session - reset_timer - Error in curl_multi_socket_action: {}", rc); // NOLINT
+        }
         clear_finished_transfers();
     });
 }
@@ -118,9 +185,9 @@ void Session::stop_timer()
     }
 }
 
-Session::~Session() // NOLINT(modernize-use-equals-default) -- Check if we need to define this to ensure everything is cleaned up.
+Session::~Session() // NOLINT(modernize-use-equals-default)
 {
-    // TODO(mredolatti)
+    // TODO(mredolatti): Check if we need to define this to ensure everything is cleaned up.
 }
 
 void Session::track_socket(curl_socket_t socket, CURL*, bool read, bool write)
@@ -133,8 +200,6 @@ void Session::track_socket(curl_socket_t socket, CURL*, bool read, bool write)
             int action{(read ? CURL_POLL_IN : 0) | (write ? CURL_POLL_OUT : 0)};
             auto ret{handle_.socket_action(socket, action)};
             if (ret != CURLM_OK) {
-                // TODO(mredolatti):
-                // See if we can provide better info on what went wrong, (and possibly downgrade the log level of the following statement).
                 SPLITIO_LOG_ERROR(logger_, "Http Session: curl_multi_socket_action failed with code {} ", ret); // NOLINT(bugprone-lambda-function-name)
             }
             clear_finished_transfers();

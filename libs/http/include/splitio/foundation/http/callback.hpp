@@ -2,6 +2,7 @@
 #define MPSPP_HTTP_COMMONS_CALLBACK
 
 #include <functional>
+#include <ostream>
 #include <splitio/foundation/http/response.hpp>
 #include <splitio/foundation/coreutil/expected.hpp>
 
@@ -10,18 +11,61 @@ namespace foundation {
 namespace http {
 
 
-enum class HttpError
+enum class Error : int64_t
 {
+    Ok,
     RequestNotScheduled,
-    DnsResolveFail,
-    UnreachableHost
+    UnsupportedProtocol,
+    MalformedUrl,
+    ProxyResolutionFailed,
+    HostResolutionFailed,
+    ConnectionFailed,
+    UnknownServerReply,
+    AccessDenied,
+    Http2Error,
+    ContentLengthMismatch,
+    UnsuccessfulStatus,
+    OutOfMemory,
+    Timeout,
+    RangeRequestNotSupported,
+    SslConnectError,
+    LdapBindFailure,
+    LdapSearchFailure,
+    TooManyRedirects,
+    NoResponseFromServer,
+    SslEngineError,
+    SendFailed,
+    RecvFailed,
+    SslLocalCertificateError,
+    SslCipherError,
+    SslServerCertificateValidationFailed,
+    BadContentEncoding,
+    LdapInvalidUrl,
+    FileSizeExceeded,
+    LoginFailed,
+    SslCertificateFileError,
+    SslEgineError,
+    BadCrlFile,
+    SslIssuerError,
+    NoConnectionAvailable,
+    SslPubkeyMismatch,
+    SslInvalidCertificateStatus,
+    Http2StreamError,
+    Interrupted,
+    InternalError
 };
 
-using CallbackArg = coreutil::Expected<Response, HttpError>;
+using CallbackArg = coreutil::Expected<Response, Error>;
 using Callback = std::function<void(CallbackArg)>;
 
 } // namespace http
 } // namespace foundation
 } // namespace splitio
+
+namespace std {
+
+std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::Error& e);
+
+} // namespace std
 
 #endif

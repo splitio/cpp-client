@@ -153,7 +153,6 @@ TEST_CASE("string_view::copy(char_type*, size_type, size_type)","[copy]")
     string_view view = "Hello World";
     char result[11]; //NOLINT(modernize-avoid-c-arrays)
     SECTION("Throws std::out_of_range if pos >= view.size()") {
-        char result[11]; //NOLINT(modernize-avoid-c-arrays)
         REQUIRE_THROWS_AS(view.copy(result,11,11), std::out_of_range);
     }
 

@@ -38,7 +38,7 @@ class TimerEventTracker
     class PointerLess
     {
         public:
-        bool operator()(const EventPointer& a, const EventPointer& b) { return *a.get() < *b.get(); };
+        bool operator()(const EventPointer& a, const EventPointer& b) const { return *a.get() < *b.get(); };
     };
 
     util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, PointerLess> incoming_;

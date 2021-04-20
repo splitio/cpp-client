@@ -2,14 +2,11 @@
 - CURL version config options & requirements
 - Ccheck if character conversion functions are needed
 - GZIP ENcoding
-- Optionally fetch and populate response headers
 - EventLoop event count & loop continuity review
-- Rename TimeTracker to LoopClock. Tidy up class. Pending optimizations
 - Select wrapper destructor: do we need to do any extra clean up?
 - Review Select wrapper error handling
 - SelfPipe ack error handling
 - FDTracker, bug if the fd referenced by a pending event is not present in tracker (shouldn't happen)
 - thorough Expected<> tests
 - POC an app that uses spdlog by itself and bundles our SDK.
-- Review complanits on CMP0077 for SPDLOG_BUILD_SHARED and SPDLOG_FMT_EXTERNAL
-- CHECK initialization order on all constructors/initializer lists
+- Migrate from git submobules to fechContent

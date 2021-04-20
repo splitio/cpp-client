@@ -35,8 +35,8 @@ class HeaderList
     bool empty() const;
 
     private:
-    bool empty_{true};
     std::unique_ptr<curl_slist, void(*)(curl_slist*)> headers_;    
+    bool empty_{true};
 };
 
 } // namespace mpspp_curl

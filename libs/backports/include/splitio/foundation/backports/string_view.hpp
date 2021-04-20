@@ -558,7 +558,7 @@ using u32string_view = basic_string_view<char32_t>;
 template<typename CharT, typename Traits>
 std::basic_ostream<CharT,Traits>& operator<<(std::basic_ostream<CharT,Traits>& o, const basic_string_view<CharT,Traits>& str)
 {
-    o.write(str.data(),str.size());
+    o.write(str.data(), static_cast<std::streamsize>(str.size()));
     return o;
 }
 

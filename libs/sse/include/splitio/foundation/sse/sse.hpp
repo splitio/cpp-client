@@ -40,7 +40,7 @@ class Event
         Builder& with_event(std::string event) { event_ = std::move(event); return *this; }
         Builder& with_data(std::string data) { data_ = std::move(data); return *this; }
         Builder& with_retries(int retry) { retry_ = retry; return *this; }
-        bool is_empty() { return id_.empty() && event_.empty() && data_.empty(); }
+        bool is_empty() const { return id_.empty() && event_.empty() && data_.empty(); }
 
         private:
         std::string id_;

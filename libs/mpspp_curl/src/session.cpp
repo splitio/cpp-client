@@ -190,7 +190,7 @@ Session::~Session() // NOLINT(modernize-use-equals-default)
     // TODO(mredolatti): Check if we need to define this to ensure everything is cleaned up.
 }
 
-void Session::track_socket(curl_socket_t socket, CURL*, bool read, bool write)
+void Session::track_socket(curl_socket_t socket, bool read, bool write)
 {
     auto event_handle{loop_->setup_fd(socket, read, write, [this, socket](bool read, bool write) {
             // NOTE: The log macro is the one referencing __FUNCTION__, passing the name of the enclosing functions means, instantiating a source_location
@@ -233,9 +233,9 @@ extern "C" {
 
         switch (what) {
             case CURL_POLL_REMOVE: session->untrack_socket(s);               break;
-            case CURL_POLL_IN:     session->track_socket(s, e, true, false); break;
-            case CURL_POLL_OUT:    session->track_socket(s, e, false, true); break;
-            case CURL_POLL_INOUT:  session->track_socket(s, e, true, true);  break;
+            case CURL_POLL_IN:     session->track_socket(s, true, false); break;
+            case CURL_POLL_OUT:    session->track_socket(s, false, true); break;
+            case CURL_POLL_INOUT:  session->track_socket(s, true, true);  break;
             case CURL_POLL_NONE:   break;
         }
         return 0;

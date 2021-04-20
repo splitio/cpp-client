@@ -1,0 +1,48 @@
+function(EnableRuntimeSanitizers target)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
+     
+        set(SANITIZERS "")
+      
+        option(SPLITIO_ADDRESS_SANITIZER "Enable address sanitizer" FALSE)
+        if(SPLITIO_ADDRESS_SANITIZER)
+            list(APPEND SANITIZERS "address")
+        endif()
+      
+        option(SPLITIO_LEAK_SANITIZER "Enable leak sanitizer" FALSE)
+        if(SPLITIO_LEAK_SANITIZER)
+            list(APPEND SANITIZERS "leak")
+        endif()
+      
+        option(SPLITIO_UB_SANITIZER "Enable undefined behavior sanitizer" FALSE)
+        if(SPLITIO_UB_SANITIZER)
+            list(APPEND SANITIZERS "undefined")
+        endif()
+      
+        option(SPLITIO_THREAD_SANITIZER "Enable thread sanitizer" FALSE)
+        if(SPLITIO_THREAD_SANITIZER)
+            if("address" IN_LIST SANITIZERS OR "leak" IN_LIST SANITIZERS)
+                message(WARNING "Address or Leak sanitizer are currently enabled. Thread sanitizer can't work together with those")
+            else()
+                list(APPEND SANITIZERS "thread")
+            endif()
+        endif()
+      
+        option(SPLITIO_MEMORY_SANITIZER "Enable memory sanitizer" FALSE)
+        if(SPLITIO_MEMORY_SANITIZER AND CMAKE_CXX_COMPILER_ID MATCHES ".*Clang")
+            if("address" IN_LIST SANITIZERS OR "thread" IN_LIST SANITIZERS OR "leak" IN_LIST SANITIZERS)
+                message(WARNING "Address, Thread or Leak sanitizer are currently enabled. Memory sanitizer can't work together with those")
+            else()
+                list(APPEND SANITIZERS "memory")
+            endif()
+        endif()
+      
+        list(JOIN SANITIZERS "," LIST_OF_SANITIZERS) 
+    endif()
+
+    if(LIST_OF_SANITIZERS)
+        if(NOT "${LIST_OF_SANITIZERS}" STREQUAL "")
+            target_compile_options(${target} INTERFACE -fsanitize=${LIST_OF_SANITIZERS})
+            target_link_options(${target} INTERFACE -fsanitize=${LIST_OF_SANITIZERS})
+        endif()
+    endif()
+endfunction()

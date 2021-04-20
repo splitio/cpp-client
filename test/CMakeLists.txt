@@ -28,6 +28,9 @@ target_link_libraries(tests
     backports
     coreutil)
 
+EnableCompilerWarnings(tests)
+EnableRuntimeSanitizers(tests)
+
 # Grant the tests access to non-public headers:
 target_include_directories(tests
     PRIVATE $<TARGET_PROPERTY:splitio,INCLUDE_DIRECTORIES>)

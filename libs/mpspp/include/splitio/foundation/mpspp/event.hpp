@@ -1,12 +1,13 @@
 #ifndef __MPSPP_EVENT_HPP
 #define __MPSPP_EVENT_HPP
 
-#include <splitio/foundation/mpspp/time.hpp>
 #include <splitio/foundation/mpspp/platform.hpp>
+#include <splitio/foundation/mpspp/clocks.hpp>
 
 #include <chrono>
 #include <atomic>
 #include <functional>
+#include <utility>
 
 namespace splitio {
 namespace foundation {
@@ -31,7 +32,7 @@ class BaseEvent
     virtual bool invoke_handler() = 0;
 
     bool is_active() const { return active_; }
-    void cancel() { active_ = false; }  // TODO: REVIEW THIS
+    void cancel() { active_ = false; }  // TODO(mredolatti): REVIEW THIS
 
     bool is_pending() const { return pending_; }
     void set_pending_status(bool pending) { pending_ = pending; }
@@ -49,9 +50,9 @@ class FileDescriptorEvent : public BaseEvent
     public:
     using Handler = std::function<void(bool, bool)>;
 
-    FileDescriptorEvent(platform::Handle fd, Handler handler) : fd_{fd}, handler_{handler} {}
+    FileDescriptorEvent(platform::Handle fd, Handler handler) : fd_{fd}, handler_{std::move(handler)} {}
     FileDescriptorEvent() = delete;
-    ~FileDescriptorEvent() = default;
+    ~FileDescriptorEvent() override = default;
     FileDescriptorEvent(const FileDescriptorEvent&) = delete;
     FileDescriptorEvent& operator=(const FileDescriptorEvent&) = delete;
     FileDescriptorEvent(FileDescriptorEvent&&) = default;

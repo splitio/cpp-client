@@ -1,30 +1,29 @@
-#include <splitio/foundation/mpspp/time.hpp>
+#include <splitio/foundation/mpspp/clocks.hpp>
 
 namespace splitio {
 namespace foundation {
 namespace mpspp {
 namespace detail {
 
-TimeTracker::TimeTracker() :
-
+Clocks::Clocks() :
     system_clock_now_{std::chrono::system_clock::now()},
     steady_clock_now_{std::chrono::steady_clock::now()},
     last_system_now_refresh_{steady_clock_now_},
     system_steady_diff_{system_clock_now_.time_since_epoch() - steady_clock_now_.time_since_epoch()}
 {}
 
-std::chrono::system_clock::time_point TimeTracker::realtime_now()
+std::chrono::system_clock::time_point Clocks::realtime_now() const
 {
     return system_clock_now_;
 }
 
-std::chrono::steady_clock::time_point TimeTracker::steady_now()
+std::chrono::steady_clock::time_point Clocks::steady_now() const
 {
     return steady_clock_now_;
 }
 
 
-void TimeTracker::refresh()
+void Clocks::refresh()
 {
     auto odiff = system_steady_diff_;
     steady_clock_now_ = std::chrono::steady_clock::now();
@@ -58,10 +57,6 @@ void TimeTracker::refresh()
         steady_clock_now_ = std::chrono::steady_clock::now();
         last_system_now_refresh_ = steady_clock_now_;
     }
-
-    // TODO(mredolatti): Fix this to enable periodic tasks
-    // timers depend on steady clock which doesn't jump, so no adjustment needed for them
-    // periodics_reschedule();
 }
 
 } // namespace detail

@@ -39,12 +39,11 @@ extern "C" {
 
 BaseRequestContext::BaseRequestContext(http::Request::Id  id, logging::Logger logger, http::Request request, const SessionPointer& session) :
     id_{id},
-    session_{session},
-    logger_{std::move(logger)},
     request_{std::move(request)},
-    headers_{request_.headers()}
+    headers_{request_.headers()},
+    session_{session},
+    logger_{std::move(logger)}
 {
-    error_[0] = '\0';
     handle_.setopt(CURLOPT_URL, request_.url().c_str());
     handle_.setopt(CURLOPT_WRITEFUNCTION, write_cb);
     handle_.setopt(CURLOPT_WRITEDATA, this);

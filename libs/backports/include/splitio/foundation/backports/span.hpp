@@ -139,7 +139,7 @@ public:
     /// \param  last_elem   pointer to the last element
     ///
     /// \return 
-    constexpr span(pointer first_elem, pointer last_elem) : storage_(first_elem, last_elem - first_elem) {}
+    constexpr span(pointer first_elem, pointer last_elem) : storage_(first_elem, static_cast<size_t>(last_elem - first_elem)) {}
 
     /// \brief  Constructor for an array of known size
     ///

@@ -8,12 +8,12 @@
 #include <thread>
 #include <list>
 
-#include <splitio/foundation/mpspp/time.hpp>
+#include <splitio/foundation/mpspp/clocks.hpp>
 #include <splitio/foundation/mpspp/heap.hpp>
 #include <splitio/foundation/mpspp/fdtracker.hpp>
 #include <splitio/foundation/mpspp/selectw.hpp>
 #include <splitio/foundation/mpspp/selfpipe.hpp>
-#include <splitio/foundation/mpspp/tsqueue.hpp>
+#include <splitio/foundation/coreutil/tsqueue.hpp>
 #include <splitio/foundation/mpspp/eventhandle.hpp>
 #include <splitio/foundation/mpspp/tetracker.hpp>
 
@@ -61,7 +61,7 @@ class EventLoop
     private:
     void loop();
     void initialize();
-    std::pair<Duration, Duration> calculate_times();
+    std::pair<Duration, Duration> calculate_times() const;
     void invoke_pending_handlers();
     void invoke_async();
 
@@ -71,11 +71,12 @@ class EventLoop
 
     // dependencies
     backend::SelectWrapper select_wrapper_;
-    logging::Logger logger_;
-    TimerEventTracker timers_;
-    util::ThreadSafeQueue<Submittable> incoming_;
+    detail::Clocks clocks_;
     FDTracker fds_;
+    TimerEventTracker timers_;
+    coreutil::ThreadSafeQueue<Submittable> incoming_;
     internal::SelfPipe sp_;
+    logging::Logger logger_;
 
     // Setup & configuration
     Flags flags_;
@@ -85,10 +86,8 @@ class EventLoop
     std::size_t active_event_count_;
     std::size_t iteration_count_;
 
-    detail::TimeTracker time_tracker_;
     Duration timeout_blocktime_;
     std::chrono::system_clock::duration io_blocktime_;
-
 };
 
 } // namespace mpspp

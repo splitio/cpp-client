@@ -54,7 +54,7 @@ class Session : public std::enable_shared_from_this<Session>
     void cancel_transfer(http::Request::Id id);
 
     // Inner API (used from C callbacks)
-    void track_socket(curl_socket_t socket, CURL* easy_handle, bool on_read, bool on_write);
+    void track_socket(curl_socket_t socket, bool read, bool write);
     void reset_timer(std::chrono::milliseconds how_long);
     void stop_timer();
     void untrack_socket(curl_socket_t socket);
@@ -69,13 +69,13 @@ class Session : public std::enable_shared_from_this<Session>
     void clear_finished_transfers();
 
     detail::RequestIdGenerator id_gen_;
-    logging::Logger logger_;
     MultiHandle handle_;
     std::size_t max_ongoing_requests_;
     LoopPointer loop_;
     mpspp::EventLoop::TimerEventHandle timer_handle_;
     ContextMap connections_;
     SocketMap sockets_;
+    logging::Logger logger_;
 };
 
 

@@ -40,44 +40,46 @@ class ClientImpl
     friend Client;
     explicit ClientImpl(std::shared_ptr<detail::Runtime> runtime) : runtime_{std::move(runtime)} {}
 
-    private:
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     std::string get_treatment(const std::string& key, const std::string& feature, const Attributes& attributes)
     {
         (void)key;
         (void)feature;
         (void)attributes;
+        (void)this;
+        to_remove_++;
         return "control";
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     std::string get_treatment(const Key& key, const std::string& feature, const Attributes& attributes)
     {
         (void)key;
         (void)feature;
         (void)attributes;
+        (void)this;
+        to_remove_++;
         return "control";
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     TreatmentWithConfig get_treatment_with_config(const std::string& key, const std::string& feature, const Attributes& attributes)
     {
         (void)key;
         (void)feature;
         (void)attributes;
+        (void)this;
+        to_remove_++;
         return {"control", ""};
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     TreatmentWithConfig get_treatment_with_config(const Key& key, const std::string& feature, const Attributes& attributes)
     {
         (void)key;
         (void)feature;
         (void)attributes;
+        (void)this;
+        to_remove_++;
         return {"control", ""};
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     bool track(const std::string& key, const std::string& trafficType, const std::string& eventType, double value = 0, const TrackProperties* props = nullptr)
     {
         (void)key;
@@ -85,9 +87,13 @@ class ClientImpl
         (void)eventType;
         (void)value;
         (void)props;
+        (void)this;
+        to_remove_++;
         return false;
     }
 
+    private:
+    int64_t to_remove_{0}; // TODO(mredolatti): Remove this (used only to prevent linter warnings regarding const methods
     std::shared_ptr<detail::Runtime> runtime_;
 };
 
@@ -96,22 +102,22 @@ class ManagerImpl
     friend Manager;
     explicit ManagerImpl(std::shared_ptr<detail::Runtime> runtime) : runtime_{std::move(runtime)} {}
     public:
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     util::Result<SplitView> split(const std::string& name) const
     {
         (void)name;
+        (void)this;
         return {};
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     util::Result<std::vector<SplitView>> splits() const
     {
+        (void)this;
         return {};
     }
 
-    // NOLINTNEXTLINE(readability-convert-member-functions-to-static) -- TODO: Remove this once this methods are implemented
     util::Result<std::vector<std::string>> split_names() const
     {
+        (void)this;
         return {};
     }
 
@@ -129,9 +135,9 @@ class ConfigImpl
     ConfigImpl& operator=(ConfigImpl&&) noexcept = default;
     ~ConfigImpl() = default;
 
-    void httpTimeout(int64_t timeout) { http_rimeout_ = timeout; }
+    void httpTimeout(int64_t timeout) { http_timeout_ = timeout; }
     private:
-    int64_t http_rimeout_;
+    int64_t http_timeout_;
 };
 
 class SplitViewImpl
@@ -176,9 +182,8 @@ class SplitViewImpl
     const std::unordered_map<std::string, std::string> configs_;
 };
 
-
-
 } // namespace detail
+
 
 inline namespace SPLITIO_NAMESPACE { // NOLINT(readability-identifier-naming)
 
@@ -186,12 +191,12 @@ Factory Factory::create(const std::string& apikey, const SDKConfig* cfg)
 {
     (void)apikey;
     (void)cfg;
-    std::shared_ptr<detail::Runtime> runtime_ptr = std::make_shared<detail::Runtime>();
-    return Factory(runtime_ptr);
+    std::shared_ptr<detail::Runtime> runtime{std::make_shared<detail::Runtime>()};
+    return Factory{runtime};
 }
 
 // Factory forwarding methods
-Factory::Factory(const std::shared_ptr<detail::Runtime>& runtime_ptr) : impl_{new detail::FactoryImpl(runtime_ptr)} {}
+Factory::Factory(const std::shared_ptr<detail::Runtime>& runtime) : impl_{new detail::FactoryImpl(runtime)} {}
 
 Client& Factory::client() const
 { 
@@ -208,7 +213,7 @@ Factory& Factory::operator=(Factory&&) noexcept = default;
 Factory::~Factory() = default;
 
 // Client forwarding methods
-Client::Client(std::shared_ptr<detail::Runtime> runtime_ptr) : impl_{new detail::ClientImpl(std::move(runtime_ptr))} {}
+Client::Client(std::shared_ptr<detail::Runtime> runtime) : impl_{new detail::ClientImpl(std::move(runtime))} {}
 
 const Attributes Client::EmptyAttributes{Attributes{}};
 
@@ -242,7 +247,7 @@ Client& Client::operator=(Client&&) noexcept = default;
 Client::~Client() = default;
 
 // Manager forwarding methods
-Manager::Manager(std::shared_ptr<detail::Runtime> runtime_ptr) : impl_{new detail::ManagerImpl(std::move(runtime_ptr))} {}
+Manager::Manager(std::shared_ptr<detail::Runtime> runtime) : impl_{new detail::ManagerImpl(std::move(runtime))} {}
 
 util::Result<SplitView> Manager::split(const std::string& name) const
 {

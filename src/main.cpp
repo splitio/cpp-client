@@ -8,6 +8,7 @@
 #include <thread>
 
 #include <splitio/foundation/coreutil/expected.hpp>
+#include <splitio/foundation/coreutil/threadpool.hpp>
 #include <splitio/foundation/mpspp/loop.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
 #include <splitio/foundation/logging/logging.hpp>
@@ -63,12 +64,12 @@ int main(int, const char**) // NOLINT
         });
 
 */
+    splitio::foundation::coreutil::ThreadPool<> executor{1};
 
-    const std::string token{"eyJhbGciOiJIUzI1NiIsImtpZCI6IjVZOU05US45QnJtR0EiLCJ0eXAiOiJKV1QifQ.eyJ4LWFibHktY2FwYWJpbGl0eSI6IntcIk56TTJNREk1TXpjMF9NVGd5TlRnMU1UZ3dOZz09X3NlZ21lbnRzXCI6W1wic3Vic2NyaWJlXCJdLFwiTnpNMk1ESTVNemMwX01UZ3lOVGcxTVRnd05nPT1fc3BsaXRzXCI6W1wic3Vic2NyaWJlXCJdLFwiY29udHJvbF9wcmlcIjpbXCJzdWJzY3JpYmVcIixcImNoYW5uZWwtbWV0YWRhdGE6cHVibGlzaGVyc1wiXSxcImNvbnRyb2xfc2VjXCI6W1wic3Vic2NyaWJlXCIsXCJjaGFubmVsLW1ldGFkYXRhOnB1Ymxpc2hlcnNcIl19IiwieC1hYmx5LWNsaWVudElkIjoiY2xpZW50SWQiLCJleHAiOjE2MTgyNTk2ODYsImlhdCI6MTYxODI1NjA4Nn0.PMvE1MwH7l_2-KmenCeThn7bLtKjrbsWNPQr-piU8dY"};
+    const std::string token;
 
 //    const std::string base_url{"https://streaming.split.io/event-stream"};
     const std::string base_url{"http://localhost:8888/sse"};
-
     const std::string channels{"NzM2MDI5Mzc0_MTgyNTg1MTgwNg==_splits,NzM2MDI5Mzc0_MTgyNTg1MTgwNg==_segments,[?occupancy=metrics.publishers]control_pri,[?occupancy=metrics.publishers]control_sec"};
     const std::string qs{"?v=1.1&accessToken=" + token + "&channels=" + channels};
 
@@ -77,23 +78,36 @@ int main(int, const char**) // NOLINT
         .is_streaming(true)
         .with_url(base_url + qs)
         .with_headers({{"Accept", "text/event-stream"}})
-        .with_read_timeout(std::chrono::seconds(70))
+        .with_read_timeout(std::chrono::seconds{70})
         .build(),
-        [&logger](const Expected<Event, Error>& result) {
+        [&logger, &executor](const Expected<Event, Error>& result) {
             if (result.has_result()) {
-                SPLITIO_LOG_INFO(logger, "Event received: {}\n", result.result()); // NOLINT
+                const auto& event{result.result()};
+                executor.submit([&logger, event]() {
+                    SPLITIO_LOG_INFO(logger, "Event received: {}\n", event); // NOLINT
+                });
             } else {
-                SPLITIO_LOG_INFO(logger, "Event parsing error: {}", static_cast<int>(result.error())); // NOLINT
+                const auto err{result.error()};
+                executor.submit([&logger, err]() {
+                    SPLITIO_LOG_INFO(logger, "Event parsing error: {}", err); // NOLINT
+                });
             }
         },
         [&logger](splitio::foundation::sse::ConnectionEndReason reason) {
             SPLITIO_LOG_INFO(logger, "SSE Connection ended with reason: {}", reason); // NOLINT
         })};
 
+
     std::thread canceller{[session, id]() {
         std::this_thread::sleep_for(std::chrono::seconds{3});
         session->cancel_transfer(id);
     }};
+
+    std::this_thread::sleep_for(std::chrono::seconds{5});
+    executor.join();
+    executor.join();
+    executor.join();
+    std::cout << "executor finished\n";
 
     loop_thread.join();
 }

@@ -14,7 +14,7 @@ class ResponseStatusLine
 
 
     public:
-    ResponseStatusLine(std::string protocol_, int64_t status, std::string reason);
+    ResponseStatusLine(std::string protocol, int64_t status, std::string reason);
     ResponseStatusLine() = delete;
     ~ResponseStatusLine() = default;
     ResponseStatusLine(const ResponseStatusLine&) = default;

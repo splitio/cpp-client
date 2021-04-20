@@ -15,7 +15,7 @@
 #endif
 
 #include <splitio/foundation/mpspp/platform.hpp>
-#include <splitio/foundation/mpspp/time.hpp>
+#include <splitio/foundation/mpspp/clocks.hpp>
 #include <splitio/foundation/mpspp/fdtracker.hpp>
 
 
@@ -44,7 +44,6 @@ class SelectWrapper
 
     private:
     logging::Logger logger_;
-    std::size_t max_trackeble_fds_;
     std::map<platform::Handle, int> mirror_;
     platform::FileDescriptorSets sets_;
 };

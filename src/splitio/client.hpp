@@ -192,7 +192,7 @@ class Manager
     util::Result<std::vector<std::string>> split_names() const;
 
     private:
-    explicit Manager(std::shared_ptr<detail::Runtime> runtime_ptr);
+    explicit Manager(std::shared_ptr<detail::Runtime> runtime);
     std::unique_ptr<detail::ManagerImpl> impl_;
 };
 
@@ -280,21 +280,24 @@ class Key
     ///
     /// \param  matchingKey     Key used to match a certain split's conditions.
     /// \param  bucketingKey    Bucketing key used to determine if percent-based tageting applies or not after a succesful match.
-    Key(std::string matchingKey, std::string bucketingKey) : matchingKey_(std::move(matchingKey)), bucketingKey_(std::move(bucketingKey)) {}
+    Key(std::string matchingKey, std::string bucketingKey) : 
+        matchingKey_(std::move(matchingKey)), 
+        bucketingKey_(std::move(bucketingKey)) 
+    {}
 
     /// \brief  Get the matching key
     ///
     /// \return a reference to the matching key
-    const std::string& matching_key() { return matchingKey_; }
+    const std::string& matching_key() const { return matchingKey_; }
 
     /// \brief  Get the bucketing key
     ///
     /// \return a reference to the bucketing key
-const std::string& bucketing_key() { return bucketingKey_; }
+    const std::string& bucketing_key() const { return bucketingKey_; }
 
     private:
-    std::string matchingKey_;
-    std::string bucketingKey_;
+    const std::string matchingKey_;
+    const std::string bucketingKey_;
 };
 
 } // namespace SPLITIO_NAMESPACE

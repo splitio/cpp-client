@@ -13,14 +13,19 @@ constexpr const std::chrono::seconds MinJumpTime{1};
 //using GenericDuration = std::chrono::duration<long, struct std::ratio<1, 1000000000>>;
 using GenericDuration = std::chrono::nanoseconds;
 
-class TimeTracker
+class Clocks
 {
     public:
-    TimeTracker();
+    Clocks();
+    ~Clocks() = default;
+    Clocks(const Clocks&) = delete;
+    Clocks(Clocks&&) = default;
+    Clocks& operator=(const Clocks&) = delete;
+    Clocks& operator=(Clocks&&) = default;
 
     void refresh();
-    std::chrono::system_clock::time_point realtime_now();
-    std::chrono::steady_clock::time_point steady_now();
+    std::chrono::system_clock::time_point realtime_now() const;
+    std::chrono::steady_clock::time_point steady_now() const;
 
     private:
     std::chrono::system_clock::time_point system_clock_now_;

@@ -7,3 +7,27 @@ unmatchedSuppression
 // The modular/library design design of the foundation components warn about functions that are locally unused,
 // even though they're meant to be used by other modules which act as consumers. Not useful and noisy in libraries.
 unusedFunction
+
+// This is already being checked by clang-tidy. We have places in code where non-explicit constructors are applicable,
+// and I don't want to add 2 different linter-directives in every place we define them.
+noExplicitConstructor
+
+// In the string_view backport, there's a template argument `size_type` that (which would normally be size_t), which
+// makes cppcheck think it's an expensive type to copy.
+passedByValue:*string_view.hpp
+
+// string_view is a backport and we want to keep it's interface as close as possible to the std. We're not making 
+// `max_size` static.
+functionStatic:*string_view.hpp:96
+
+// low-level C functions, while not directly modifying the class, modifyi underlying (often opaque) structures, that
+// imply changes in the class behavior. C++ Linters incorrectly mark these as const. An inline check has already been
+// added for clang-tidy. Adding this here as well.
+functionConst:*selfpipe.hpp:24
+functionConst:*selfpipe.cpp:34
+
+// Already commented in code. Moved-from variable is not being accessed. A member with local storage is being updated only.
+accessMoved:*any.hpp:128
+
+// non-const ref-qualified method cannot be const. cppcheck is drunk
+functionConst:*expected.hpp:73

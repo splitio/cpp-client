@@ -8,6 +8,7 @@ target_link_libraries(main
     mpspp_curl
     logging)
 
+EnableRuntimeSanitizers(main)
 EnableCompilerWarnings(main)
 
 add_library(splitio 
@@ -16,10 +17,11 @@ add_library(splitio
     splitio/csplitio.cpp)
 
 EnableCompilerWarnings(splitio)
+EnableRuntimeSanitizers(splitio)
 
 target_include_directories(splitio
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
-    SYSTEM PUBLIC ${CMAKE_PROJECT_DIR}/include)  # SYSTEM prevents this includes from propagating it's own warnings to projects using this library
+    PUBLIC ${PROJECT_SOURCE_DIR}/include)
 
 install(TARGETS splitio
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

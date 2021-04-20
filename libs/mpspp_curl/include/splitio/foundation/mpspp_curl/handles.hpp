@@ -71,7 +71,7 @@ class MultiHandle
     CURLMcode setopt(OptionType&& option, ValueType&& value);
 
     private:
-    int still_running_;
+    int still_running_{0};
     std::unique_ptr<CURLM, CURLMcode(*)(CURLM*)> handle_;
 
 };

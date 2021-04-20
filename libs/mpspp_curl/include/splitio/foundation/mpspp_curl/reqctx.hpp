@@ -50,16 +50,16 @@ class BaseRequestContext
     virtual void handle_incoming_data(const std::string& data) = 0;
 
     protected:
-    logging::Logger logger_;
     http::Request::Id id_;    
     EasyHandle handle_;
-    SessionWeakPointer session_;
     http::Request request_;
     HeaderList headers_;
     http::Headers response_headers_;
     std::string status_line_;
+    SessionWeakPointer session_;
+    logging::Logger logger_;
     
-    std::array<char, CURL_ERROR_SIZE> error_;
+    std::array<char, CURL_ERROR_SIZE> error_{'\0', '\0'};
 };
 
 class RegularRequestContext : public BaseRequestContext
@@ -87,9 +87,9 @@ class StreamingRequestContext : public BaseRequestContext
     ~StreamingRequestContext() override = default;
 
     private:
+    sse::Parser parser_;
     sse::OnEventCallback on_event_;
     sse::OnConnectionCloseCallback on_close_;
-    sse::Parser parser_;
 };
 
 } // namespace mpspp_curl

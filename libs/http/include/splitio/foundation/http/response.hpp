@@ -11,8 +11,6 @@ namespace http {
 
 class ResponseStatusLine
 {
-
-
     public:
     ResponseStatusLine(std::string protocol, int64_t status, std::string reason);
     ResponseStatusLine() = delete;

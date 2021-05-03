@@ -1,5 +1,5 @@
-#ifndef MPSPP_HTTP_COMMONS_REQUEST
-#define MPSPP_HTTP_COMMONS_REQUEST
+#ifndef SPLITIO_FOUNDATION_HTTP_REQUEST_HPP
+#define SPLITIO_FOUNDATION_HTTP_REQUEST_HPP
 
 #include <string>
 #include <chrono>
@@ -45,6 +45,7 @@ class Request
         bool event_stream_{false};
     };
 
+    Request(Verb verb, std::string url, Headers headers, std::string body, std::chrono::seconds read_timeout);
     Request(const Request&) = default;
     Request& operator=(const Request&) = default;
     Request(Request&&) = default;
@@ -56,12 +57,11 @@ class Request
     std::chrono::seconds read_timeout() const;
 
     private:
-    Request(Verb verb, std::string url, Headers headers, std::string body, std::chrono::seconds read_timeout);
-    Verb verb_;
+    Verb verb_{Verb::Get};
     std::string url_;
     Headers headers_;
     std::string body_;
-    std::chrono::seconds read_timeout_;
+    std::chrono::seconds read_timeout_{10};
 };
 
 } // namespace http

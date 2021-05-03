@@ -5,3 +5,6 @@
 [submodule "libs/logging/extern/spdlog"]
 	path = libs/logging/extern/spdlog
 	url = git@github.com:gabime/spdlog.git
+[submodule "libs/json/extern/json"]
+	path = libs/json/extern/json
+	url = git@github.com:nlohmann/json.git

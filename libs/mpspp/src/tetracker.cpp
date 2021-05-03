@@ -33,7 +33,9 @@ const TimerEvent& TimerEventTracker::next_incoming() const
 
 TimerEventTracker::HandlePointer TimerEventTracker::track(std::chrono::steady_clock::time_point when, bool repeatable, TimerEvent::Handler handler)
 {
-    return HandlePointer{backports::make_unique<EventHandle<TimerEvent>>(incoming_.emplace(std::make_shared<TimerEvent>(when, repeatable, handler)))};
+    return HandlePointer{backports::make_unique<EventHandle<TimerEvent>>(
+            incoming_.emplace(std::make_shared<TimerEvent>(when, repeatable, std::move(handler)))
+    )};
 }
 
 void TimerEventTracker::untrack(HandlePointer to_remove)

@@ -302,9 +302,9 @@ Document::ExpectedBool Document::ArrayIterator::View::as_bool() const
 
 // -- SERIALIZER
 
-Serializer::Document Serializer::make_document()
+Serializer::document_t Serializer::make_document()
 {
-    return Serializer::Document{};
+    return Serializer::document_t{};
 }
 
 } //namespace json

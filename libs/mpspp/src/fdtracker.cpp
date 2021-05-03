@@ -20,7 +20,7 @@ platform::Handle FDTracker::highest_fd() const
 
 FDTracker::HandlePointer FDTracker::track(platform::Handle handle, FileDescriptorEvent::Handler handler)
 {
-    auto new_value{std::make_shared<FileDescriptorEvent>(handle, handler)};
+    auto new_value{std::make_shared<FileDescriptorEvent>(handle, std::move(handler))};
     const auto existing{tracked_.insert(std::make_pair(handle, new_value))};
     if (!existing.second) {
         existing.first->second = new_value;

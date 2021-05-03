@@ -6,7 +6,10 @@ target_include_directories(integration_testutils
 target_sources(integration_testutils
     PRIVATE src/server.cpp)
 
+find_package(Threads REQUIRED)
+
 target_link_libraries(integration_testutils
     PUBLIC http
     PUBLIC coreutil
-    PRIVATE backports)
+    PRIVATE backports
+    PRIVATE Threads::Threads)

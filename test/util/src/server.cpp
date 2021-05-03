@@ -108,7 +108,7 @@ int64_t ConnectionAcceptor::port() const
 
 void ConnectionAcceptor::shutdown() // NOLINT(readability-make-member-function-const)
 {
-    close(listener_fd_);
+    ::shutdown(listener_fd_, SHUT_RD);
 }
 
 

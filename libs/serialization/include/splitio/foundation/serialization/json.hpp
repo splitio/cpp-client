@@ -112,9 +112,9 @@ class Document
 class Serializer
 {
     public:
-    using Document = Document;
+    using document_t = Document;
 
-    static Document make_document();
+    static document_t make_document();
 
     template<typename T>
     static std::string serialize(T&& object)
@@ -125,7 +125,7 @@ class Serializer
     template<typename T>
     static T deserialize(const std::string& source)
     {
-        return std::remove_reference<T>::type::template from_document<Serializer>(Document{nlohmann::json::parse(source)});
+        return std::remove_reference<T>::type::template from_document<Serializer>(document_t{nlohmann::json::parse(source)});
     }
 };
 

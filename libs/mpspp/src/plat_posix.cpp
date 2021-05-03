@@ -1,5 +1,6 @@
 #include <splitio/foundation/mpspp/platform.hpp>
 
+#include <cstring>
 #include <cerrno>
 #include <unistd.h>
 #include <fcntl.h>

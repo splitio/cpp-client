@@ -23,11 +23,6 @@ add_library(splitio
 EnableCompilerWarnings(splitio)
 EnableRuntimeSanitizers(splitio)
 
-
-add_executable(main3 main3.cpp)
-target_link_libraries(main3
-    PUBLIC coreutil)
-
 target_include_directories(splitio
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${PROJECT_SOURCE_DIR}/include)

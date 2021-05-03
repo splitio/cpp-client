@@ -13,7 +13,7 @@ class InList
 {
     public:
     template<class Serializer>
-    typename Serializer::Document to_document() const
+    typename Serializer::document_t to_document() const
     {
         auto doc{Serializer::make_document()};
         doc.add_string("prop", prop_);
@@ -21,7 +21,7 @@ class InList
     }
 
     template<class Serializer>
-    static InList from_document(const typename Serializer::Document& document)
+    static InList from_document(const typename Serializer::document_t& document)
     {
         auto prop_n{document.get_string("prop")};
         return InList{prop_n.has_result() ? prop_n.result() : ""};
@@ -41,7 +41,7 @@ class Nested
 {
     public:
     template<class Serializer>
-    typename Serializer::Document to_document()
+    typename Serializer::document_t to_document()
     {
         auto doc{Serializer::make_document()};
         doc.add_int("prop_n", prop_n_);
@@ -49,7 +49,7 @@ class Nested
     }
 
     template<class Serializer>
-    static Nested from_document(const typename Serializer::Document& document)
+    static Nested from_document(const typename Serializer::document_t& document)
     {
         auto prop{document.get_int("prop_n")};
         return Nested{prop.has_result() ? prop.result() : 0};
@@ -69,7 +69,7 @@ class Nester
 {
     public:
     template<class Serializer>
-    typename Serializer::Document to_document()
+    typename Serializer::document_t to_document()
     {
         auto doc{Serializer::make_document()};
         doc.add_document("n1", n1_.to_document<Serializer>());
@@ -81,10 +81,10 @@ class Nester
     }
 
     template<class Serializer>
-    static Nester from_document(const typename Serializer::Document& document)
+    static Nester from_document(const typename Serializer::document_t& document)
     {
         Nester n;
-        using Document = typename Serializer::Document;
+        using Document = typename Serializer::document_t;
         using ArrayIterator = typename Document::ArrayIterator;
         using View = typename ArrayIterator::View;
         document.get_document("n1").on_success([&n](Document&& d) { n.n1_ = Nested::from_document<Serializer>(d); });

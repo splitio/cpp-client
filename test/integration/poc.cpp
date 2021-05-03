@@ -18,12 +18,11 @@ int main() {
         return Response{ResponseStatusLine{"HTTP/1.1", 200, "OK"}, "frulaaa", {{"caca", "caca2"}}};
     });
 
-    std::thread main_thread{[&server]() { server.start(); }};
+    std::thread server_thread{[&server]() { server.start(); }};
     std::cout << "Port: " << server.port() << '\n';
 
     std::this_thread::sleep_for(std::chrono::seconds{10});
     server.stop();
-
-    main_thread.join();
+    server_thread.join();
 }
 

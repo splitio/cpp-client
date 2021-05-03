@@ -9,31 +9,48 @@ endif()
 set(CATCH2_DIR "extern/catch2")
 add_subdirectory("${CATCH2_DIR}" "${CATCH2_DIR}")
 
+# Add test helpers
+add_subdirectory(util)
+
 # Add test cases
 add_subdirectory(libs/backports)
 add_subdirectory(libs/coreutil)
 add_subdirectory(splitio)
+add_subdirectory(integration)
 
 # TODO(mredolatti):
 # Migrate this to independent targets
-add_executable(tests
-    ${BACKPORTS_TEST_FILES}
-    ${COREUTIL_TEST_FILES}
-    ${SPLITIO_INTERFACE_TEST_FILES}
-    main.cpp)
+# add_executable(unit_tests
+#     ${BACKPORTS_TEST_FILES}
+#     ${COREUTIL_TEST_FILES}
+#     ${SPLITIO_INTERFACE_TEST_FILES}
+#     ${INTEGRATION_TEST_FILES}
+#     main.cpp)
+# 
+# target_link_libraries(tests
+#     Catch2::Catch2
+#     splitio
+#     backports
+#     coreutil)
+# 
+# EnableCompilerWarnings(tests)
+# EnableRuntimeSanitizers(tests)
 
-target_link_libraries(tests
-    Catch2::Catch2
-    splitio
-    backports
-    coreutil)
+# # Grant the tests access to non-public headers:
+# target_include_directories(unit_tests
+#     PRIVATE $<TARGET_PROPERTY:splitio,INCLUDE_DIRECTORIES>)
 
-EnableCompilerWarnings(tests)
-EnableRuntimeSanitizers(tests)
+add_executable(integration_tests
+    ${INTEGRATION_TEST_FILES})
+#    main.cpp)
 
-# Grant the tests access to non-public headers:
-target_include_directories(tests
-    PRIVATE $<TARGET_PROPERTY:splitio,INCLUDE_DIRECTORIES>)
+target_link_libraries(integration_tests
+    #    Catch2::Catch2
+    coreutil
+    http
+    integration_testutils)
+
+
 
 # Enable using catch's cmake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/${CATCH2_DIR}/contrib")
@@ -41,4 +58,5 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/${CATCH2_DIR}/contrib")
 # Discover tests
 include(CTest)
 include(Catch)
-catch_discover_tests(tests)
+# catch_discover_tests(unit_tests)
+# catch_discover_tests(integration_tests)

@@ -1,15 +1,19 @@
 add_executable(main main.cpp)
-target_link_libraries(main
-    sse
-    coreutil
-    backports
-    mpspp
-    http
-    mpspp_curl
-    logging)
-
-EnableRuntimeSanitizers(main)
-EnableCompilerWarnings(main)
+ target_link_libraries(main
+     sse
+     coreutil
+     backports
+     mpspp
+     http
+     mpspp_curl
+     logging)
+ 
+ EnableRuntimeSanitizers(main)
+ EnableCompilerWarnings(main)
+ 
+add_executable(main2 main2.cpp)
+target_link_libraries(main2
+    PRIVATE serialization)
 
 add_library(splitio 
     splitio/attributes.cpp
@@ -18,6 +22,11 @@ add_library(splitio
 
 EnableCompilerWarnings(splitio)
 EnableRuntimeSanitizers(splitio)
+
+
+add_executable(main3 main3.cpp)
+target_link_libraries(main3
+    PUBLIC coreutil)
 
 target_include_directories(splitio
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}

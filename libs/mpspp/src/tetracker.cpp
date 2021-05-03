@@ -31,6 +31,9 @@ const TimerEvent& TimerEventTracker::next_incoming() const
     return *(incoming_.cbegin()->get());
 }
 
+// For some reason appleclang complains that the handle received by the function above is only used in a
+// "const-reference" mode, regardless of the std::move.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
 TimerEventTracker::HandlePointer TimerEventTracker::track(std::chrono::steady_clock::time_point when, bool repeatable, TimerEvent::Handler handler)
 {
     return HandlePointer{backports::make_unique<EventHandle<TimerEvent>>(

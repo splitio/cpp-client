@@ -4,6 +4,8 @@
 #include <string>
 #include <map>
 
+#include <splitio/foundation/coreutil/expected.hpp>
+
 namespace splitio {
 namespace foundation {
 namespace http {
@@ -14,7 +16,20 @@ class URL
     using query_t = std::map<std::string, std::string>;
 
     URL(std::string protocol, std::string host, std::string path, query_t query);
-    static URL parse(const std::string& url_str);
+
+    enum class ParseError
+    {
+        GeneralError,
+        QueryStringError
+    };
+
+    using ParseResult = coreutil::Expected<URL, ParseError>;
+    using InvalidResult = coreutil::Unexpected<ParseError>;
+    static ParseResult parse(const std::string& url_str);
+
+    using ParseQsResult = coreutil::Expected<query_t, ParseError>;
+    using InvalidQsResult = coreutil::Unexpected<ParseError>;
+    static ParseQsResult parse_query_string(const std::string& query_string);
 
     const std::string& protocol() const;
     const std::string& host() const;

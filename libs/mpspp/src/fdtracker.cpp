@@ -18,17 +18,32 @@ platform::Handle FDTracker::highest_fd() const
     return highest_fd_;
 }
 
+// For some reason appleclang complains that the handle received by the function above is only used in a
+// "const-reference" mode, regardless of the std::move.
+// NOLINTNEXTLINE(performance-unnecessary-value-param)
 FDTracker::HandlePointer FDTracker::track(platform::Handle handle, FileDescriptorEvent::Handler handler)
 {
     auto new_value{std::make_shared<FileDescriptorEvent>(handle, std::move(handler))};
+    FDTracker::HandlePointer ret{backports::make_unique<EventHandle<FileDescriptorEvent>>(new_value)};
+    const auto existing{tracked_.find(handle)};
+    if (existing == tracked_.cend()) {
+        tracked_.emplace(handle, std::move(new_value));
+    } else {
+        existing->second = std::move(new_value);
+    }
+
+
+
+    /*
     const auto existing{tracked_.insert(std::make_pair(handle, new_value))};
     if (!existing.second) {
         existing.first->second = new_value;
     }
+    */
     if (handle > highest_fd_) {
         highest_fd_ = handle;
     }
-    return FDTracker::HandlePointer(backports::make_unique<EventHandle<FileDescriptorEvent>>(new_value));
+    return ret;
 }
 
 void FDTracker::untrack(HandlePointer&& handle)

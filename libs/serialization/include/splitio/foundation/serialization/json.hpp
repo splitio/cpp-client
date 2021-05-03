@@ -63,8 +63,8 @@ class Document
         ArrayIterator& operator++();
         pointer operator->();
         reference operator*();
-        bool operator==(const ArrayIterator& other);
-        bool operator!=(const ArrayIterator& other);
+        bool operator==(const ArrayIterator& other) const;
+        bool operator!=(const ArrayIterator& other) const;
 
         private:
         View view_;

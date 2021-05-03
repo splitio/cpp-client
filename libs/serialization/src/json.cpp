@@ -240,12 +240,12 @@ Document::ArrayIterator::pointer Document::ArrayIterator::operator->()
     return &view_;
 }
 
-bool Document::ArrayIterator::operator==(const Document::ArrayIterator& other)
+bool Document::ArrayIterator::operator==(const Document::ArrayIterator& other) const
 {
     return view_.it_ == other.view_.it_;
 }
 
-bool Document::ArrayIterator::operator!=(const Document::ArrayIterator& other)
+bool Document::ArrayIterator::operator!=(const Document::ArrayIterator& other) const
 {
     return !(view_.it_ == other.view_.it_);
 }

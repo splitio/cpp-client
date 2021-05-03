@@ -87,6 +87,7 @@ class Expected
     Expected& on_success(std::function<void(result_t&&)> callback);
     Expected& on_error(std::function<void(const error_t&)> callback) const;
     Expected& on_error(std::function<void(error_t&&)> callback);
+    result_t result_or(result_t fallback);
 
     std::enable_if<std::is_nothrow_move_constructible<result_t>::value
         && std::is_nothrow_constructible<error_t>::value>
@@ -188,6 +189,16 @@ Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_error(std::
     if (!has_result()) callback(std::move(error_));
     return *this;
 }
+
+template<typename ResultType, typename ErrorType>
+typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorType>::result_or(result_t fallback)
+{
+    if (has_result()) {
+        return result();
+    }
+    return fallback;
+}
+
 
 template<typename ResultType, typename ErrorType>
 std::enable_if<std::is_nothrow_move_constructible<ResultType>::value

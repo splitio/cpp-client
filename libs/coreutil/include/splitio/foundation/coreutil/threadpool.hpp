@@ -57,6 +57,8 @@ class ThreadPool
     private:
     using queue_t = ThreadSafeQueue<detail::CallableWrapper>;
     void do_work();
+
+    std::atomic_int64_t ready_{0};
     std::shared_ptr<std::atomic_bool> reject_elements_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> aborted_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};

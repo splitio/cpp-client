@@ -12,6 +12,10 @@ ThreadPool<DestructionPolicy>::ThreadPool(size_t count) :
     while (count--) {
         threads_.emplace_back(&ThreadPool::do_work, this);
     }
+
+    // wait until all threads have initialized, otherwise, if the threadpool is destroyed too soon,
+    // worker threads might not have initialized their basic status flags and crap out.
+   while (ready_.load() != threads_.size()); 
 }
 
 // This method may only throw if the queue's mutex isn't initialized
@@ -21,10 +25,6 @@ template <typename DestructionPolicy>
 ThreadPool<DestructionPolicy>::~ThreadPool() //NOLINT(bugprone-exception-escape)
 {
     incoming_->update_external_condition([this]() { destroyed_->store(true); });
-
-//    for (auto& t: threads_) {
-//        DestructionPolicy::apply(t);
-//    }
 }
 
 template <typename DestructionPolicy>
@@ -70,6 +70,7 @@ void ThreadPool<DestructionPolicy>::do_work()
     auto destroyed_ref{destroyed_};
     auto aborted_ref{aborted_};
     auto incoming_ref{incoming_};
+    ready_.fetch_add(1);
 
     while (true) {
         auto maybe_callable{incoming_ref->pop()};

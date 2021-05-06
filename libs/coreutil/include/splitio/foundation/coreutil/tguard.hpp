@@ -25,7 +25,6 @@ struct is_invocable_r : // NOLINT
 
 #include <mutex>
 #include <thread>
-#include <iostream>
 
 namespace splitio {
 namespace foundation {
@@ -80,7 +79,6 @@ class ThreadGuard
     {
         std::lock_guard<std::mutex> l{join_guard_};
         if (guarded_.joinable()) {
-            std::cout << "APPLYING POLICY\n";
             policy_t::apply(guarded_);
         }
     }

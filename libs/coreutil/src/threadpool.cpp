@@ -8,7 +8,7 @@ template <typename DestructionPolicy>
 ThreadPool<DestructionPolicy>::ThreadPool(size_t count) :
     incoming_{std::make_shared<ThreadPool<DestructionPolicy>::queue_t>([this]() { return aborted_->load() || destroyed_->load(); })}
 {
-    threads_.reserve(count);
+//    threads_.reserve(count);
     while (count--) {
         threads_.emplace_back(&ThreadPool::do_work, this);
     }

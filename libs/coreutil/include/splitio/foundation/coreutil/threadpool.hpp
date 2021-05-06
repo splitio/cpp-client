@@ -4,7 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <thread>
-#include <vector>
+#include <list>
 
 #include <splitio/foundation/coreutil/tsqueue.hpp>
 #include <splitio/foundation/coreutil/tguard.hpp>
@@ -60,7 +60,7 @@ class ThreadPool
     std::shared_ptr<std::atomic_bool> reject_elements_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> aborted_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};
-    std::vector<ThreadGuard<DestructionPolicy>> threads_;
+    std::list<ThreadGuard<DestructionPolicy>> threads_;
     std::shared_ptr<queue_t> incoming_;
 };
 

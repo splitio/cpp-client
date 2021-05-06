@@ -96,6 +96,6 @@ if [ $? -ne 0 ]; then
     exit 4
 fi
 
-#if [ ${TESTING} == "ON" ]; then
-#    ARGS="-VV" ctest
-#fi
+if [ ${TESTING} == "ON" ]; then
+    ARGS="-VV" ctest
+fi

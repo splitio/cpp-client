@@ -1,6 +1,7 @@
 #ifndef MPSPP_COREUTIL_EXPECTED
 #define MPSPP_COREUTIL_EXPECTED
 
+#include <initializer_list>
 #include <type_traits>
 #include <utility>
 #include <functional>
@@ -89,8 +90,10 @@ class Expected
     Expected& on_error(std::function<void(error_t&&)> callback);
     result_t result_or(result_t fallback);
 
-    std::enable_if<std::is_nothrow_move_constructible<result_t>::value
-        && std::is_nothrow_constructible<error_t>::value>
+    typename std::enable_if<
+        std::is_nothrow_move_constructible<result_t>::value
+        && std::is_nothrow_constructible<error_t>::value
+    >::type
     //    && std::is_swappable<result_t&>::value
     //    && std::is_swappable<error_t&>>
     swap(Expected<result_t, error_t>& rhs);
@@ -201,8 +204,10 @@ typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorTyp
 
 
 template<typename ResultType, typename ErrorType>
-std::enable_if<std::is_nothrow_move_constructible<ResultType>::value
-    && std::is_nothrow_constructible<ErrorType>::value>
+typename std::enable_if<
+    std::is_nothrow_move_constructible<ResultType>::value
+    && std::is_nothrow_constructible<ErrorType>::value
+>::type
 //    && std::is_swappable<ResultType&>::value
 //    && std::is_swappable<ErrorType&>::value>
 Expected<ResultType, ErrorType>::swap(Expected<ResultType, ErrorType>& rhs)
@@ -222,15 +227,9 @@ Expected<ResultType, ErrorType>::swap(Expected<ResultType, ErrorType>& rhs)
         new (&result_) ResultType(std::move(rhs.result_));
         ok_ = true;
         rhs.result_.~ResultType();
-        new (*rhs.error_) ErrorType(std::move(my_error));
+        new (&rhs.error_) ErrorType(std::move(my_error));
         rhs.ok_ = false;
     }
-}
-
-template<typename E>
-void if_both(E e1, E e2, std::function<void(typename E::result_t&&, typename E::result_t&&)> f)
-{
-    if (e1.has_result() && e2.has_result()) f(std::move(e1.result()), std::move(e2.result()));
 }
 
 // C++11 compliant if_all<T, Ts...> implementation for Expected<R, E>
@@ -240,7 +239,7 @@ namespace detail {
 template <typename TF, typename... Ts>
 void for_each_argument(TF&& f, Ts&&... xs)
 {
-    (void)(int[]){(f(std::forward<Ts>(xs)), 0)...};  //NOLINT(modernize-avoid-c-arrays) -- just forcing an init_list expansion. no array really involved.
+    (void)std::initializer_list<int>{((void) f(std::forward<Ts>(xs)), 0)...};
 }
 
 class SuccessExpectedAccum

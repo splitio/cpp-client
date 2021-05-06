@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <splitio/foundation/coreutil/tsqueue.hpp>
+#include <splitio/foundation/coreutil/tguard.hpp>
 
 namespace splitio {
 namespace foundation {
@@ -36,34 +37,6 @@ namespace detail {
     };
 } // namespace detail
 
-namespace policies {
-
-class JoinOnDestruct
-{
-    public:
-    static void apply(std::thread& t) { t.join(); }
-    private:
-    JoinOnDestruct() = default;
-};
-
-class DetachOnDestruct
-{
-    public:
-    static void apply(std::thread& t) { t.detach(); }
-    private:
-    DetachOnDestruct() = default;
-};
-
-class AbortOnDestruct
-{
-    public:
-    static void apply(std::thread& t) { (void)t; }
-    private:
-    AbortOnDestruct() = default;
-};
-
-} // namespace policies
-
 template <typename DestructionPolicy = policies::DetachOnDestruct>
 class ThreadPool
 {
@@ -82,11 +55,13 @@ class ThreadPool
     void join();
 
     private:
+    using queue_t = ThreadSafeQueue<detail::CallableWrapper>;
     void do_work();
-    std::atomic_bool reject_elements_{false};
-    std::atomic_bool aborted_{false};
-    std::vector<std::thread> threads_;
-    ThreadSafeQueue<detail::CallableWrapper> incoming_;
+    std::shared_ptr<std::atomic_bool> reject_elements_{std::make_shared<std::atomic_bool>(false)};
+    std::shared_ptr<std::atomic_bool> aborted_{std::make_shared<std::atomic_bool>(false)};
+    std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};
+    std::vector<ThreadGuard<DestructionPolicy>> threads_;
+    std::shared_ptr<queue_t> incoming_;
 };
 
 } // namespace coreutil

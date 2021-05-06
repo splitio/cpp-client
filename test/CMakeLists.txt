@@ -18,23 +18,21 @@ add_subdirectory(libs/coreutil)
 add_subdirectory(splitio)
 add_subdirectory(integration)
 
-# TODO(mredolatti):
-# Migrate this to independent targets
-# add_executable(unit_tests
-#     ${BACKPORTS_TEST_FILES}
-#     ${COREUTIL_TEST_FILES}
-#     ${SPLITIO_INTERFACE_TEST_FILES}
-#     ${INTEGRATION_TEST_FILES}
-#     main.cpp)
-# 
-# target_link_libraries(tests
-#     Catch2::Catch2
-#     splitio
-#     backports
-#     coreutil)
-# 
-# EnableCompilerWarnings(tests)
-# EnableRuntimeSanitizers(tests)
+add_executable(unit_tests
+    #    ${BACKPORTS_TEST_FILES}
+    ${COREUTIL_TEST_FILES}
+    #    ${SPLITIO_INTERFACE_TEST_FILES}
+    #    ${INTEGRATION_TEST_FILES}
+    main.cpp)
+
+target_link_libraries(unit_tests
+    Catch2::Catch2
+    splitio
+    backports
+    coreutil)
+
+EnableCompilerWarnings(unit_tests)
+EnableRuntimeSanitizers(unit_tests)
 
 # # Grant the tests access to non-public headers:
 # target_include_directories(unit_tests
@@ -58,5 +56,5 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/${CATCH2_DIR}/contrib")
 # Discover tests
 include(CTest)
 include(Catch)
-# catch_discover_tests(unit_tests)
+ catch_discover_tests(unit_tests)
 # catch_discover_tests(integration_tests)

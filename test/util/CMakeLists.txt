@@ -13,3 +13,9 @@ target_link_libraries(integration_testutils
     PUBLIC coreutil
     PRIVATE backports
     PRIVATE Threads::Threads)
+
+if (WIN32)
+    target_link_libraries(integration_testutils
+        PRIVATE wsock32
+        PRIVATE ws2_32)
+endif()

@@ -8,6 +8,44 @@
 #include <memory>
 #include <array>
 
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <netinet/tcp.h>
+#include <netdb.h>
+#include <unistd.h>
+
+namespace splitio {
+namespace test {
+namespace util {
+namespace platform {
+    using socket_t = int;
+    using option_t = int;
+    const auto ShutWr{SHUT_WR};
+    const auto ShutRd{SHUT_RD};
+} // namespace detail
+} // namespace util
+} // namespace test
+} // namespace splitio
+#else
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
+#include <ws2tcpip.h> 
+
+namespace splitio {
+namespace test {
+namespace util {
+namespace platform {
+    using socket_t = SOCKET;
+    using option_t = const char;
+    const auto ShutWr{SD_SEND};
+    const auto ShutRd{SD_RECEIVE};
+} // namespace detail
+} // namespace util
+} // namespace test
+} // namespace splitio
+#endif
+
+
 #include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/http/response.hpp>
 #include <splitio/foundation/coreutil/expected.hpp>
@@ -25,13 +63,13 @@ class Connection
     using buffer_t = std::array<char, 1024 * 512>;
     using buffer_pointer_t = std::unique_ptr<buffer_t>;
 
-    explicit Connection(int fd);
+    explicit Connection(platform::socket_t fd);
     buffer_pointer_t read();
     void write(const std::string& data);
     void finish();
 
     private:
-    int fd_;
+    platform::socket_t fd_;
 };
 
 class ConnectionAcceptor
@@ -55,7 +93,7 @@ class ConnectionAcceptor
 
     private:
     int64_t port_{12345};
-    int listener_fd_;
+    platform::socket_t listener_fd_;
 };
 
 class RequestParser

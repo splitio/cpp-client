@@ -1,9 +1,5 @@
 #include <splitio/test/util/server.hpp>
 
-#include <sys/socket.h>
-#include <netinet/tcp.h>
-#include <netdb.h>
-#include <unistd.h>
 #include <thread>
 #include <sstream>
 #include <iostream>
@@ -17,9 +13,45 @@ namespace splitio {
 namespace test {
 namespace util {
 
+namespace platform {
+#ifndef _WIN32
+static auto close_socket{&close};
+#else
+static auto close_socket{&closesocket};
+#endif
+}// namespace platform
+
 using foundation::backports::string_view;
 
 namespace detail {
+
+// WSA Initializer in case we're in windows
+#ifdef _WIN32
+namespace win32 {
+class WSAInitializer
+{
+    public:
+    WSAInitializer()
+    {
+        WSADATA wsaData;
+        if (WSAStartup(0x202, &wsaData) != 0) {
+            // TODO(mredolatti): ?
+            std::cerr << "WSA STARTUP FAILED\n";
+            std::abort();
+        }
+    }
+    WSAInitializer(const WSAInitializer&) = delete;
+    WSAInitializer(WSAInitializer&&) = delete;
+    WSAInitializer& operator=(const WSAInitializer&) = delete;
+    WSAInitializer& operator=(WSAInitializer&&) = delete;
+    ~WSAInitializer()
+    {
+        WSACleanup();
+    }
+};
+static WSAInitializer _wsaInit;
+} // namespace win32
+#endif
 
 // Connection Acceptor
 
@@ -33,7 +65,7 @@ ConnectionAcceptor::ConnectionAcceptor()
 
     struct addrinfo* res;
     std::string port_str{std::to_string(0)};
-    if (getaddrinfo(nullptr, port_str.c_str(), &hints, &res) != 0) {
+    if (::getaddrinfo(nullptr, port_str.c_str(), &hints, &res) != 0) {
         perror ("getaddrinfo() error");
         exit(1);
     }
@@ -41,8 +73,8 @@ ConnectionAcceptor::ConnectionAcceptor()
     // socket and bind
     struct addrinfo* p;
     for (p = res; p!=nullptr; p=p->ai_next) {
-        int option{1};
         listener_fd_= socket(p->ai_family, p->ai_socktype, 0);
+        platform::option_t option{1};
         setsockopt(listener_fd_, SOL_SOCKET, SO_REUSEADDR, &option, sizeof(option));
         if (listener_fd_== -1) {
             continue;
@@ -94,8 +126,8 @@ ConnectionAcceptor::ExpectedConnection ConnectionAcceptor::accept()  // NOLINT(r
         return ConnectionAcceptor::AcceptError{ConnectionAcceptor::Error::Broken};
     }
 
-    const auto one{1};
-    auto res{setsockopt(conn_fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one))};
+    platform::option_t option{1};
+    auto res{setsockopt(conn_fd, IPPROTO_TCP, TCP_NODELAY, &option, sizeof(option))};
     std::cout << "sockopt: " << res << '\n';
 
     return Connection{conn_fd};
@@ -108,14 +140,14 @@ int64_t ConnectionAcceptor::port() const
 
 void ConnectionAcceptor::shutdown() // NOLINT(readability-make-member-function-const)
 {
-    ::shutdown(listener_fd_, SHUT_RD);
-    ::close(listener_fd_);
+    ::shutdown(listener_fd_, platform::ShutRd);
+    platform::close_socket(listener_fd_);
 }
 
 
 // Connection:
 
-Connection::Connection(int fd) :
+Connection::Connection(platform::socket_t fd) :
     fd_{fd}
 {}
 
@@ -137,17 +169,17 @@ Connection::buffer_pointer_t Connection::read() // NOLINT
 
 void Connection::write(const std::string& data) // NOLINT
 {
-    auto result{::write(fd_, data.data(), data.size())};
+    auto result{::send(fd_, data.data(), data.size(), 0)};
     std::cout << "write result: " << result << '\n';
 }
 
 void Connection::finish() //NOLINT
 {
-    auto res{shutdown(fd_, SHUT_WR)};
+    auto res{shutdown(fd_, platform::ShutWr)};
     if (res) {
         std::cout << "error shutting down FD " << fd_ << " for writing\n";
     }
-    res = close(fd_);
+    res = platform::close_socket(fd_);
     std::cout  << "close result: " << res << '\n';
 }
 

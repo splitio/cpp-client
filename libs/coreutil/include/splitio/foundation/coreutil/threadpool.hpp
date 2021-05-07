@@ -62,8 +62,8 @@ class ThreadPool
     std::shared_ptr<std::atomic_bool> reject_elements_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> aborted_{std::make_shared<std::atomic_bool>(false)};
     std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};
-    std::list<ThreadGuard<DestructionPolicy>> threads_;
     std::shared_ptr<queue_t> incoming_;
+    std::list<ThreadGuard<DestructionPolicy>> threads_;
 };
 
 } // namespace coreutil

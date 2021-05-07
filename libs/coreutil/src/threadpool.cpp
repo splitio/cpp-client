@@ -4,9 +4,29 @@ namespace splitio {
 namespace foundation {
 namespace coreutil {
 
+namespace detail {
+class StatusCheck
+{
+    public:
+    StatusCheck(std::shared_ptr<std::atomic_bool> aborted, std::shared_ptr<std::atomic_bool> destroyed) :
+        aborted_{std::move(aborted)},
+        destroyed_{std::move(destroyed)}
+    {}
+
+    bool operator()()
+    {
+        return aborted_->load() || destroyed_->load();
+    }
+
+    private:
+    std::shared_ptr<std::atomic_bool> aborted_;
+    std::shared_ptr<std::atomic_bool> destroyed_;
+};
+} // namespace detail
+
 template <typename DestructionPolicy>
 ThreadPool<DestructionPolicy>::ThreadPool(size_t count) :
-    incoming_{std::make_shared<ThreadPool<DestructionPolicy>::queue_t>([this]() { return aborted_->load() || destroyed_->load(); })}
+    incoming_{std::make_shared<ThreadPool<DestructionPolicy>::queue_t>(detail::StatusCheck{aborted_, destroyed_})}
 {
 //    threads_.reserve(count);
     while (count--) {
@@ -88,7 +108,7 @@ void ThreadPool<DestructionPolicy>::do_work()
                     }
 
                     // Drain the queue and then return
-                    while (!incoming_ref->has_items()) {
+                    while (incoming_ref->has_items()) {
                         auto maybe{incoming_ref->pop_if_not_empty()};
                         if (maybe.has_result() && !maybe.result().is_centinel()) {
                             maybe.result();

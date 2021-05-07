@@ -56,7 +56,7 @@ class ThreadSafeQueue
     Expected<T, QueueStatus> pop_if_not_empty()
     {
         auto destroyed = destroyed_;
-        std::lock_guard<std::mutex> lock{mutex_};
+        std::unique_lock<std::mutex> lock{mutex_};
         if (destroyed->load()) {
             return Unexpected<QueueStatus>{QueueStatus::Destroyed};
         }
@@ -98,7 +98,8 @@ class ThreadSafeQueue
     void push(T&& item)
     {
         auto destroyed = destroyed_;
-        { std::unique_lock<std::mutex> lock{mutex_};
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
             if (destroyed->load()) {
                 return;
             }
@@ -109,13 +110,14 @@ class ThreadSafeQueue
 
     bool has_items() const
     {
-        std::lock_guard<std::mutex> lock{mutex_};
+        std::unique_lock<std::mutex> lock{mutex_};
         return !queue_.empty();
     }
 
     void update_external_condition(const std::function<void(void)>& op)
     {
-        { std::lock_guard<std::mutex> lock{mutex_};
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
             op();
         }
         cv_.notify_all();

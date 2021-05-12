@@ -13,6 +13,7 @@ EventLoop::EventLoop(logging::Logger logger) :
     fds_{logger},
     logger_{std::move(logger)},
     timeout_blocktime_{std::chrono::system_clock::duration::zero()},
+    clocks_{detail::MaxBlockTime, detail::MinSelectWaitTime},
     io_blocktime_{std::chrono::system_clock::duration::zero()}
 {
     setup_fd(sp_.read_handle(), true, false, [this](bool, bool) { sp_.ack(); }); // Async awakening
@@ -21,7 +22,7 @@ EventLoop::EventLoop(logging::Logger logger) :
 TimerEventTracker::HandlePointer EventLoop::setup_timer(std::chrono::steady_clock::duration delay, TimerEvent::Handler handler)
 {
     active_event_count_++;
-    return timers_.track(clocks_.steady_now() + delay, false, std::move(handler));
+    return timers_.track(clocks_.steady_now(), delay, false, std::move(handler));
 }
 
 EventLoop::FDEventHandle EventLoop::setup_fd(platform::Handle handle, bool read, bool write, FDHandler handler)
@@ -54,6 +55,7 @@ void EventLoop::start()
     loop();
 }
 
+/*
 std::pair<detail::GenericDuration, detail::GenericDuration> EventLoop::calculate_times() const
 {
     std::chrono::steady_clock::duration wait_time{detail::GenericDuration::zero()};
@@ -63,12 +65,12 @@ std::pair<detail::GenericDuration, detail::GenericDuration> EventLoop::calculate
     if (!flags_.single_iteration && active_event_count_) {
         wait_time = detail::MaxBlockTime;
 
-        if (timers_.has_incoming()) {
-            const auto to{timers_.next_incoming().at() - clocks_.steady_now()};
+        timers_.next_expiration().on_success([&wait_time, this](TimerEventTracker::TimePoint&& tp) {
+            const auto to{tp - clocks_.steady_now()};
             if (wait_time > to) {
                 wait_time = to;
             }
-        }
+        });
 
         // don't let timeouts decrease the waittime below timeout_blocktime 
         if (wait_time < timeout_blocktime_) {
@@ -100,12 +102,13 @@ std::pair<detail::GenericDuration, detail::GenericDuration> EventLoop::calculate
     }
     return {wait_time, sleep_time};
 }
+*/
 
 void EventLoop::invoke_pending_handlers()
 {
     while (timers_.has_pending()) {
-        const auto ev{timers_.pop_pending()};
-        ev->invoke_handler();
+        auto ev{timers_.pop_pending()};
+        ev.on_success([](const TimerEventTracker::EventPointer& ep) { ep->invoke_handler(); });
     }
 
     while (fds_.has_pending()) {
@@ -138,12 +141,18 @@ void EventLoop::loop()
         // calculate blocking time
         detail::GenericDuration wait_time;
         detail::GenericDuration sleep_time;
-        std::tie(wait_time, sleep_time) = calculate_times();
+        std::tie(wait_time, sleep_time) = clocks_.calculate_times(timers_.has_pending()
+                ? detail::Clocks::time_point_t{timers_.next_expiration().result()}
+                : detail::Clocks::time_point_t::max());
 
         ++iteration_count_;
 
         // Wait for an event to happen
         select_wrapper_.poll(fds_, wait_time);
+        if (loop_done_.load()) {
+            // if stop was requested from an async task
+            return;
+        }
 
         // In case we were awaken by an async event, handle it immediately,
         // since it may schedule a new timer.

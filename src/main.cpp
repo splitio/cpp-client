@@ -113,9 +113,49 @@ int main(int, const char**) // NOLINT
     loop_thread.join();
 
     */
-    splitio::foundation::coreutil::ThreadPool<splitio::foundation::coreutil::policies::JoinOnDestruct> tp{1};
-    for (size_t i{0}; i < 10; i++) {
-        tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
+
+    {
+
+        splitio::foundation::coreutil::ThreadPool<> tp{5};
+
+        std::array<bool, 10> updated;
+        std::mutex update_guard;
+        updated.fill(false);
+        for (size_t i{0}; i < updated.size(); i++) {
+            tp.submit([&updated, &update_guard, i]() {
+                std::this_thread::sleep_for(std::chrono::seconds{1});
+                {
+                    std::lock_guard<std::mutex> l{update_guard};
+                    updated[i] = true;
+                }
+            });
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1500});
+        {
+            std::lock_guard<std::mutex> l{update_guard};
+            std::cout << std::boolalpha << updated[4] << '\n';
+        }
+
+        tp.join();
+        {
+            std::lock_guard<std::mutex> l{update_guard};
+            std::cout << std::boolalpha << updated[9] << '\n';
+        }
     }
+
+    {
+        splitio::foundation::coreutil::ThreadPool<splitio::foundation::coreutil::policies::DetachOnDestruct> tp{1};
+        for (size_t i{0}; i < 10; i++) {
+            tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
+        }
+    }
+
+    {
+        splitio::foundation::coreutil::ThreadPool<splitio::foundation::coreutil::policies::JoinOnDestruct> tp{1};
+        for (size_t i{0}; i < 10; i++) {
+            tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
+        }
+    }
+
 
 }

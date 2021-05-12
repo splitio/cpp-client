@@ -15,21 +15,34 @@ add_subdirectory(util)
 # Add test cases
 add_subdirectory(libs/backports)
 add_subdirectory(libs/coreutil)
+add_subdirectory(libs/http)
+add_subdirectory(libs/mpspp)
 add_subdirectory(splitio)
 add_subdirectory(integration)
 
 add_executable(unit_tests
-    #    ${BACKPORTS_TEST_FILES}
+    ${BACKPORTS_TEST_FILES}
+    ${MPSPP_TEST_FILES}
+    ${HTTP_TEST_FILES}
     ${COREUTIL_TEST_FILES}
-    #    ${SPLITIO_INTERFACE_TEST_FILES}
-    #    ${INTEGRATION_TEST_FILES}
+    # ${SPLITIO_INTERFACE_TEST_FILES}
     main.cpp)
 
 target_link_libraries(unit_tests
-    Catch2::Catch2
-    splitio
-    backports
-    coreutil)
+    PRIVATE Catch2::Catch2
+    PRIVATE splitio
+    PRIVATE http
+    PRIVATE backports
+    PRIVATE mpspp
+    PRIVATE coreutil
+    PRIVATE logging)
+
+# Link against winsock if in windows
+if (WIN32)
+    target_link_libraries(unit_tests
+        PRIVATE wsock32
+        PRIVATE ws2_32)
+endif()
 
 EnableCompilerWarnings(unit_tests)
 EnableRuntimeSanitizers(unit_tests)
@@ -38,17 +51,15 @@ EnableRuntimeSanitizers(unit_tests)
 # target_include_directories(unit_tests
 #     PRIVATE $<TARGET_PROPERTY:splitio,INCLUDE_DIRECTORIES>)
 
-add_executable(integration_tests
-    ${INTEGRATION_TEST_FILES})
+# add_executable(integration_tests
+#     ${INTEGRATION_TEST_FILES})
 #    main.cpp)
 
-target_link_libraries(integration_tests
+# target_link_libraries(integration_tests
     #    Catch2::Catch2
-    coreutil
-    http
-    integration_testutils)
-
-
+    #    coreutil
+    #    http
+    #    integration_testutils)
 
 # Enable using catch's cmake modules
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/${CATCH2_DIR}/contrib")

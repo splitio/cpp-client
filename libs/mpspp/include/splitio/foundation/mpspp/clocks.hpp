@@ -2,6 +2,7 @@
 #define __MPSPP_TIME_HPP
 
 #include <chrono>
+#include <utility>
 
 namespace splitio {
 namespace foundation {
@@ -16,7 +17,10 @@ using GenericDuration = std::chrono::nanoseconds;
 class Clocks
 {
     public:
-    Clocks();
+    using duration_t = std::chrono::steady_clock::duration;
+    using time_point_t = std::chrono::steady_clock::time_point;
+
+    Clocks(duration_t max_block_time, duration_t min_wait_time);
     ~Clocks() = default;
     Clocks(const Clocks&) = delete;
     Clocks(Clocks&&) = default;
@@ -26,12 +30,16 @@ class Clocks
     void refresh();
     std::chrono::system_clock::time_point realtime_now() const;
     std::chrono::steady_clock::time_point steady_now() const;
+    std::pair<detail::GenericDuration, detail::GenericDuration> calculate_times(time_point_t next_expiration) const;
 
     private:
     std::chrono::system_clock::time_point system_clock_now_;
     std::chrono::steady_clock::time_point steady_clock_now_;
     std::chrono::steady_clock::time_point last_system_now_refresh_;
     GenericDuration system_steady_diff_;
+    Clocks::duration_t max_block_time_;
+    Clocks::duration_t min_wait_time_;
+
 };
 
 } // namespace detail

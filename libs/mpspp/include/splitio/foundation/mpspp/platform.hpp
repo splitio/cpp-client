@@ -4,7 +4,9 @@
 #include <array>
 
 #ifdef _WIN32
+    #define NOMINMAX
     #include <winsock2.h>
+    #undef NOMINMAX
 #else
     #include <sys/select.h>
     #include <sys/types.h>

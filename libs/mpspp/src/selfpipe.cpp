@@ -34,11 +34,23 @@ void SelfPipe::trigger()
 void SelfPipe::ack() //// NOLINT(readability-make-member-function-const)
 {
     std::array<char, 4> dummy;
-    auto res{platform::pipe_read(read_handle(), dummy.data(), dummy.size())};
-    // TODO(mredolatti): ?
-//    if (res == SOCKET_ERROR) {
-//        std::cout << "error en el read: " << WSAGetLastError() << '\n';
-//    }
+    while (true) {
+        auto res{platform::pipe_read(read_handle(), dummy.data(), dummy.size())};
+#ifdef _WIN32
+        if (res == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
+            // windows way of signaling that no more data is available
+            break;
+        }
+#endif
+        if (res >= 0 && res < dummy.size()) {
+            // we're done
+            break;
+        }
+        if (res < 0) {
+            // TODO(mredolatti): Handle error! maybe propagate it?
+            break;
+        }
+    }
 }
 
 } // namespace internal

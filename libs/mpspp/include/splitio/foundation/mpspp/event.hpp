@@ -31,9 +31,6 @@ class BaseEvent
     /// \brief	Virtual function to invoke handlers. to be implemented by each event.
     virtual bool invoke_handler() = 0;
 
-    bool is_active() const { return active_; }
-    void cancel() { active_ = false; }  // TODO(mredolatti): REVIEW THIS
-
     bool is_pending() const { return pending_; }
     void set_pending_status(bool pending) { pending_ = pending; }
 
@@ -42,7 +39,6 @@ class BaseEvent
 
     private:
     bool pending_{false};
-    bool active_{true};
 };
 
 class FileDescriptorEvent : public BaseEvent
@@ -68,7 +64,6 @@ class FileDescriptorEvent : public BaseEvent
     platform::Handle fd_;
     bool read_ready_{false};
     bool write_ready_{false};
-    bool cancelled_{false};
 
     Handler handler_;
 };
@@ -77,29 +72,26 @@ class TimerEvent : public BaseEvent
 {
     public:
     using Handler = std::function<void(void)>;
-    TimerEvent(std::chrono::steady_clock::time_point when, bool repeatable, Handler handler);
-    std::chrono::steady_clock::time_point at() const;
-    detail::GenericDuration repeat() const;
+    using TimePoint = std::chrono::steady_clock::time_point;
+    using Duration = std::chrono::steady_clock::duration;
+
+    TimerEvent(TimePoint now, Duration after, bool repeatable, Handler handler);
+    ~TimerEvent() override = default;
+    TimerEvent(const TimerEvent&) = delete;
+    TimerEvent(TimerEvent&&) = default;
+    TimerEvent& operator=(const TimerEvent&) = delete;
+    TimerEvent& operator=(TimerEvent&&) = default;
+
     bool invoke_handler() override;
-    void reset();
+    std::chrono::steady_clock::time_point at() const;
+    bool repeatable() const;
     bool operator<(const TimerEvent& rhs) const;
 
     private:
-    std::chrono::steady_clock::time_point at_;
+    TimePoint at_;
+    Duration after_;
     bool repeatable_{false};
-    detail::GenericDuration repeat_{detail::GenericDuration::zero()};
     Handler handler_;
-};
-
-class PeriodicEvent : public BaseEvent
-{
-    public:
-    std::chrono::system_clock::time_point at() const { return at_; }
-    bool invoke_handler() override;
-    bool operator<(const PeriodicEvent& rhs) const;
-
-    private:
-    std::chrono::system_clock::time_point at_;
 };
 
 } // namespace mpspp

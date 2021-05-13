@@ -22,7 +22,7 @@ namespace platform {
 
 #ifdef _WIN32
     using Handle = SOCKET;
-    using P_SSIZE_T = SSIZE_T;
+    using P_SSIZE_T = int;
 #else
     using Handle = int;
     using P_SSIZE_T = ssize_t;
@@ -49,6 +49,7 @@ class FileDescriptorSets
     
 int ERRNO();
 int make_pipe(std::array<Handle, 2>& handles);
+void close_pipe(Handle read_handle, Handle write_handle);
 P_SSIZE_T pipe_read(Handle fd, void *dummy, size_t length);
 P_SSIZE_T pipe_write(Handle fd, const void *buf, size_t n);
 

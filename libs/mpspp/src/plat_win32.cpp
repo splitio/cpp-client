@@ -171,7 +171,8 @@ P_SSIZE_T pipe_read(Handle handle, void *data, size_t length)
     DWORD flags = 0;
     buf.buf = (char *) data;
     buf.len = length;
-    return WSARecv(handle, &buf, 1, &recvd, &flags, 0, 0);
+    auto res{ WSARecv(handle, &buf, 1, &recvd, &flags, 0, 0) };
+    return (res == 0) ? recvd : res;
 }
 
 P_SSIZE_T pipe_write(Handle handle, const void* data, size_t length)
@@ -183,6 +184,11 @@ P_SSIZE_T pipe_write(Handle handle, const void* data, size_t length)
     return WSASend (handle, &buf, 1, &sent, 0, 0, 0);
 }
 
+void close_pipe(Handle read_handle, Handle write_handle)
+{
+    closesocket(read_handle);
+    closesocket(write_handle);
+}
 
 
 } // namespace platform

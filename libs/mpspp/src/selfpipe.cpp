@@ -21,6 +21,12 @@ SelfPipe::SelfPipe()
     }
 }
 
+SelfPipe::~SelfPipe()
+{
+    platform::close_pipe(fds_[0], fds_[1]);
+}
+
+
 platform::Handle SelfPipe::read_handle() const
 {
     return fds_[0];
@@ -37,9 +43,12 @@ void SelfPipe::ack() //// NOLINT(readability-make-member-function-const)
     while (true) {
         auto res{platform::pipe_read(read_handle(), dummy.data(), dummy.size())};
 #ifdef _WIN32
-        if (res == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK) {
+        if (res == SOCKET_ERROR) {
+            auto err{ WSAGetLastError() };
             // windows way of signaling that no more data is available
-            break;
+            if (err == WSAEWOULDBLOCK) {
+                break;
+            }
         }
 #endif
         if (res >= 0 && res < dummy.size()) {

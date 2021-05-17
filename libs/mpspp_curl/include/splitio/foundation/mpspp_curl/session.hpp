@@ -45,6 +45,7 @@ class Session : public std::enable_shared_from_this<Session>
 {
     public:
     using LoopPointer = std::shared_ptr<mpspp::EventLoop>;
+    using Pointer = std::shared_ptr<Session>;
 
     static std::shared_ptr<Session> make(LoopPointer loop, logging::Logger);
     ~Session();

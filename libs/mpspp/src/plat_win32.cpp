@@ -184,12 +184,18 @@ P_SSIZE_T pipe_write(Handle handle, const void* data, size_t length)
     return WSASend (handle, &buf, 1, &sent, 0, 0, 0);
 }
 
-void close_pipe(Handle read_handle, Handle write_handle)
+void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle)
 {
-    closesocket(read_handle);
-    closesocket(write_handle);
+    // make the socket non-blocking
+    auto arg{static_cast<unsigned long>(1)};
+    ioctlsocket(handle, FIONBIO, &arg);
+    ioctlsocket(handle, FIONBIO, &arg);
 }
 
+void socket_close(splitio::foundation::mpspp::platform::Handle handle)
+{
+    closesocket(handle);
+}
 
 } // namespace platform
 } // namespace mpspp

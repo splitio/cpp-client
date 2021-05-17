@@ -10,65 +10,11 @@
 #include <splitio/foundation/logging/logging.hpp>
 
 #ifndef _WIN32
-
-#include <sys/socket.h>
-#include <netinet/tcp.h>
-#include <netdb.h>
-#include <unistd.h>
 #include <arpa/inet.h>
-#include <fcntl.h>
-
-void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle)
-{
-    auto flags{fcntl(handle, F_GETFL, 0)};
-    fcntl(handle, flags | O_NONBLOCK);
-}
-
-void socket_close(splitio::foundation::mpspp::platform::Handle handle)
-{
-    close(handle);
-}
 #else
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h> 
-
-class WSAInitializer
-{
-    public:
-    WSAInitializer()
-    {
-        WSADATA wsaData;
-        if (WSAStartup(0x202, &wsaData) != 0) {
-            // TODO(mredolatti): ?
-            std::cerr << "WSA STARTUP FAILED\n";
-            std::abort();
-        }
-    }
-    WSAInitializer(const WSAInitializer&) = delete;
-    WSAInitializer(WSAInitializer&&) = delete;
-    WSAInitializer& operator=(const WSAInitializer&) = delete;
-    WSAInitializer& operator=(WSAInitializer&&) = delete;
-    ~WSAInitializer()
-    {
-        WSACleanup();
-    }
-};
-static WSAInitializer _wsaInit;
-
-
-void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle)
-{
-    // make the socket non-blocking
-    auto arg{static_cast<unsigned long>(1)};
-    ioctlsocket(handle, FIONBIO, &arg);
-    ioctlsocket(handle, FIONBIO, &arg);
-}
-
-void socket_close(splitio::foundation::mpspp::platform::Handle handle)
-{
-    closesocket(handle);
-}
 #endif // _WIN32
 
 TEST_CASE("MPSPP - select() wrapper", "[MPSPP]")
@@ -94,7 +40,7 @@ TEST_CASE("MPSPP - select() wrapper", "[MPSPP]")
     auto bres{bind(server_socket, reinterpret_cast<struct sockaddr*>(&server_address), sizeof(server_address))};
     REQUIRE(bres == 0);
 
-    set_non_blocking(server_socket);
+    splitio::foundation::mpspp::platform::set_non_blocking(server_socket);
 
     // Setup client socket, address & flags
     auto client_socket{socket(AF_INET, SOCK_DGRAM, 0)};
@@ -106,7 +52,7 @@ TEST_CASE("MPSPP - select() wrapper", "[MPSPP]")
     destination_address.sin_addr.s_addr = inet_addr("127.0.0.1");
     destination_address.sin_port = htons(9999);
 
-    set_non_blocking(client_socket);
+    splitio::foundation::mpspp::platform::set_non_blocking(client_socket);
 
     // prepare a set of buffers for receiving and sending data.
     std::array<unsigned char, 1024> to_server; memset(to_server.data(), 0, 1024);
@@ -238,7 +184,7 @@ TEST_CASE("MPSPP - select() wrapper", "[MPSPP]")
         REQUIRE(server_writes == 0);
     }
 
-    socket_close(server_socket);
-    socket_close(client_socket);
+    splitio::foundation::mpspp::platform::socket_close(server_socket);
+    splitio::foundation::mpspp::platform::socket_close(client_socket);
 }
 

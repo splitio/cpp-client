@@ -18,10 +18,10 @@ namespace detail {
 
 // TODO(mredolatti): Move this template to some more general place
 template<typename T>
-class PointerLess
+class AscendingComparator
 {
     public:
-    bool operator()(const T& a, const T& b) const { return *a.get() < *b.get(); };
+    bool operator()(const T& a, const T& b) const { return *b.get() < *a.get(); };
 };
 
 }; // namespace detail
@@ -60,7 +60,7 @@ class TimerEventTracker
     NextPending pop_pending();
 
     private:
-    using Comparator = detail::PointerLess<EventPointer>;
+    using Comparator = detail::AscendingComparator<EventPointer>;
     util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, Comparator> incoming_;
     util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, Comparator> pending_;
 };

@@ -5,27 +5,27 @@ namespace foundation {
 namespace mpspp {
 namespace detail {
 
-Clocks::Clocks(duration_t max_block_time, duration_t min_wait_time) :
-    max_block_time_{max_block_time},
-    min_wait_time_{min_wait_time},
+LoopClocks::LoopClocks(duration_t max_block_time, duration_t min_wait_time) :
     system_clock_now_{std::chrono::system_clock::now()},
     steady_clock_now_{std::chrono::steady_clock::now()},
+    max_block_time_{max_block_time},
+    min_wait_time_{min_wait_time},
     last_system_now_refresh_{steady_clock_now_},
     system_steady_diff_{system_clock_now_.time_since_epoch() - steady_clock_now_.time_since_epoch()}
 {}
 
-std::chrono::system_clock::time_point Clocks::realtime_now() const
+std::chrono::system_clock::time_point LoopClocks::realtime_now() const
 {
     return system_clock_now_;
 }
 
-std::chrono::steady_clock::time_point Clocks::steady_now() const
+std::chrono::steady_clock::time_point LoopClocks::steady_now() const
 {
     return steady_clock_now_;
 }
 
 
-void Clocks::refresh()
+void LoopClocks::refresh()
 {
     auto odiff = system_steady_diff_;
     steady_clock_now_ = std::chrono::steady_clock::now();
@@ -61,23 +61,14 @@ void Clocks::refresh()
     }
 }
 
-std::pair<detail::GenericDuration, detail::GenericDuration> Clocks::calculate_times(Clocks::time_point_t next_expiration) const
+detail::GenericDuration LoopClocks::calculate_times(LoopClocks::time_point_t next_expiration) const
 {
-    detail::GenericDuration wait_time{detail::GenericDuration::zero()};
-    detail::GenericDuration sleep_time{detail::GenericDuration::zero()};
-    const auto previous_steady_now{steady_clock_now_}; // keep old time to calculate io_blocktime
+    detail::GenericDuration wait_time{max_block_time_};
 
-    wait_time = max_block_time_;
-    const auto to{next_expiration - steady_clock_now_};
-    if (wait_time > to) {
-        wait_time = to;
+    const auto next_expiration_in{next_expiration - steady_clock_now_};
+    if (next_expiration_in < wait_time) {
+        wait_time = next_expiration_in;
     }
-
-    // TODO(mredolatti): decide if we need this
-    // don't let timeouts decrease the waittime below timeout_blocktime 
-    // if (wait_time < timeout_blocktime_) {
-    //     wait_time = timeout_blocktime_;
-    // }
 
     // now there are two more special cases left, either we have
     // already-expired timers, so we should not sleep, or we have timers
@@ -89,20 +80,7 @@ std::pair<detail::GenericDuration, detail::GenericDuration> Clocks::calculate_ti
             : min_wait_time_;
     }
 
-    // TODO(mredolatti): decide if we need this
-    // extra check because io_blocktime is commonly 0
-    // if (io_blocktime_ > std::chrono::steady_clock::duration::zero()) {
-    //     sleep_time = io_blocktime_ - (clocks_.steady_now() - previous_steady_now);
-
-    //     if (sleep_time > wait_time - detail::MinSelectWaitTime)
-    //         sleep_time = wait_time - detail::MinSelectWaitTime;
-
-    //     if (sleep_time > std::chrono::steady_clock::duration::zero()) {
-    //         std::this_thread::sleep_for(sleep_time);
-    //         wait_time -= sleep_time;
-    //     }
-    // }
-    return {wait_time, sleep_time};
+    return wait_time;
 }
 
 } // namespace detail

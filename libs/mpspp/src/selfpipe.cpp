@@ -23,7 +23,8 @@ SelfPipe::SelfPipe()
 
 SelfPipe::~SelfPipe()
 {
-    platform::close_pipe(fds_[0], fds_[1]);
+    platform::socket_close(fds_[0]);
+    platform::socket_close(fds_[1]);
 }
 
 

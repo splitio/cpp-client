@@ -69,6 +69,18 @@ P_SSIZE_T pipe_write(Handle fd, const void *buf, size_t) // n unused
     return write(fd, buf, 1);
 }
 
+void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle)
+{
+    auto flags{fcntl(handle, F_GETFL, 0)};
+    fcntl(handle, flags | O_NONBLOCK);
+}
+
+void socket_close(splitio::foundation::mpspp::platform::Handle handle)
+{
+    close(handle);
+}
+
+
 } // namespace platform
 } // namespace mpspp
 } // namespace foundation

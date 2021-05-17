@@ -1,28 +1,6 @@
 #ifndef SPLITIO_FOUNDATION_COREUTIL_THREAD_GUARD
 #define SPLITIO_FOUNDATION_COREUTIL_THREAD_GUARD
 
-/* TRATIS - MOVE SOMEWHERE ELSE */
-
-#include <type_traits>
-#include <functional>
-template <typename F, typename... Args>
-struct is_invocable : // NOLINT
-    std::is_constructible<
-        std::function<void(Args ...)>,
-        std::reference_wrapper<typename std::remove_reference<F>::type>
-    >
-{};
-
-template <typename R, typename F, typename... Args>
-struct is_invocable_r : // NOLINT
-    std::is_constructible<
-        std::function<R(Args ...)>,
-        std::reference_wrapper<typename std::remove_reference<F>::type>
-    >
-{};
-
-/* END TRAITS */
-
 #include <mutex>
 #include <thread>
 

@@ -28,9 +28,9 @@ bool TimerEventTracker::has_pending() const
 
 TimerEventTracker::NextExpiration TimerEventTracker::next_expiration() const
 {
-    return has_incoming()
-        ? TimerEventTracker::NextExpiration{incoming_.cbegin()->get()->at()}
-        : TimerEventTracker::NextExpirationErr{TimerEventTracker::Error::NoIncomingEvents};
+    if (has_pending())  return TimerEventTracker::NextExpiration{std::chrono::seconds{0}};
+    if (has_incoming()) return TimerEventTracker::NextExpiration{incoming_.cbegin()->get()->at()};
+    /* else */          return TimerEventTracker::NextExpirationErr{TimerEventTracker::Error::NoIncomingEvents};
 }
 
 // For some reason appleclang complains that the handle received by the function above is only used in a

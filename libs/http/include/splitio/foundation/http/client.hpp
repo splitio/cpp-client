@@ -1,46 +1,59 @@
 #ifndef SPLITIO_HTTPCLIENT_HPP
 #define SPLITIO_HTTPCLIENT_HPP
 
+#include <splitio/foundation/http/request.hpp>
+#include <splitio/foundation/http/callback.hpp>
+#include <splitio/foundation/backports/type_traits.hpp>
+
+#include <type_traits>
 #include <memory>
 #include <string>
 #include <map>
-
-#include <splitio/foundation/http/request.hpp>
-#include <splitio/foundation/http/callback.hpp>
 
 namespace splitio {
 namespace foundation {
 namespace http {
 
-template<typename Engine, typename ...EngineArgs>
+template<typename SessionType>
 class BasicHttpClient
 {
-
     public:
-    BasicHttpClient(EngineArgs... args);
+
+    template<typename ...SessionArguments, typename = typename std::enable_if<
+        std::is_constructible<SessionType, SessionArguments...>::value &&
+        !std::is_same<BasicHttpClient, typename std::decay<SessionArguments...>::type>::value
+    >::type>
+    explicit BasicHttpClient(SessionArguments... args) :
+        session_{SessionType{std::forward<SessionArguments>(args)...}}
+    {}
+
+    template<typename FactoryMethod, typename ...FactoryArguments, typename = typename std::enable_if<
+        backports::is_invocable<FactoryMethod, FactoryArguments...>::value
+        && std::is_same<decltype(std::declval<FactoryMethod>()(std::declval<FactoryArguments>()...)), SessionType>::value
+    >::type>
+    explicit BasicHttpClient(FactoryMethod method, FactoryArguments... args) :
+        session_{method(std::forward<FactoryArguments>(args)...)}
+    {}
+
     BasicHttpClient(const BasicHttpClient&) = delete;
-    BasicHttpClient(BasicHttpClient&&) = default;
+    BasicHttpClient(BasicHttpClient&&) noexcept = default;
     BasicHttpClient& operator=(const BasicHttpClient&) = delete;
-    BasicHttpClient& operator=(BasicHttpClient&&) = default;
+    BasicHttpClient& operator=(BasicHttpClient&&) noexcept = default;
     ~BasicHttpClient() = default;
 
-    void execute_request(Request, Callback);
-
+    http::Request::Id schedule(http::Request request, http::Callback callback)
+    {
+        return session_->add_transfer(std::move(request), std::move(callback));
+    }
+/*
+    http::Request::Id schedule_sse(http::Request request, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close)
+    {
+        return session_->add_streaming_transfer(std::move(request), std::move(on_event), std::move(on_close));
+    }
+*/
     private:
-    using EngineVarType = decltype(Engine::create(std::declval<EngineArgs>...));
-    EngineVarType engine_;
+    SessionType session_;
 };
-
-template<typename Engine, typename ...EngineArgs>
-BasicHttpClient<Engine, EngineArgs...>::BasicHttpClient(EngineArgs... args) :
-    engine_{std::forward<EngineArgs...>(args...)}
-{}
-
-template<typename Engine, typename ...EngineArgs>
-void BasicHttpClient<Engine, EngineArgs...>::execute_request(Request request, Callback, callback)
-{
-    engine_->accept(request, callback);
-}
 
 } // namespace http
 } // namespace foundation

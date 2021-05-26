@@ -13,7 +13,7 @@ class SelfPipe
 {
     public:
         SelfPipe();
-        ~SelfPipe() = default; // TODO(mredolatti): Review this
+        ~SelfPipe();
         SelfPipe(const SelfPipe&) = delete;
         SelfPipe(SelfPipe&&) = delete;
         SelfPipe& operator=(const SelfPipe&) = delete;

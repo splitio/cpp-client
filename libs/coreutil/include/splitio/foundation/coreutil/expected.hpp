@@ -1,8 +1,10 @@
 #ifndef MPSPP_COREUTIL_EXPECTED
 #define MPSPP_COREUTIL_EXPECTED
 
+#include <initializer_list>
 #include <type_traits>
 #include <utility>
+#include <functional>
 
 namespace splitio {
 namespace foundation {
@@ -33,11 +35,15 @@ class Unexpected
 template<typename ResultType, typename ErrorType>
 class Expected
 {
+    public:
+    using result_t = ResultType;
+    using error_t = ErrorType;
+
     private:
     union
     {
-        ResultType result_;
-        ErrorType error_;
+        result_t result_;
+        error_t error_;
     };
     bool ok_{false};
 
@@ -46,22 +52,22 @@ class Expected
 
     // Perfect forwarding constructor.
     // This is meant to be used when:
-    // - Constructing an Expected from a ResultType&&
-    // - Constructing an Expected from a reference to an object that converts to ResultType
-    // - Passing an r-value argument to a ResultType constructer
-    // - It's explicitly disabled for objets of type Expecter<ResultType, ErrorType> (that's why we have copy/move ctors)
-    // - Classes derived from Expected<ResultType, ErrorType> in case someone is drunk and attempts such a thing.
-    template<typename U = ResultType, typename = typename std::enable_if<
-        !std::is_same<Expected<ResultType, ErrorType>, typename std::decay<U>::type>::value
-        && !std::is_base_of<Expected<ResultType, ErrorType>, U>::value>::type>
+    // - Constructing an Expected from a result_t&&
+    // - Constructing an Expected from a reference to an object that converts to result_t
+    // - Passing an r-value argument to a result_t constructer
+    // - It's explicitly disabled for objets of type Expecter<result_t, error_t> (that's why we have copy/move ctors)
+    // - Classes derived from Expected<result_t, error_t> in case someone is drunk and attempts such a thing.
+    template<typename U = result_t, typename = typename std::enable_if<
+        !std::is_same<Expected<result_t, error_t>, typename std::decay<U>::type>::value
+        && !std::is_base_of<Expected<result_t, error_t>, U>::value>::type>
     explicit Expected(U&& rhs) : ok_{true}
     {
-        new (&result_) ResultType(std::forward<U>(rhs));
+        new (&result_) result_t(std::forward<U>(rhs));
     }
 
-    Expected(const ResultType&);            // NOLINT(google-explicit-constructor)
-    Expected(const Unexpected<ErrorType>&); // NOLINT(google-explicit-constructor)
-    Expected(Unexpected<ErrorType>&&);      // NOLINT(google-explicit-constructor)
+    Expected(const result_t&);            // NOLINT(google-explicit-constructor)
+    Expected(const Unexpected<error_t>&); // NOLINT(google-explicit-constructor)
+    Expected(Unexpected<error_t>&&);      // NOLINT(google-explicit-constructor)
     Expected(const Expected& rhs);          // NOLINT(google-explicit-constructor)
     Expected(Expected&& rhs) noexcept;      // NOLINT(google-explicit-constructor)
     Expected& operator=(const Expected&);
@@ -70,20 +76,50 @@ class Expected
 
     bool has_result() const { return ok_; }
 
-    ResultType&         result() &      { return result_; }
-    ResultType&&        result() &&     { return result_; }
-    const ResultType&   result() const& { return result_; }
+    result_t&         result() &      { return result_; }
+    result_t&&        result() &&     { return std::move(result_); }
+    const result_t&   result() const& { return result_; }
 
-    ErrorType& error() & { return error_; }
-    const ErrorType& error() const& { return error_; }
-    ErrorType&& error() && { return error_; }
+    error_t& error() & { return error_; }
+    const error_t& error() const& { return error_; }
+    error_t&& error() && { return error_; }
 
-    std::enable_if<std::is_nothrow_move_constructible<ResultType>::value
-        && std::is_nothrow_constructible<ErrorType>::value>
-    //    && std::is_swappable<ResultType&>::value
-    //    && std::is_swappable<ErrorType&>>
-    swap(Expected<ResultType, ErrorType>& rhs);
+    template<typename Callable>
+    Expected& on_success(Callable callback);
 
+    template<typename Callable>
+    Expected& on_error(Callable callback);
+
+    result_t result_or(result_t fallback);
+
+    template<typename S = result_t, typename E = error_t>
+    typename std::enable_if<
+        std::is_nothrow_move_constructible<S>::value
+        && std::is_nothrow_constructible<E>::value
+    >::type
+    //    && std::is_swappable<result_t&>::value
+    //    && std::is_swappable<error_t&>>
+    swap(Expected<result_t, error_t>& rhs)
+    {
+        if (ok_ && rhs.ok_) {
+            using std::swap; 
+            swap(result_, rhs.result_); 
+        } else if (!ok_ && !rhs.ok_) {
+            using std::swap;
+            swap(error_, rhs.error_);
+        } 
+        else if (ok_ && !rhs.ok_) {
+            swap(*this); // recursive call to this function to invert the swapee. Case implemented below
+        } else { // !ok && rhs.ok_
+            ErrorType my_error{std::move(error_)};
+            error_.~ErrorType();
+            new (&result_) ResultType(std::move(rhs.result_));
+            ok_ = true;
+            rhs.result_.~ResultType();
+            new (&rhs.error_) ErrorType(std::move(my_error));
+            rhs.ok_ = false;
+        }
+    }
 };
 
 template<class ResultType, typename ErrorType>
@@ -152,31 +188,60 @@ Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::operator=(Expe
     return *this;
 }
 
+
 template<typename ResultType, typename ErrorType>
-std::enable_if<std::is_nothrow_move_constructible<ResultType>::value
-    && std::is_nothrow_constructible<ErrorType>::value>
-//    && std::is_swappable<ResultType&>::value
-//    && std::is_swappable<ErrorType&>>
-Expected<ResultType, ErrorType>::swap(Expected<ResultType, ErrorType>& rhs)
+template<typename Callable>
+Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_success(Callable callback)
 {
-    if (ok_ && rhs.ok_) {
-        using std::swap; 
-        swap(result_, rhs.result_); 
-    } else if (!ok_ && !rhs.ok_) {
-        using std::swap;
-        swap(error_, rhs.error_);
-    } 
-    else if (ok_ && !rhs.ok_) {
-        swap(*this); // recursive call to this function to invert the swapee. Case implemented below
-    } else { // !ok && rhs.ok_
-        ErrorType my_error{std::move(error_)};
-        error_.~ErrorType();
-        new (&result_) ResultType(std::move(rhs.result_));
-        ok_ = true;
-        rhs.result_.~ResultType();
-        new (*rhs.error_) ErrorType(std::move(my_error));
-        rhs.ok_ = false;
+    if (has_result()) callback(std::forward<ResultType>(result_));
+    return *this;
+}
+
+template<typename ResultType, typename ErrorType>
+template<typename Callable>
+Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_error(Callable callback)
+{
+    if (!has_result()) callback(std::forward<ErrorType>(error_));
+    return *this;
+}
+
+template<typename ResultType, typename ErrorType>
+typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorType>::result_or(result_t fallback)
+{
+    if (has_result()) {
+        return result();
     }
+    return fallback;
+}
+
+// C++11 compliant if_all<T, Ts...> implementation for Expected<R, E>
+
+namespace detail {
+
+template <typename TF, typename... Ts>
+void for_each_argument(TF&& f, Ts&&... xs)
+{
+    (void)std::initializer_list<int>{((void) f(std::forward<Ts>(xs)), 0)...};
+}
+
+class SuccessExpectedAccum
+{
+    public:
+    template<typename E>
+    void operator()(const E& e) { accum_ &= e.has_result(); }
+    bool accum() const { return accum_; }
+    private:
+    bool accum_{true};
+};
+} // namespace detail
+
+template <typename Exp, typename ...Exps>
+void if_all(std::function<void(typename Exp::result_t&&, typename Exps::result_t&&...)> op, Exp first, Exps... rest)
+{
+    detail::SuccessExpectedAccum acc;
+    for_each_argument(acc, rest...);
+    if (acc.accum())
+        op(std::forward<typename Exp::result_t>(first.result()), std::forward<typename Exps::result_t>(rest.result())...);
 }
     
 } // namespace coreutil

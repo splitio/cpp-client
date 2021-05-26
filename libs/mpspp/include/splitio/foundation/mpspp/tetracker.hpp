@@ -8,15 +8,41 @@
 #include <splitio/foundation/mpspp/eventhandle.hpp>
 #include <splitio/foundation/mpspp/heap.hpp>
 
+#include <splitio/foundation/coreutil/expected.hpp>
+
 namespace splitio {
 namespace foundation {
 namespace mpspp {
 
+namespace detail {
+
+// TODO(mredolatti): Move this template to some more general place
+template<typename T>
+class AscendingComparator
+{
+    public:
+    bool operator()(const T& a, const T& b) const { return *b.get() < *a.get(); };
+};
+
+}; // namespace detail
+
 class TimerEventTracker
 {
     public:
+    enum class Error
+    {
+        NoPendingEvents,
+        NoIncomingEvents
+    };
+
     using EventPointer = std::shared_ptr<TimerEvent>;
     using HandlePointer = std::unique_ptr<EventHandle<TimerEvent>>;
+    using TimePoint = TimerEvent::TimePoint;
+    using Duration = TimerEvent::Duration;
+    using NextExpiration = coreutil::Expected<TimePoint, Error>;
+    using NextExpirationErr = coreutil::Unexpected<TimerEventTracker::Error>;
+    using NextPending = coreutil::Expected<EventPointer, Error>;
+    using NextPendingErr = coreutil::Unexpected<Error>;
 
     TimerEventTracker() = default;
     ~TimerEventTracker() = default;
@@ -28,21 +54,15 @@ class TimerEventTracker
     void update_pending(std::chrono::steady_clock::time_point now);
     bool has_incoming() const;
     bool has_pending() const;
-    const TimerEvent& next_incoming() const;
-    HandlePointer track(std::chrono::steady_clock::time_point when, bool repeatable, TimerEvent::Handler handler);
+    NextExpiration next_expiration() const;
+    HandlePointer track(TimePoint now, Duration after, bool repeatable, TimerEvent::Handler handler);
     void untrack(HandlePointer to_remove);
-    EventPointer pop_pending();
+    NextPending pop_pending();
 
     private:
-
-    class PointerLess
-    {
-        public:
-        bool operator()(const EventPointer& a, const EventPointer& b) const { return *a.get() < *b.get(); };
-    };
-
-    util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, PointerLess> incoming_;
-    util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, PointerLess> pending_;
+    using Comparator = detail::AscendingComparator<EventPointer>;
+    util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, Comparator> incoming_;
+    util::IterablePriorityQueue<EventPointer, typename util::IterablePriorityQueue<EventPointer>::ContainerType, Comparator> pending_;
 };
 
 } // namespace mpspp

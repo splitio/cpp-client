@@ -1,0 +1,10 @@
+set(MPSPP_TEST_FILES
+    ${CMAKE_CURRENT_LIST_DIR}/test_clock.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_event.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_event_handle.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_fdtracker.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_loop.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_selectw.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_selfpipe.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_tetracker.cpp
+    PARENT_SCOPE)

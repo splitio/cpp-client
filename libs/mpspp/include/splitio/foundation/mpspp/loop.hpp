@@ -6,7 +6,8 @@
 #include <memory>
 #include <queue>
 #include <thread>
-#include <list>
+#include <mutex>
+#include <condition_variable>
 
 #include <splitio/foundation/mpspp/clocks.hpp>
 #include <splitio/foundation/mpspp/heap.hpp>
@@ -57,11 +58,11 @@ class EventLoop
     void teardown_timer(TimerEventTracker::HandlePointer&& handle);
     void submit(Submittable);
     void start();
+    void stop(bool blocking);
 
     private:
     void loop();
     void initialize();
-    std::pair<Duration, Duration> calculate_times() const;
     void invoke_pending_handlers();
     void invoke_async();
 
@@ -71,7 +72,7 @@ class EventLoop
 
     // dependencies
     backend::SelectWrapper select_wrapper_;
-    detail::Clocks clocks_;
+    detail::LoopClocks clocks_;
     FDTracker fds_;
     TimerEventTracker timers_;
     coreutil::ThreadSafeQueue<Submittable> incoming_;
@@ -86,8 +87,10 @@ class EventLoop
     std::size_t active_event_count_;
     std::size_t iteration_count_;
 
-    Duration timeout_blocktime_;
-    std::chrono::system_clock::duration io_blocktime_;
+    // Loop shutdown control
+    std::mutex shutdown_mutex_;
+    std::condition_variable shutdown_waiter_;
+    std::shared_ptr<std::atomic_bool> shutdown_complete_;
 };
 
 } // namespace mpspp

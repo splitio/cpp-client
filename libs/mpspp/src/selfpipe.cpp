@@ -21,6 +21,13 @@ SelfPipe::SelfPipe()
     }
 }
 
+SelfPipe::~SelfPipe()
+{
+    platform::socket_close(fds_[0]);
+    platform::socket_close(fds_[1]);
+}
+
+
 platform::Handle SelfPipe::read_handle() const
 {
     return fds_[0];
@@ -34,11 +41,26 @@ void SelfPipe::trigger()
 void SelfPipe::ack() //// NOLINT(readability-make-member-function-const)
 {
     std::array<char, 4> dummy;
-    auto res{platform::pipe_read(read_handle(), dummy.data(), dummy.size())};
-    // TODO(mredolatti): ?
-//    if (res == SOCKET_ERROR) {
-//        std::cout << "error en el read: " << WSAGetLastError() << '\n';
-//    }
+    while (true) {
+        auto res{platform::pipe_read(read_handle(), dummy.data(), dummy.size())};
+#ifdef _WIN32
+        if (res == SOCKET_ERROR) {
+            auto err{ WSAGetLastError() };
+            // windows way of signaling that no more data is available
+            if (err == WSAEWOULDBLOCK) {
+                break;
+            }
+        }
+#endif
+        if (res >= 0 && res < dummy.size()) {
+            // we're done
+            break;
+        }
+        if (res < 0) {
+            // TODO(mredolatti): Handle error! maybe propagate it?
+            break;
+        }
+    }
 }
 
 } // namespace internal

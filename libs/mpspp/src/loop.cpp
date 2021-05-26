@@ -1,3 +1,5 @@
+#include <chrono>
+#include <mutex>
 #include <splitio/foundation/mpspp/loop.hpp>
 
 #include <exception>
@@ -10,10 +12,10 @@ namespace mpspp {
 
 EventLoop::EventLoop(logging::Logger logger) :
     select_wrapper_{backend::SelectWrapper{logger}},
+    clocks_{detail::MaxBlockTime, detail::MinSelectWaitTime},
     fds_{logger},
     logger_{std::move(logger)},
-    timeout_blocktime_{std::chrono::system_clock::duration::zero()},
-    io_blocktime_{std::chrono::system_clock::duration::zero()}
+    shutdown_complete_{std::make_shared<std::atomic_bool>(false)}
 {
     setup_fd(sp_.read_handle(), true, false, [this](bool, bool) { sp_.ack(); }); // Async awakening
 }
@@ -21,7 +23,7 @@ EventLoop::EventLoop(logging::Logger logger) :
 TimerEventTracker::HandlePointer EventLoop::setup_timer(std::chrono::steady_clock::duration delay, TimerEvent::Handler handler)
 {
     active_event_count_++;
-    return timers_.track(clocks_.steady_now() + delay, false, std::move(handler));
+    return timers_.track(clocks_.steady_now(), delay, false, std::move(handler));
 }
 
 EventLoop::FDEventHandle EventLoop::setup_fd(platform::Handle handle, bool read, bool write, FDHandler handler)
@@ -54,58 +56,32 @@ void EventLoop::start()
     loop();
 }
 
-std::pair<detail::GenericDuration, detail::GenericDuration> EventLoop::calculate_times() const
+void EventLoop::stop(bool blocking)
 {
-    std::chrono::steady_clock::duration wait_time{detail::GenericDuration::zero()};
-    std::chrono::steady_clock::duration sleep_time{detail::GenericDuration::zero()};
-    const auto previous_steady_now{clocks_.steady_now()}; // keep old time to calculate io_blocktime
+    // keep a local ref of the flag in case the loop goes out of scope while waiting
+    // fot itself to complete
+    auto shutdown_complete{shutdown_complete_};
 
-    if (!flags_.single_iteration && active_event_count_) {
-        wait_time = detail::MaxBlockTime;
-
-        if (timers_.has_incoming()) {
-            const auto to{timers_.next_incoming().at() - clocks_.steady_now()};
-            if (wait_time > to) {
-                wait_time = to;
-            }
-        }
-
-        // don't let timeouts decrease the waittime below timeout_blocktime 
-        if (wait_time < timeout_blocktime_) {
-            wait_time = timeout_blocktime_;
-        }
-
-        // now there are two more special cases left, either we have
-        // already-expired timers, so we should not sleep, or we have timers
-        // that expire very soon, in which case we need to wait for a minimum
-        // amount of time for some event loop backends.
-        if (wait_time < detail::MinSelectWaitTime) {
-            wait_time = (wait_time <= std::chrono::steady_clock::duration::zero())
-                ?  std::chrono::steady_clock::duration::zero() 
-                : detail::MinSelectWaitTime;
-        }
-
-        // extra check because io_blocktime is commonly 0
-        if (io_blocktime_ > std::chrono::steady_clock::duration::zero()) {
-            sleep_time = io_blocktime_ - (clocks_.steady_now() - previous_steady_now);
-
-            if (sleep_time > wait_time - detail::MinSelectWaitTime)
-                sleep_time = wait_time - detail::MinSelectWaitTime;
-
-            if (sleep_time > std::chrono::steady_clock::duration::zero()) {
-                std::this_thread::sleep_for(sleep_time);
-                wait_time -= sleep_time;
-            }
-        }
+    std::unique_lock<std::mutex> l{shutdown_mutex_};
+    if (loop_done_.load()) {
+        return;
     }
-    return {wait_time, sleep_time};
+
+    // set the flag and interrupt the loop to shut it down
+    loop_done_.store(true);
+    sp_.trigger();
+    if (!blocking) {
+        return;
+    }
+
+    shutdown_waiter_.wait(l, [&shutdown_complete]() { return shutdown_complete->load(); });
 }
 
 void EventLoop::invoke_pending_handlers()
 {
     while (timers_.has_pending()) {
-        const auto ev{timers_.pop_pending()};
-        ev->invoke_handler();
+        auto ev{timers_.pop_pending()};
+        ev.on_success([](const TimerEventTracker::EventPointer& ep) { ep->invoke_handler(); });
     }
 
     while (fds_.has_pending()) {
@@ -136,14 +112,17 @@ void EventLoop::loop()
         clocks_.refresh();
 
         // calculate blocking time
-        detail::GenericDuration wait_time;
-        detail::GenericDuration sleep_time;
-        std::tie(wait_time, sleep_time) = calculate_times();
+        auto wait_time{clocks_.calculate_times(timers_.next_expiration()
+                .result_or(detail::LoopClocks::time_point_t::max()))};
 
         ++iteration_count_;
 
         // Wait for an event to happen
         select_wrapper_.poll(fds_, wait_time);
+        if (loop_done_.load()) {
+            // if stop was requested from an async task
+            break;
+        }
 
         // In case we were awaken by an async event, handle it immediately,
         // since it may schedule a new timer.
@@ -156,6 +135,12 @@ void EventLoop::loop()
         invoke_pending_handlers();
  
     } while (active_event_count_ > 0 && !loop_done_.load());
+
+    {
+        std::lock_guard<std::mutex> l{shutdown_mutex_};
+        shutdown_complete_->store(true);
+    }
+    shutdown_waiter_.notify_all();
 }
 
 } // namespace mpspp

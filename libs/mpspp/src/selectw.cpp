@@ -39,8 +39,7 @@ void SelectWrapper::remove(platform::Handle handle)
     mirror_.erase(handle);
 }
 
-
-void SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration timeout)
+size_t SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration timeout)
 {
     
     const auto sec{std::chrono::duration_cast<std::chrono::seconds>(timeout)};
@@ -53,7 +52,7 @@ void SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration t
     const auto fd_setsize{std::min(fd_tracker.highest_fd(), FD_SETSIZE) + 1}; // ? fd_tracker.max_fd() : FD_SETSIZE;
 #else
     const auto fd_setsize{static_cast<int>(0)};
-#endif
+#endif // _WIN32
     const auto res{sets_.select(fd_setsize, &tv)};
     SPLITIO_LOG_DEBUG(logger_, "SelectWrapper: select() return: {}", res);
   
@@ -74,7 +73,7 @@ void SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration t
             if (milliseconds) {
                 Sleep(1); // We sleep only one millisecond in case we are awaken by an async event
             }
-            return;
+            return 0;
         }
 #endif // _WIN32
 
@@ -89,16 +88,19 @@ void SelectWrapper::poll(FDTracker& fd_tracker, mpspp::detail::GenericDuration t
                 SPLITIO_LOG_INFO(logger_, "SelectWrapper: select() call interrupted by a signal.");
                 break;
         }
-        return;
+        return 0;
     }
 
+    size_t updated_event_count{0};
     for (const auto& fd : fd_tracker) {
         const auto what{sets_.is_set(fd.second->fd())};
         SPLITIO_LOG_TRACE(logger_, "SelectWrapper: Handle: {} Status: {}", fd.second->fd(), what);
         if (what) {
+            updated_event_count++;
             fd_tracker.set(fd.second->fd(), (what & FD_SET_READ) != 0, (what & FD_SET_WRITE) != 0);
         }
     }
+    return updated_event_count;
 }
 
 } // namespace backend

@@ -95,7 +95,3 @@ if [ $? -ne 0 ]; then
     echo "Make building failed. exiting."
     exit 4
 fi
-
-if [ ! -z ${TESTING+x} ]; then
-    ARGS="-VV" ctest
-fi

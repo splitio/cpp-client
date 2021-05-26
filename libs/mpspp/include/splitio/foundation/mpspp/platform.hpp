@@ -4,7 +4,9 @@
 #include <array>
 
 #ifdef _WIN32
+    #define NOMINMAX
     #include <winsock2.h>
+    #undef NOMINMAX
 #else
     #include <sys/select.h>
     #include <sys/types.h>
@@ -20,7 +22,7 @@ namespace platform {
 
 #ifdef _WIN32
     using Handle = SOCKET;
-    using P_SSIZE_T = SSIZE_T;
+    using P_SSIZE_T = int;
 #else
     using Handle = int;
     using P_SSIZE_T = ssize_t;
@@ -49,6 +51,10 @@ int ERRNO();
 int make_pipe(std::array<Handle, 2>& handles);
 P_SSIZE_T pipe_read(Handle fd, void *dummy, size_t length);
 P_SSIZE_T pipe_write(Handle fd, const void *buf, size_t n);
+
+void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle);
+void socket_close(splitio::foundation::mpspp::platform::Handle handle);
+
 
 } // namespace platform
 } // namespace mpspp

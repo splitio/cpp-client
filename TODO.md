@@ -1,3 +1,6 @@
+- Expected tests for destructor yield different results in win32
+- Repeatable timers!
+- Check event.is_pending() (not used by fdtracker)
 - CURL integration forward declarations in header files -> make linking private
 - CURL version config options & requirements
 - Ccheck if character conversion functions are needed

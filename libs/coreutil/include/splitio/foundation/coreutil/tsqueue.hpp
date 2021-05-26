@@ -6,6 +6,7 @@
 #include <memory>
 #include <deque>
 #include <mutex>
+#include <atomic>
 
 #include <splitio/foundation/coreutil/expected.hpp>
 
@@ -47,7 +48,7 @@ class ThreadSafeQueue
         // - The mutex is private to this class and only used in restricted scopes in a leak-safe fashion.
         // - No deadlock should happen unless we have a bug :)
         { std::unique_lock<std::mutex> lock{mutex_};
-            *destroyed_ = true;
+            destroyed_->store(true);
         }
         cv_.notify_all(); 
     }
@@ -55,8 +56,8 @@ class ThreadSafeQueue
     Expected<T, QueueStatus> pop_if_not_empty()
     {
         auto destroyed = destroyed_;
-        std::lock_guard<std::mutex> lock{mutex_};
-        if (*destroyed) {
+        std::unique_lock<std::mutex> lock{mutex_};
+        if (destroyed->load()) {
             return Unexpected<QueueStatus>{QueueStatus::Destroyed};
         }
         if (queue_.empty()) {
@@ -64,23 +65,23 @@ class ThreadSafeQueue
         }
         auto item = std::move(queue_.front());
         queue_.pop_front();
-        return item;
+        return Expected<T, QueueStatus>{std::move(item)};
     }
 
     Expected<T, QueueStatus> pop()
     {
         auto destroyed = destroyed_;
         std::unique_lock<std::mutex> lock{mutex_};
-        if (*destroyed) {
+        if (destroyed->load()) {
             return Unexpected<QueueStatus>{QueueStatus::Destroyed};
         }
 
         if (queue_.empty()) {
-            cv_.wait(lock, [this, &destroyed] { return ready(destroyed); });
+            cv_.wait(lock, [this, destroyed] { return ready(destroyed); });
         }
 
         // In case we woke up after this instance was wiped
-        if (*destroyed) {
+        if (destroyed->load()) {
             return Unexpected<QueueStatus>{QueueStatus::Destroyed};
         }
 
@@ -91,14 +92,15 @@ class ThreadSafeQueue
         // Ok, we have an element
         auto item = std::move(queue_.front());
         queue_.pop_front();
-        return item;
+        return Expected<T, QueueStatus>{std::move(item)};
     }
 
     void push(T&& item)
     {
         auto destroyed = destroyed_;
-        { std::unique_lock<std::mutex> lock{mutex_};
-            if (*destroyed) {
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
+            if (destroyed->load()) {
                 return;
             }
             queue_.push_back(std::forward<T>(item));
@@ -108,13 +110,14 @@ class ThreadSafeQueue
 
     bool has_items() const
     {
-        std::lock_guard<std::mutex> lock{mutex_};
+        std::unique_lock<std::mutex> lock{mutex_};
         return !queue_.empty();
     }
 
     void update_external_condition(const std::function<void(void)>& op)
     {
-        { std::lock_guard<std::mutex> lock{mutex_};
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
             op();
         }
         cv_.notify_all();
@@ -134,11 +137,11 @@ class ThreadSafeQueue
     // (which implies a +1 reference count) to the queue's destroyed status flag.
     // If it were a single bool, it would be destroyed together with the class. Making it a shared poiter stored in the heap ensures that
     // the flag will live as long as the queue is alive OR any thread is on the wait queue.
-    std::shared_ptr<bool> destroyed_{std::make_shared<bool>(false)};
+    std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};
 
-    bool ready(const std::shared_ptr<bool>& destroyed)
+    bool ready(const std::shared_ptr<std::atomic_bool>& destroyed)
     {
-        return *destroyed || extra_() || !queue_.empty();
+        return destroyed->load() || extra_() || !queue_.empty();
     }
 };
 

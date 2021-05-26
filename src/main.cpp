@@ -1,6 +1,8 @@
+#include "splitio/foundation/coreutil/tguard.hpp"
 #include "splitio/foundation/http/callback.hpp"
 #include "splitio/foundation/sse/sse.hpp"
 #include "splitio/foundation/sse/callbacks.hpp"
+#include <chrono>
 #include <iostream>
 #include <sstream>
 #include <map>
@@ -14,27 +16,27 @@
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/foundation/logging/options.hpp>
 
-using splitio::foundation::logging::Logger;
-using splitio::foundation::coreutil::Expected;
-using splitio::foundation::mpspp::EventLoop;
-using splitio::foundation::mpspp_curl::Session;
-using splitio::foundation::http::Request;
+// using splitio::foundation::logging::Logger;
+// using splitio::foundation::coreutil::Expected;
+// using splitio::foundation::mpspp::EventLoop;
+// using splitio::foundation::mpspp_curl::Session;
+// using splitio::foundation::http::Request;
 // using splitio::foundation::http::Response;
 // using splitio::foundation::http::Error;
 using splitio::foundation::http::Headers;
-using splitio::foundation::sse::Event;
-using splitio::foundation::sse::Error;
+// using splitio::foundation::sse::Event;
+// using splitio::foundation::sse::Error;
 
 
 int main(int, const char**) // NOLINT
 {
+    /*
     Logger logger(splitio::foundation::logging::Options{splitio::foundation::logging::LogLevel::Info});
     const auto loop{std::make_shared<EventLoop>(logger)};
     const auto session{Session::make(loop, logger)};
 
     std::thread loop_thread{[loop]() { loop->start(); }};
 
-/*    
     session->add_transfer(Request::Builder{}
         .with_url("http://localhost:8888/endpoint")
         .with_headers(Headers{{"Authorization", "Bearer a123"}})
@@ -63,7 +65,6 @@ int main(int, const char**) // NOLINT
             SPLITIO_LOG_INFO(logger, result.result().body()); // NOLINT
         });
 
-*/
     splitio::foundation::coreutil::ThreadPool<> executor{1};
 
     const std::string token;
@@ -110,4 +111,51 @@ int main(int, const char**) // NOLINT
     std::cout << "executor finished\n";
 
     loop_thread.join();
+
+    */
+
+    {
+
+        splitio::foundation::coreutil::ThreadPool<> tp{5};
+
+        std::array<bool, 10> updated;
+        std::mutex update_guard;
+        updated.fill(false);
+        for (size_t i{0}; i < updated.size(); i++) {
+            tp.submit([&updated, &update_guard, i]() {
+                std::this_thread::sleep_for(std::chrono::seconds{1});
+                {
+                    std::lock_guard<std::mutex> l{update_guard};
+                    updated[i] = true;
+                }
+            });
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1500});
+        {
+            std::lock_guard<std::mutex> l{update_guard};
+            std::cout << std::boolalpha << updated[4] << '\n';
+        }
+
+        tp.join();
+        {
+            std::lock_guard<std::mutex> l{update_guard};
+            std::cout << std::boolalpha << updated[9] << '\n';
+        }
+    }
+
+    {
+        splitio::foundation::coreutil::ThreadPool<splitio::foundation::coreutil::policies::DetachOnDestruct> tp{1};
+        for (size_t i{0}; i < 10; i++) {
+            tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
+        }
+    }
+
+    {
+        splitio::foundation::coreutil::ThreadPool<splitio::foundation::coreutil::policies::JoinOnDestruct> tp{1};
+        for (size_t i{0}; i < 10; i++) {
+            tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
+        }
+    }
+
+
 }

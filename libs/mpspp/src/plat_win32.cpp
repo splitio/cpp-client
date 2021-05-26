@@ -171,7 +171,8 @@ P_SSIZE_T pipe_read(Handle handle, void *data, size_t length)
     DWORD flags = 0;
     buf.buf = (char *) data;
     buf.len = length;
-    return WSARecv(handle, &buf, 1, &recvd, &flags, 0, 0);
+    auto res{ WSARecv(handle, &buf, 1, &recvd, &flags, 0, 0) };
+    return (res == 0) ? recvd : res;
 }
 
 P_SSIZE_T pipe_write(Handle handle, const void* data, size_t length)
@@ -183,7 +184,18 @@ P_SSIZE_T pipe_write(Handle handle, const void* data, size_t length)
     return WSASend (handle, &buf, 1, &sent, 0, 0, 0);
 }
 
+void set_non_blocking(splitio::foundation::mpspp::platform::Handle handle)
+{
+    // make the socket non-blocking
+    auto arg{static_cast<unsigned long>(1)};
+    ioctlsocket(handle, FIONBIO, &arg);
+    ioctlsocket(handle, FIONBIO, &arg);
+}
 
+void socket_close(splitio::foundation::mpspp::platform::Handle handle)
+{
+    closesocket(handle);
+}
 
 } // namespace platform
 } // namespace mpspp

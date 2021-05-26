@@ -19,47 +19,6 @@ class FDTracker
 {
     public:
 
-        /*
-    template<typename PointerType>
-    class Iterator
-    {
-        protected:
-        PointerType i;
-    
-        using tr = std::iterator_traits<PointerType>;
-    
-        public:
-        using iterator_type     = PointerType;
-        using iterator_category = typename tr::iterator_category;
-        using value_type        = typename tr::value_type;
-        using difference_type   = typename tr::difference_type;
-        using reference         = typename tr::reference;
-        using pointer           = typename tr::pointer;
-    
-        Iterator() : i{PointerType()} { }
-        explicit Iterator(const PointerType& i) : i(i) { }
-    
-        // Forward iterator requirements
-        reference operator*() const { return *i; }
-        pointer operator->() const { return i; }
-        Iterator& operator++() { ++i; return *this; }
-        Iterator operator++(int) { return Iterator(i++); }
-    
-        // Bidirectional Iterator requirements
-        Iterator& operator--() { --i; return *this; }
-        Iterator operator--(int) { return Iterator(i--); }
-    
-        // Random access Iterator requirements
-        reference operator[](const difference_type& n) const { return i[n]; }
-        Iterator& operator+=(const difference_type& n) { i += n; return *this; }
-        Iterator operator+(const difference_type& n) const { return Iterator(i + n); }
-        Iterator& operator-=(const difference_type& n) { i -= n; return *this; }
-        Iterator operator-(const difference_type& n) const { return Iterator(i - n); }
-        const PointerType& base() const { return i; }
-
-    };
-    */
-
     using EventPointer = std::shared_ptr<FileDescriptorEvent>;
     using HandlePointer = std::unique_ptr<EventHandle<FileDescriptorEvent>>;
 

@@ -16,7 +16,7 @@ add_library(logging OBJECT
 
 target_include_directories(logging 
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PUBLIC ${PROJECT_BINARY_DIR}/libs/logging/include)  # config is made public because it's referenced by the main header
+    PUBLIC ${PROJECT_BINARY_DIR}/foundation/logging/include)  # config is made public because it's referenced by the main header
 
 # Add External logging library
 add_subdirectory(extern)

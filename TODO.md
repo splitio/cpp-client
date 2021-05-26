@@ -1,15 +1,13 @@
+- RegexMatcher: Define what to do when customer uses non-std c++ (ie: no exceptions)
 - Expected tests for destructor yield different results in win32
 - Repeatable timers!
-- Check event.is_pending() (not used by fdtracker)
 - CURL integration forward declarations in header files -> make linking private
 - CURL version config options & requirements
 - Ccheck if character conversion functions are needed
 - GZIP ENcoding
-- EventLoop event count & loop continuity review
 - Select wrapper destructor: do we need to do any extra clean up?
 - Review Select wrapper error handling
-- SelfPipe ack error handling
 - FDTracker, bug if the fd referenced by a pending event is not present in tracker (shouldn't happen)
-- thorough Expected<> tests
 - POC an app that uses spdlog by itself and bundles our SDK.
 - Migrate from git submobules to fechContent
+- JSON serialization: Make iterator a template, and `key` only available to object type.

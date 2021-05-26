@@ -1,0 +1,5 @@
+add_subdirectory(api)
+
+set(COMPONENTS_TEST_FILES
+    ${COMPONENTS_API_TEST_FILES}
+    PARENT_SCOPE)

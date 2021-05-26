@@ -133,20 +133,20 @@ int main(int argc, char* argv[])
     using splitio::foundation::serialization::json::Document;
 
     InList pindonga{"hola que tal"};
-    std::cout << Serializer::serialize(pindonga) << '\n';
+    std::cout << Serializer::serialize(pindonga).result() << '\n';
 
     std::string json_in_list{R"({"prop": "hello world"})"};
-    std::cout << Serializer::deserialize<InList>(json_in_list).prop() << '\n';
+    std::cout << Serializer::deserialize<InList>(json_in_list).result().prop() << '\n';
 
     Nested n{567};
-    std::cout << Serializer::serialize(n) << '\n';
+    std::cout << Serializer::serialize(n).result() << '\n';
 
     Nester nn{Nested{1}, Nested{2}};
     nn.addInList(InList{"pepe"});
     nn.addInList(InList{"carlos"});
-    std::cout << Serializer::serialize(nn) << '\n';
+    std::cout << Serializer::serialize(nn).result() << '\n';
 
     std::string json_nester{R"({"listed":[{"prop":"caca1"},{"prop":"caca2"}],"n1":{"prop_n":5},"n2":{"prop_n":8}})"};
-    std::cout << Serializer::deserialize<Nester>(json_nester).all();
+    std::cout << Serializer::deserialize<Nester>(json_nester).result().all();
     return 0;
 }

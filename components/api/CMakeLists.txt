@@ -1,10 +1,16 @@
-add_library(api OBJECT)
+# TODO: REMOVE INTERFACE AND SET THE APPRORIATE VISIBILITY!
+ add_library(api INTERFACE)
 
-target_sources(api
-    PRIVATE src/splits.cpp)
-
-target_link_libraries(api
-    PRIVATE mpspp_curl)
+# target_sources(api
+#     PRIVATE src/splits.cpp
+#     PRIVATE src/dtos/split.cpp)
 
 target_include_directories(api
-    PUBLIC include)
+    INTERFACE include/)    
+
+target_link_libraries(api
+    INTERFACE mpspp_curl
+    INTERFACE serialization
+    INTERFACE coreutil # expected
+    INTERFACE models
+)

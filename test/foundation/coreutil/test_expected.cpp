@@ -188,6 +188,12 @@ TEST_CASE("[Expected] - Move assignment operator")
     REQUIRE(!e4.has_result());
     REQUIRE(e4.error() == std::vector<int>{1, 2, 3});
     REQUIRE(&e4.error()[0] == original_address2);
+
+    E e5 = U{{1}};
+    (void) e5;
+    e5 = E{"something good"};
+    REQUIRE(e5.has_result());
+    REQUIRE(e5.result() == "something good");
 }
 
 TEST_CASE("[Expected] - on_success CR result")
@@ -364,5 +370,22 @@ TEST_CASE("[Expected] - if_all")
 }
 
 TEST_CASE("[Expected] - result_or") {
-    // TODO(mredolatti)
+    using E = Expected<std::string, int>;
+    using U = Unexpected<int>;
+
+    E e1{"sarasa"};
+    REQUIRE(e1.has_result());
+    REQUIRE(e1.result_or("something else") == "sarasa");
+    REQUIRE(e1.has_result());
+    REQUIRE(e1.result() == "sarasa");
+
+    E u1{U{5}};
+    REQUIRE(!u1.has_result());
+    REQUIRE(u1.result_or("something else") == "something else");
+
+    // Now with more semantics.
+    E e2{"sarasa"};
+    REQUIRE(e2.has_result());
+    auto res{std::move(e2).result_or("something else")};
+    REQUIRE(res == "sarasa");
 }

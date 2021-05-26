@@ -13,18 +13,15 @@ add_subdirectory("${CATCH2_DIR}" "${CATCH2_DIR}")
 add_subdirectory(util)
 
 # Add test cases
-add_subdirectory(libs/backports)
-add_subdirectory(libs/coreutil)
-add_subdirectory(libs/http)
-add_subdirectory(libs/mpspp)
+add_subdirectory(foundation)
+add_subdirectory(components)
+
 add_subdirectory(splitio)
 add_subdirectory(integration)
 
 add_executable(unit_tests
-    ${BACKPORTS_TEST_FILES}
-    ${MPSPP_TEST_FILES}
-    ${HTTP_TEST_FILES}
-    ${COREUTIL_TEST_FILES}
+    ${FOUNDATION_TEST_FILES}
+    ${COMPONENTS_TEST_FILES}
     # ${SPLITIO_INTERFACE_TEST_FILES}
     main.cpp)
 
@@ -35,7 +32,10 @@ target_link_libraries(unit_tests
     PRIVATE backports
     PRIVATE mpspp
     PRIVATE coreutil
-    PRIVATE logging)
+    PRIVATE logging
+    PRIVATE serialization
+    PRIVATE models
+    PRIVATE api)
 
 # Link against winsock if in windows
 if (WIN32)

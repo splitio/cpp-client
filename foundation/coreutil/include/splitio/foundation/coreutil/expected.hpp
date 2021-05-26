@@ -90,7 +90,11 @@ class Expected
     template<typename Callable>
     Expected& on_error(Callable callback);
 
-    result_t result_or(result_t fallback);
+    template<typename Fallback>
+    result_t result_or(Fallback&& fallback) const&;
+
+    template<typename Fallback>
+    result_t result_or(Fallback&& fallback) &&;
 
     template<typename S = result_t, typename E = error_t>
     typename std::enable_if<
@@ -109,7 +113,7 @@ class Expected
             swap(error_, rhs.error_);
         } 
         else if (ok_ && !rhs.ok_) {
-            swap(*this); // recursive call to this function to invert the swapee. Case implemented below
+            rhs.swap(*this); // recursive call to this function to invert the swapee. Case implemented below
         } else { // !ok && rhs.ok_
             ErrorType my_error{std::move(error_)};
             error_.~ErrorType();
@@ -206,12 +210,21 @@ Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_error(Calla
 }
 
 template<typename ResultType, typename ErrorType>
-typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorType>::result_or(result_t fallback)
+template<typename Fallback>
+typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorType>::result_or(Fallback&& fallback) const&
 {
-    if (has_result()) {
-        return result();
-    }
-    return fallback;
+    static_assert(std::is_copy_constructible<result_t>::value, "expected value should be copy constructible");
+    static_assert(std::is_convertible<Fallback&&, result_t>::value, "expected value should be copy constructible");
+    return has_result() ? result_ : static_cast<result_t>(std::forward<Fallback>(fallback));
+}
+
+template<typename ResultType, typename ErrorType>
+template<typename Fallback>
+typename Expected<ResultType, ErrorType>::result_t Expected<ResultType, ErrorType>::result_or(Fallback&& fallback) &&
+{
+    static_assert(std::is_move_constructible<result_t>::value, "expected value should be move constructible");
+    static_assert(std::is_convertible<Fallback&&, result_t>::value, "expected value should be copy constructible");
+    return has_result() ? std::move(result_) : static_cast<result_t>(std::forward<Fallback>(fallback));
 }
 
 // C++11 compliant if_all<T, Ts...> implementation for Expected<R, E>

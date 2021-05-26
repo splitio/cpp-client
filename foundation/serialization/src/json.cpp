@@ -189,30 +189,28 @@ Document::ExpectedBool Document::get_bool(const std::string& key) const
 
 // Array iterator
 
-Document::ExpectedArrayIterator Document::begin(const std::string& key) const
+Document::ExpectedIterator Document::begin(const std::string& key) const
 {
     auto it{doc_.find(key)};
     if (it == doc_.end()) {
         return coreutil::Unexpected<Error>{Error::ElementNotFound};
     }
 
-    if (!it->is_array()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return ArrayIterator{it->begin()};
+    if (it->is_array()) return Iterator{it->begin(), Document::Iterator::Type::Array};
+    if (it->is_object()) return Iterator{it->begin(), Document::Iterator::Type::Object};
+    return coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-Document::ExpectedArrayIterator Document::end(const std::string& key) const
+Document::ExpectedIterator Document::end(const std::string& key) const
 {
     auto it{doc_.find(key)};
     if (it == doc_.end()) {
         return coreutil::Unexpected<Error>{Error::ElementNotFound};
     }
 
-    if (!it->is_array()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return ArrayIterator{it->end()};
+    if (it->is_array()) return Iterator{it->end(), Document::Iterator::Type::Array};
+    if (it->is_object()) return Iterator{it->end(), Document::Iterator::Type::Object};
+    return coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
 // Private
@@ -222,45 +220,58 @@ const nlohmann::json& Document::internal() const
     return doc_;
 }
 
-// Document::ArrayIterator
+// Document::Iterator
 
-Document::ArrayIterator& Document::ArrayIterator::operator++()
+Document::Iterator& Document::Iterator::operator++()
 {
     ++view_.it_;
     return *this;
 }
 
-Document::ArrayIterator::reference Document::ArrayIterator::operator*()
+Document::Iterator::reference Document::Iterator::operator*()
 {
     return view_;
 }
 
-Document::ArrayIterator::pointer Document::ArrayIterator::operator->()
+Document::Iterator::pointer Document::Iterator::operator->()
 {
     return &view_;
 }
 
-bool Document::ArrayIterator::operator==(const Document::ArrayIterator& other) const
+bool Document::Iterator::operator==(const Document::Iterator& other) const
 {
     return view_.it_ == other.view_.it_;
 }
 
-bool Document::ArrayIterator::operator!=(const Document::ArrayIterator& other) const
+bool Document::Iterator::operator!=(const Document::Iterator& other) const
 {
     return !(view_.it_ == other.view_.it_);
 }
 
-Document::ArrayIterator::ArrayIterator(ArrayIterator::it_t it) :
-    view_{std::move(it)}
+Document::Iterator::Iterator(Iterator::it_t it, Document::Iterator::Type type) :
+    view_{std::move(it), type}
 {}
 
-// Document::ArrayIterator::View
+// Document::Iterator::View
 
-Document::ArrayIterator::View::View(it_t it) :
-    it_{std::move(it)}
+Document::Iterator::View::View(it_t it, Document::Iterator::Type type) :
+    it_{std::move(it)},
+    type_{type}
 {}
 
-Document::ExpectedString Document::ArrayIterator::View::as_string() const 
+Document::Iterator::Type Document::Iterator::View::iterable_type() const
+{
+    return type_;
+}
+
+Document::ExpectedString Document::Iterator::View::key() const
+{
+    return type_ == Document::Iterator::Type::Object ?
+        ExpectedString{it_.key()} :
+        coreutil::Unexpected<Error>{Error::TypeMismatch};
+}
+
+Document::ExpectedString Document::Iterator::View::as_string() const 
 {
     if (!it_->is_string()) {
         return coreutil::Unexpected<Error>{Error::TypeMismatch};
@@ -268,7 +279,7 @@ Document::ExpectedString Document::ArrayIterator::View::as_string() const
     return it_->get<nlohmann::json::string_t>();
 }
 
-Document::ExpectedInt Document::ArrayIterator::View::as_int() const
+Document::ExpectedInt Document::Iterator::View::as_int() const
 {
     if (!it_->is_number_integer()) {
         return coreutil::Unexpected<Error>{Error::TypeMismatch};
@@ -276,7 +287,7 @@ Document::ExpectedInt Document::ArrayIterator::View::as_int() const
     return it_->get<nlohmann::json::number_integer_t>();
 }
 
-Document::ExpectedDocument Document::ArrayIterator::View::as_document() const
+Document::ExpectedDocument Document::Iterator::View::as_document() const
 {
     if (!it_->is_object()) {
         return coreutil::Unexpected<Error>{Error::TypeMismatch};
@@ -284,7 +295,7 @@ Document::ExpectedDocument Document::ArrayIterator::View::as_document() const
     return ExpectedDocument{Document{*it_}};
 }
 
-Document::ExpectedDouble Document::ArrayIterator::View::as_float() const
+Document::ExpectedDouble Document::Iterator::View::as_float() const
 {
     if (!it_->is_number_float()) {
         return coreutil::Unexpected<Error>{Error::TypeMismatch};
@@ -292,7 +303,7 @@ Document::ExpectedDouble Document::ArrayIterator::View::as_float() const
     return it_->get<nlohmann::json::number_float_t>();
 }
 
-Document::ExpectedBool Document::ArrayIterator::View::as_bool() const
+Document::ExpectedBool Document::Iterator::View::as_bool() const
 {
     if (!it_->is_boolean()) {
         return coreutil::Unexpected<Error>{Error::TypeMismatch};

@@ -16,22 +16,21 @@
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/foundation/logging/options.hpp>
 
-// using splitio::foundation::logging::Logger;
-// using splitio::foundation::coreutil::Expected;
-// using splitio::foundation::mpspp::EventLoop;
-// using splitio::foundation::mpspp_curl::Session;
-// using splitio::foundation::http::Request;
-// using splitio::foundation::http::Response;
-// using splitio::foundation::http::Error;
+using splitio::foundation::logging::Logger;
+using splitio::foundation::coreutil::Expected;
+using splitio::foundation::mpspp::EventLoop;
+using splitio::foundation::mpspp_curl::Session;
+using splitio::foundation::http::Request;
+using splitio::foundation::http::Response;
+using splitio::foundation::http::Error;
 using splitio::foundation::http::Headers;
-// using splitio::foundation::sse::Event;
-// using splitio::foundation::sse::Error;
+using splitio::foundation::sse::Event;
+using SSEError = splitio::foundation::sse::Error;
 
 
 int main(int, const char**) // NOLINT
 {
-    /*
-    Logger logger(splitio::foundation::logging::Options{splitio::foundation::logging::LogLevel::Info});
+    Logger logger(splitio::foundation::logging::Options{splitio::foundation::logging::LogLevel::Debug});
     const auto loop{std::make_shared<EventLoop>(logger)};
     const auto session{Session::make(loop, logger)};
 
@@ -52,10 +51,8 @@ int main(int, const char**) // NOLINT
                 SPLITIO_LOG_ERROR(logger, "failure code: {}", result.error()); // NOLINT
             }
     });
-*/
 
-/*
-    const std::string apitoken{""};
+    const std::string apitoken{};
     session->add_transfer(Request::Builder{}
         .with_verb(Request::Verb::Get)
         .with_url("https://auth.split-stage.io/api/auth")
@@ -81,7 +78,7 @@ int main(int, const char**) // NOLINT
         .with_headers({{"Accept", "text/event-stream"}})
         .with_read_timeout(std::chrono::seconds{70})
         .build(),
-        [&logger, &executor](const Expected<Event, Error>& result) {
+        [&logger, &executor](const Expected<Event, SSEError>& result) {
             if (result.has_result()) {
                 const auto& event{result.result()};
                 executor.submit([&logger, event]() {
@@ -112,8 +109,7 @@ int main(int, const char**) // NOLINT
 
     loop_thread.join();
 
-    */
-
+/*
     {
 
         splitio::foundation::coreutil::ThreadPool<> tp{5};
@@ -156,6 +152,6 @@ int main(int, const char**) // NOLINT
             tp.submit([]() { std::this_thread::sleep_for(std::chrono::seconds{1}); });
         }
     }
-
+*/
 
 }

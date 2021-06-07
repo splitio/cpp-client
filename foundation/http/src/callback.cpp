@@ -1,4 +1,5 @@
 #include <splitio/foundation/http/callback.hpp>
+#include <splitio/foundation/http/sse.hpp>
 
 namespace std {
 
@@ -46,6 +47,27 @@ std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::Erro
         case Error::SslInvalidCertificateStatus:            os << "SslInvalidCertificateStatus"; break;
         case Error::Http2StreamError:                       os << "Http2StreamError"; break;
         case Error::InternalError:                          os << "InternalError"; break;
+    }
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::sse::Error& e)
+{
+    using splitio::foundation::http::sse::Error;
+    switch (e) {
+        case Error::IncompleteChunk: os << "IncompleteChunk"; break;
+        case Error::ParseError: os << "ParseError"; break;
+    }
+    return os;
+}
+
+std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::sse::ConnectionEndReason& e)
+{
+    using splitio::foundation::http::sse::ConnectionEndReason;
+    switch (e) {
+        case ConnectionEndReason::ConnectionBroken: os << "ConnectionBroken"; break;
+        case ConnectionEndReason::ServerClosedGracefully: os << "ServerSideClosedGracefully"; break;
+        case ConnectionEndReason::UserRequestedShutdown: os << "UserRequestedShutdown"; break;
     }
     return os;
 }

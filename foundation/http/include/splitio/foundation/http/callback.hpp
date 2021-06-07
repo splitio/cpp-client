@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <ostream>
+#include <splitio/foundation/http/sse.hpp>
 #include <splitio/foundation/http/response.hpp>
 #include <splitio/foundation/coreutil/expected.hpp>
 
@@ -57,6 +58,29 @@ enum class Error : int64_t
 
 using CallbackArg = coreutil::Expected<Response, Error>;
 using Callback = std::function<void(CallbackArg)>;
+
+namespace sse {
+
+enum class Error
+{
+    ParseError,
+    IncompleteChunk
+};
+
+using OnEventCallbackArg = coreutil::Expected<Event, Error>;
+using OnEventCallback = std::function<void(OnEventCallbackArg)>;
+
+enum class ConnectionEndReason
+{
+    UserRequestedShutdown,
+    ServerClosedGracefully,
+    ConnectionBroken
+};
+
+using OnConnectionCloseCallback = std::function<void(ConnectionEndReason)>;
+
+} // namespace sse
+
 
 } // namespace http
 } // namespace foundation

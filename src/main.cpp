@@ -1,7 +1,6 @@
 #include "splitio/foundation/coreutil/tguard.hpp"
 #include "splitio/foundation/http/callback.hpp"
-#include "splitio/foundation/sse/sse.hpp"
-#include "splitio/foundation/sse/callbacks.hpp"
+#include "splitio/foundation/http/sse.hpp"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -24,8 +23,8 @@ using splitio::foundation::http::Request;
 using splitio::foundation::http::Response;
 using splitio::foundation::http::Error;
 using splitio::foundation::http::Headers;
-using splitio::foundation::sse::Event;
-using SSEError = splitio::foundation::sse::Error;
+using splitio::foundation::http::sse::Event;
+using SSEError = splitio::foundation::http::sse::Error;
 
 
 int main(int, const char**) // NOLINT
@@ -91,7 +90,7 @@ int main(int, const char**) // NOLINT
                 });
             }
         },
-        [&logger](splitio::foundation::sse::ConnectionEndReason reason) {
+        [&logger](splitio::foundation::http::sse::ConnectionEndReason reason) {
             SPLITIO_LOG_INFO(logger, "SSE Connection ended with reason: {}", reason); // NOLINT
         })};
 

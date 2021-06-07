@@ -1,7 +1,6 @@
 #ifndef MPSPP_DRIVERS_CURL_SESSION
 #define MPSPP_DRIVERS_CURL_SESSION
 
-#include "splitio/foundation/sse/callbacks.hpp"
 #include <memory>
 #include <string>
 #include <mutex>
@@ -51,7 +50,7 @@ class Session : public std::enable_shared_from_this<Session>
     ~Session();
 
     http::Request::Id add_transfer(http::Request request, http::Callback callback);
-    http::Request::Id add_streaming_transfer(http::Request request, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close);
+    http::Request::Id add_streaming_transfer(http::Request request, http::sse::OnEventCallback on_event, http::sse::OnConnectionCloseCallback on_close);
     void cancel_transfer(http::Request::Id id);
 
     // Inner API (used from C callbacks)

@@ -1,4 +1,3 @@
-#include "splitio/foundation/sse/callbacks.hpp"
 #include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/mpspp_curl/errormap.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
@@ -75,7 +74,7 @@ http::Request::Id Session::add_transfer(http::Request request, http::Callback ca
     return id;
 }
 
-http::Request::Id Session::add_streaming_transfer(http::Request request, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close)
+http::Request::Id Session::add_streaming_transfer(http::Request request, http::sse::OnEventCallback on_event, http::sse::OnConnectionCloseCallback on_close)
 {
     // Two things here:
     // 1:
@@ -91,7 +90,7 @@ http::Request::Id Session::add_streaming_transfer(http::Request request, sse::On
     // within the closure.
     auto id{id_gen_.next()};
     loop_->submit(std::bind(
-        [this, id](http::Request& request, sse::OnEventCallback& on_event, sse::OnConnectionCloseCallback& on_close, mpspp::EventLoop&) {
+        [this, id](http::Request& request, http::sse::OnEventCallback& on_event, http::sse::OnConnectionCloseCallback& on_close, mpspp::EventLoop&) {
             connections_.emplace(id, backports::make_unique<StreamingRequestContext>(
                 id, logger_, std::move(request), shared_from_this(), std::move(on_event), std::move(on_close))
             );

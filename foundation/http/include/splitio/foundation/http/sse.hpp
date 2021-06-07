@@ -5,9 +5,11 @@
 #include <string>
 #include <vector>
 #include <splitio/foundation/coreutil/expected.hpp>
+#include <splitio/foundation/logging/logging.hpp>
 
 namespace splitio {
 namespace foundation {
+namespace http {
 namespace sse {
 
 class Event
@@ -59,13 +61,42 @@ class Event
     const int retry_{0};
 };
 
+class Parser
+{
+    public:
+    enum class Status
+    {
+        NotReady,
+        Error
+    };
+
+    using Result = coreutil::Expected<std::vector<sse::Event>, Status>;
+    using NoResult = coreutil::Unexpected<Status>;
+
+    explicit Parser(logging::Logger logger);
+    ~Parser() = default;
+    Parser(const Parser&) = delete;
+    Parser(Parser&&) noexcept = default;
+    Parser& operator=(const Parser&) = delete;
+    Parser& operator=(Parser&&) noexcept = default;
+
+    Result push_data(const std::string& data);
+
+    private:
+    logging::Logger logger_;
+    std::string buffer_;
+};
+
+
+
 } // namespace sse
+} // namespace http
 } // namespace foundation
 } // namespace splitio
 
 namespace std {
 
-std::ostream& operator<<(std::ostream& os, const splitio::foundation::sse::Event& event);
+std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::sse::Event& event);
 
 } // namespace std
 

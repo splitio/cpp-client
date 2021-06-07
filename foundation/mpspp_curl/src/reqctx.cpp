@@ -1,6 +1,5 @@
 
 
-#include "splitio/foundation/sse/callbacks.hpp"
 #include <splitio/foundation/mpspp_curl/reqctx.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
 
@@ -8,7 +7,7 @@
 #include <splitio/foundation/coreutil/expected.hpp>
 #include <splitio/foundation/http/callback.hpp>
 #include <splitio/foundation/http/response.hpp>
-#include <splitio/foundation/sse/sse.hpp>
+#include <splitio/foundation/http/sse.hpp>
 
 #include <utility>
 
@@ -140,8 +139,8 @@ StreamingRequestContext::StreamingRequestContext(http::Request::Id id,
         logging::Logger logger,
         http::Request request,
         const SessionPointer& general,
-        sse::OnEventCallback on_event,
-        sse::OnConnectionCloseCallback on_close) :
+        http::sse::OnEventCallback on_event,
+        http::sse::OnConnectionCloseCallback on_close) :
     BaseRequestContext{id, logger, std::move(request), general},
     parser_{std::move(logger)},
     on_event_{std::move(on_event)},
@@ -150,18 +149,18 @@ StreamingRequestContext::StreamingRequestContext(http::Request::Id id,
 
 void StreamingRequestContext::invoke_callback_success()
 {
-    on_close_(sse::ConnectionEndReason::ServerClosedGracefully);
+    on_close_(http::sse::ConnectionEndReason::ServerClosedGracefully);
 }
 
 void StreamingRequestContext::invoke_callback_failure(http::Error err)
 {
     if (err == http::Error::Interrupted) {
         SPLITIO_LOG_DEBUG(logger_, "StreamingRequestContext: User cancelled request with id {}", id_);
-        on_close_(sse::ConnectionEndReason::UserRequestedShutdown);
+        on_close_(http::sse::ConnectionEndReason::UserRequestedShutdown);
         return;
     }
     SPLITIO_LOG_ERROR(logger_, "StreamingRequestContext: Request with id {}, terminated with error: {}", id_, err);
-    on_close_(sse::ConnectionEndReason::ConnectionBroken);
+    on_close_(http::sse::ConnectionEndReason::ConnectionBroken);
 }
 
 void StreamingRequestContext::handle_incoming_data(const std::string& data)
@@ -170,11 +169,11 @@ void StreamingRequestContext::handle_incoming_data(const std::string& data)
     if (!result.has_result()) {
         SPLITIO_LOG_WARN(logger_, "StreamingRequestContext: received chunk but no events were parsed. Satus: {}", result.error());
         switch (result.error()) {
-            case sse::Parser::Status::NotReady:
+            case http::sse::Parser::Status::NotReady:
                 // Not enough data. Nothing to do here (possible, but still suspicious)
                 SPLITIO_LOG_DEBUG(logger_, "StreamingRequestContext: Data received so far is insufficient to be parsed into an SSE Event");
                 break;
-            case sse::Parser::Status::Error:
+            case http::sse::Parser::Status::Error:
                 SPLITIO_LOG_ERROR(logger_, "The SSE Parser has reached an inconsistent state and will be resetted. Event might have been lost");
                 break;
         }
@@ -182,7 +181,7 @@ void StreamingRequestContext::handle_incoming_data(const std::string& data)
     }
 
     for (auto& event : result.result()) {
-        on_event_(sse::OnEventCallbackArg{std::move(event)});
+        on_event_(http::sse::OnEventCallbackArg{std::move(event)});
     }
 }
 

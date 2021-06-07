@@ -4,7 +4,7 @@ namespace splitio {
 namespace components {
 namespace models {
 
-Condition::Condition(Type type, Combiner combiner, std::string label, matchers_t matchers, partitions_t partitions) :
+Condition::Condition(Type type, Combiner combiner, std::string label, matchers_t&& matchers, partitions_t&& partitions) :
     type_{type},
     combiner_{combiner},
     label_{std::move(label)},

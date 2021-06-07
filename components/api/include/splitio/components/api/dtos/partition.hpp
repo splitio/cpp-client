@@ -17,21 +17,19 @@ class PartitionMapper
     using mapped_t      = Partition;
     using creator_t     = CreationPolicy<mapped_t>;
     using return_t      = typename creator_t::return_t;
-    using document_t    = typename Serializer::document_t;
+    using reference_t   = typename Serializer::reference_t;
     using result_t      = typename Serializer::template Result<return_t>;
     using no_result_t   = typename Serializer::NoResult;
     using error_t       = typename Serializer::Error;
 
-    static result_t from_document(document_t document)
+    static result_t from_reference(reference_t ref)
     {
-        auto e_treatment{document.get_string("treatment")};
-        auto e_size{document.get_int("size")};
-
-        if (e_treatment.has_result() && e_size.has_result()) {
-            return result_t{creator_t::create(std::move(e_treatment.result()), e_size.result())};
+        auto e_treatment{ref.template get_key_as<std::string>("treatment")};
+        auto e_size{ref.template get_key_as<int64_t>("size")};
+        if (!e_treatment.has_result() || !e_size.has_result()) {
+            return no_result_t{error_t::DeserializationError};
         }
-
-        return no_result_t{error_t::DeserializationError};
+        return result_t{creator_t::create(std::move(e_treatment.result()), e_size.result())};
     }
 };
 

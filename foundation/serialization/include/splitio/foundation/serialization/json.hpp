@@ -18,105 +18,137 @@ enum class Error
     Ok,
     ElementNotFound,
     TypeMismatch,
+    InvalidIterator,
     Null
 };
+
+class Document;
+
+namespace detail {
+    class Iterator;
+    class Reference;
+} // namespace detail
+
+using ExpectedString = coreutil::Expected<std::string, Error>;
+using ExpectedInt = coreutil::Expected<int64_t, Error>;
+using ExpectedDouble = coreutil::Expected<double, Error>;
+using ExpectedBool = coreutil::Expected<bool, Error>;
+using ExpectedArray = coreutil::Expected<bool, Error>;
+using ExpectedIterator = coreutil::Expected<detail::Iterator, Error>;
+using ExpectedConstIterator = coreutil::Expected<const detail::Iterator, Error>;
+using ExpectedIteratorPair = coreutil::Expected<std::pair<detail::Iterator, detail::Iterator>, Error>;
+using ExpectedConstIteratorPair = coreutil::Expected<std::pair<const detail::Iterator, const detail::Iterator>, Error>;
+using ExpectedReference = coreutil::Expected<detail::Reference, Error>;
+
+namespace detail {
+
+class Iterator
+{
+    using it_t = nlohmann::json::iterator;
+    using cit_t = nlohmann::json::const_iterator;
+
+    public:
+    using iterator_category = std::forward_iterator_tag;
+    using difference_type   = std::ptrdiff_t;
+    using value_type        = Reference;
+    using reference         = Reference;
+
+    enum class Type
+    {
+        Array,
+        Object,
+        None
+    };
+
+    Iterator(it_t it, Type t, bool valid);
+    Iterator& operator++();
+    reference operator*();
+    bool operator==(const Iterator& other) const;
+    bool operator!=(const Iterator& other) const;
+
+    private:
+    friend Reference;
+    friend Serializer;
+    it_t it_;
+    Type type_;
+    bool valid_;
+};
+
+class Reference
+{
+    friend Document;
+
+    public:
+
+    detail::Iterator::Type iterable_type() const;
+    ExpectedString key() const;
+
+    ExpectedString as_string();
+    ExpectedInt as_int();
+    ExpectedDouble as_float();
+    ExpectedBool as_bool();
+
+    ExpectedIteratorPair array_its();
+    // ExpectedConstIteratorPair array_cits();
+    ExpectedIteratorPair object_its();
+    // ExpectedConstIteratorPair object_cits();
+
+    ExpectedIterator get_key(const std::string& key);
+
+    template<
+        typename T, 
+        typename = typename std::enable_if<
+            std::is_same<typename std::remove_reference<T>::type, std::string>::value
+            || std::is_same<typename std::remove_reference<T>::type, int64_t>::value
+            || std::is_same<typename std::remove_reference<T>::type, bool>::value
+            || std::is_same<typename std::remove_reference<T>::type, double>::value
+        >
+    >
+    coreutil::Expected<T, Error> get_key_as(const std::string& key);
+    //ExpectedConstIterator get_key(const std::string& key) const;
+
+    template<typename T, typename = typename std::enable_if<std::is_constructible<nlohmann::json, T>::value>::type>
+    void set(T arg)
+    {
+        (void) arg;
+        auto& native_it{it_.it_};
+        *native_it = std::forward<T>(arg);
+    }
+
+    void set(Reference&& r) { *it_.it_ = std::move(*r.it_.it_); }
+    void push_back(Reference&& r){ it_.it_->push_back(std::move(*r.it_.it_)); }
+
+
+    detail::Iterator add_key(const std::string& key);
+    detail::Iterator push_back();
+
+    private:
+    friend Iterator;
+    friend Serializer;
+    detail::Iterator it_;
+    explicit Reference(detail::Iterator it);
+};
+
+} // namespace detail
 
 class Document
 {
     public:
-
-    using ExpectedString = coreutil::Expected<std::string, Error>;
-    using ExpectedInt = coreutil::Expected<int64_t, Error>;
-    using ExpectedDocument = coreutil::Expected<Document, Error>;
-    using ExpectedDouble = coreutil::Expected<double, Error>;
-    using ExpectedBool = coreutil::Expected<bool, Error>;
-
-    class Iterator
-    {
-        public:
-        enum class Type
-        {
-            Array,
-            Object
-        };
-
-        private:
-        using it_t = nlohmann::json::const_iterator; //array_t::iterator;
-
-        public:
-
-        class View
-        {
-            public:
-            Type iterable_type() const;
-            ExpectedString key() const;
-            ExpectedInt index() const;
-            ExpectedString as_string() const;
-            ExpectedInt as_int() const;
-            ExpectedDocument as_document() const;
-            ExpectedDouble as_float() const;
-            ExpectedBool as_bool() const;
-
-            private:
-            friend Iterator;
-            explicit View(it_t it, Type type);
-            it_t it_;
-            Type type_;
-        };
-        
-        using iterator_category = std::forward_iterator_tag;
-        using difference_type   = std::ptrdiff_t;
-        using value_type        = View;
-        using pointer           = View*;
-        using reference         = View&;
-
-        explicit Iterator(it_t it, Type t);
-        Iterator& operator++();
-        pointer operator->();
-        reference operator*();
-        bool operator==(const Iterator& other) const;
-        bool operator!=(const Iterator& other) const;
-
-        private:
-        View view_;
-    };
-
-    using ExpectedIterator = coreutil::Expected<Iterator, Error>;
-
-    explicit Document() = default;
+    explicit Document();
+    explicit Document(nlohmann::json doc);
     ~Document() = default;
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
     Document(Document&&) noexcept = default;
     Document& operator=(Document&&) noexcept = default;
 
-    void add_string(const std::string& key, std::string value);
-    void add_int(const std::string& key, int64_t value);
-    void add_bool(const std::string& key, bool value);
-    void add_float(const std::string &key, double value);
-    void add_null(const std::string& key);
-    void add_document(const std::string& key, Document value);
-
-    Error add_to_array(const std::string& key, std::string value);
-    Error add_to_array(const std::string& key, int64_t value);
-    Error add_to_array(const std::string& key, bool value);
-    Error add_to_array(const std::string& key, double value);
-    Error add_null_to_array(const std::string& key);
-    Error add_to_array(const std::string& key, Document value);
-
-    ExpectedString get_string(const std::string& key) const;
-    ExpectedInt get_int(const std::string& key) const;
-    ExpectedDocument get_document(const std::string& key) const;
-    ExpectedDouble get_float(const std::string& key) const;
-    ExpectedBool get_bool(const std::string& key) const;
-
-    ExpectedIterator begin(const std::string& key) const;
-    ExpectedIterator end(const std::string& key) const;
+    static Document empty_array();
+    static Document empty_map();
+    detail::Reference root();
 
     private:
     friend Serializer;
-    const nlohmann::json& internal() const;
-    explicit Document(nlohmann::json doc);
+
     nlohmann::json doc_;
 };
 
@@ -124,6 +156,8 @@ class Serializer
 {
     public:
     using document_t = Document;
+    using reference_t = detail::Reference;
+    using iterator_t = detail::Iterator;
 
     enum class Error
     {
@@ -140,7 +174,8 @@ class Serializer
     template<typename Mapper>
     static Result<std::string> serialize(typename Mapper::mapped_t&& object)
     {
-        return object.template to_document<Serializer>().internal().dump();
+        return Mapper::to_document(std::forward<typename Mapper::mapped_t>(object))
+            .and_then([](Document&& d) { return (*d.root().it_.it_).dump(); });
     }
 
     template<typename Mapper>
@@ -150,7 +185,9 @@ class Serializer
         if (parsed.is_discarded()) {
             return NoResult{Error::JSONFormattingError};
         }
-        return Mapper::from_document(document_t{std::move(parsed)});
+
+        Document d{parsed};
+        return Mapper::from_reference(d.root());
     }
 };
 

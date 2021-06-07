@@ -6,9 +6,9 @@
 #include <splitio/components/api/dtos/condition.hpp>
 #include <splitio/components/api/dtos/partition.hpp>
 #include <splitio/components/api/dtos/split.hpp>
-#include <splitio/components/api/dtos/common.hpp>
 #include <splitio/components/api/dtos/matchers.hpp>
 #include <splitio/foundation/serialization/json.hpp>
+#include <splitio/foundation/serialization/common.hpp>
 
 #include <algorithm>
 
@@ -18,7 +18,7 @@ TEST_CASE("partition deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using PartitionMapper = splitio::components::api::dtos::PartitionMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::Value>;
+        splitio::foundation::serialization::policies::Value>;
 
     auto parsed{Serializer::deserialize<PartitionMapper>(R"({"treatment": "on", "size": 50})")};
     REQUIRE(parsed.has_result());
@@ -45,7 +45,7 @@ TEST_CASE("partition deserialization", "[api/dtos]") {
     REQUIRE(!parsed.has_result());
     REQUIRE(parsed.error() == Serializer::Error::DeserializationError);
  
-    parsed = Serializer::deserialize<PartitionMapper>(R"({"treatment": null, "sizes": 50})");
+    parsed = Serializer::deserialize<PartitionMapper>(R"({"treatment": null, "sizes": 500})");
     REQUIRE(!parsed.has_result());
     REQUIRE(parsed.error() == Serializer::Error::DeserializationError);
  
@@ -58,6 +58,8 @@ TEST_CASE("partition deserialization", "[api/dtos]") {
     REQUIRE(parsed.error() == Serializer::Error::DeserializationError);
 }
 
+
+
 TEST_CASE("all_keys deserialization", "[api/dtos]") {
 
     using splitio::components::models::Matcher;
@@ -65,7 +67,7 @@ TEST_CASE("all_keys deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
@@ -114,7 +116,7 @@ TEST_CASE("in_segment deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "IN_SEGMENT",
@@ -161,7 +163,7 @@ TEST_CASE("whitelist deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "WHITELIST",
@@ -231,7 +233,7 @@ TEST_CASE("unary-numeric deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "EQUAL_TO",
@@ -429,7 +431,7 @@ TEST_CASE("between deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "BETWEEN",
@@ -526,7 +528,7 @@ TEST_CASE("set/string deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "EQUAL_TO_SET",
@@ -665,7 +667,7 @@ TEST_CASE("dependency deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "IN_SPLIT_TREATMENT",
@@ -715,7 +717,7 @@ TEST_CASE("boolean deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "EQUAL_TO_BOOLEAN",
@@ -754,7 +756,7 @@ TEST_CASE("regex deserialization", "[api/dtos]") {
     using splitio::foundation::serialization::json::Serializer;
     using MatcherMapper = splitio::components::api::dtos::MatcherMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::PolimorphicUniquePointer>;
+        splitio::foundation::serialization::policies::PolimorphicUniquePointer>;
 
     auto parsed{Serializer::deserialize<MatcherMapper>(R"({
         "matcherType": "MATCHES_STRING",
@@ -794,7 +796,7 @@ TEST_CASE("condition deserialization", "[api/dtos]")
     using splitio::foundation::serialization::json::Serializer;
     using ConditionMapper = splitio::components::api::dtos::ConditionMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::Value>;
+        splitio::foundation::serialization::policies::Value>;
 
     auto parsed{Serializer::deserialize<ConditionMapper>(R"({
         "partitions": [
@@ -970,7 +972,7 @@ TEST_CASE("split deserialization", "[api/dtos]")
     using splitio::foundation::serialization::json::Serializer;
     using SplitMapper = splitio::components::api::dtos::SplitMapper<
         Serializer, 
-        splitio::components::api::dtos::policies::Value>;
+        splitio::foundation::serialization::policies::Value>;
 
     auto parsed{Serializer::deserialize<SplitMapper>(R"({
         "changeNumber": 123,

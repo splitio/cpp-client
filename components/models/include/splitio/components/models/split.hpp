@@ -33,8 +33,8 @@ class Split
 
     Split(std::string name, int64_t change_number, std::string traffic_type, Status status,
             bool killed, std::string default_treatment, BucketingAlgorithm algo, int64_t seed,
-            int64_t traffic_allocation, int64_t traffic_allocation_seed, configs_t configs,
-            conditions_t conditions);
+            int64_t traffic_allocation, int64_t traffic_allocation_seed, configs_t&& configs,
+            conditions_t&& conditions);
 
     Split() = delete;
     ~Split() = default;

@@ -85,16 +85,69 @@ class Expected
     error_t&& error() && { return error_; }
 
     template<typename Callable>
-    Expected& on_success(Callable callback);
+    Expected& on_success(Callable&& callback);
 
     template<typename Callable>
-    Expected& on_error(Callable callback);
+    Expected& on_error(Callable&& callback);
 
     template<typename Fallback>
     result_t result_or(Fallback&& fallback) const&;
 
     template<typename Fallback>
     result_t result_or(Fallback&& fallback) &&;
+
+    template<
+        typename Callable, 
+        typename T = typename std::remove_reference<
+            decltype(std::declval<Callable>()(std::declval<result_t>()).result())
+        >::type
+    >
+    Expected<T, bool> map(Callable&& callable) const&
+    {
+        if (!has_result()) return Unexpected<bool>{false};
+
+        auto&& res{callable(result())};
+        return res.has_result()
+            ? Expected<T, bool>{res.result()}
+            : Unexpected<bool>{false};
+    }
+
+    template<
+        typename Callable, 
+        typename T = typename std::remove_reference<
+            decltype(std::declval<Callable>()(std::declval<result_t>()).result())
+        >::type
+    >
+    Expected<T, bool> map(Callable&& callable) &&
+    {
+        if (!has_result()) return Unexpected<bool>{false};
+
+        auto&& res{callable(std::move(result()))};
+        return res.has_result()
+            ? Expected<T, bool>{std::move(res.result())}
+            : Unexpected<bool>{false};
+    }
+
+    template<
+        typename Callable, 
+        typename T = typename std::remove_reference<decltype(std::declval<Callable>()(std::declval<result_t>()))>::type
+    >
+    Expected<T, error_t> and_then(Callable&& callable) const&
+    {
+        if (!has_result()) return Unexpected<error_t>{error_};
+        return callable(result());
+    }
+
+    template<
+        typename Callable, 
+        typename T = typename std::remove_reference<decltype(std::declval<Callable>()(std::declval<result_t>()))>::type
+    >
+    Expected<T, error_t> and_then(Callable&& callable) &&
+    {
+        if (!has_result()) return Unexpected<error_t>{error_};
+        return callable(std::move(result()));
+    }
+
 
     template<typename S = result_t, typename E = error_t>
     typename std::enable_if<
@@ -195,7 +248,7 @@ Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::operator=(Expe
 
 template<typename ResultType, typename ErrorType>
 template<typename Callable>
-Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_success(Callable callback)
+Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_success(Callable&& callback)
 {
     if (has_result()) callback(std::forward<ResultType>(result_));
     return *this;
@@ -203,7 +256,7 @@ Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_success(Cal
 
 template<typename ResultType, typename ErrorType>
 template<typename Callable>
-Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_error(Callable callback)
+Expected<ResultType, ErrorType>& Expected<ResultType, ErrorType>::on_error(Callable&& callback)
 {
     if (!has_result()) callback(std::forward<ErrorType>(error_));
     return *this;
@@ -248,13 +301,21 @@ class SuccessExpectedAccum
 };
 } // namespace detail
 
-template <typename Exp, typename ...Exps>
-void if_all(std::function<void(typename Exp::result_t&&, typename Exps::result_t&&...)> op, Exp first, Exps... rest)
+template <typename Callable, typename Exp, typename ...Exps>
+void if_all(Callable op, Exp first, Exps... rest)
 {
     detail::SuccessExpectedAccum acc;
-    for_each_argument(acc, rest...);
+    for_each_argument(acc, first, rest...);
     if (acc.accum())
         op(std::forward<typename Exp::result_t>(first.result()), std::forward<typename Exps::result_t>(rest.result())...);
+}
+
+template<typename Exp, typename ...Exps>
+bool all_ok(Exps... exps)
+{
+    detail::SuccessExpectedAccum acc;
+    for_each_argument(acc, exps...);
+    return acc.accum();
 }
     
 } // namespace coreutil

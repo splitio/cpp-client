@@ -1,16 +1,24 @@
 #ifndef SPLITIO_COMPONENTS_API_DTOS_MATCHERS_HPP
 #define SPLITIO_COMPONENTS_API_DTOS_MATCHERS_HPP
 
+#include <iterator>
 #include <regex>
-#include <splitio/components/models/matchers.hpp>
+
 #include <splitio/foundation/coreutil/expected.hpp>
+#include <splitio/foundation/serialization/common.hpp>
+#include <splitio/foundation/serialization/basic.hpp>
+
+#include <splitio/components/models/matchers.hpp>
 
 namespace splitio {
 namespace components {
 namespace api {
 namespace dtos {
 
-template<typename Serializer, template<typename> class CreationPolicy>
+template<
+    typename Serializer,
+    template<typename> class CreationPolicy = foundation::serialization::policies::PolimorphicUniquePointer
+>
 class MatcherMapper
 {
     using Matcher = splitio::components::models::Matcher;
@@ -19,14 +27,15 @@ class MatcherMapper
     using mapped_t      = Matcher;
     using creator_t     = CreationPolicy<mapped_t>;
     using return_t      = typename creator_t::return_t;
-    using document_t    = typename Serializer::document_t;
+    using reference_t   = typename Serializer::reference_t;
+    using iterator_t    = typename Serializer::iterator_t;
     using result_t      = typename Serializer::template Result<return_t>;
     using no_result_t   = typename Serializer::NoResult;
     using Error         = typename Serializer::Error;
 
-    static result_t from_document(document_t document)
+    static result_t from_reference(reference_t ref)
     {
-        auto stype{document.get_string("matcherType")};
+        auto stype{ref.template get_key_as<std::string>("matcherType")};
         if (!stype.has_result()) return no_result_t{Error::DeserializationError};
 
         auto ptype{get_type(stype.result())};
@@ -34,22 +43,21 @@ class MatcherMapper
         auto type{ptype.result()};
 
         // get base properties
-        auto e_negate{document.get_bool("negate")};
+        auto e_negate{ref.template get_key_as<bool>("negate")};
         if (!e_negate.has_result()) return no_result_t{Error::DeserializationError};
         auto negate{e_negate.result()};
 
-        std::string attribute;
-        document.get_document("keySelector").on_success([&attribute](document_t s) {
-            s.get_string("attribute").on_success([&attribute](std::string a) { attribute = std::move(a); });
-        });
-
+        // std::string attribute;
+        auto attribute{ref.get_key("keySelector")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("attribute"); })
+            .result_or("")};
 
         // construct the final matcher based on type.
         switch (type) {
             case Matcher::Type::AllKeys:
-                return handle_all_keys(type, negate, std::move(attribute), std::move(document));
+                return handle_all_keys(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::InSegment:
-                return handle_in_segment(type, negate, std::move(attribute), std::move(document));
+                return handle_in_segment(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::Whitelist:
             case Matcher::Type::StartsWith:
             case Matcher::Type::EndsWith:
@@ -58,19 +66,19 @@ class MatcherMapper
             case Matcher::Type::PartOfSet:
             case Matcher::Type::ContainsAllOfSet:
             case Matcher::Type::ContainsAnyOfSet:
-                return handle_string_or_set(type, negate, std::move(attribute), std::move(document));
+                return handle_string_or_set(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::EqualTo:
             case Matcher::Type::GreaterThanOrEqualTo:
             case Matcher::Type::LessThanOrEqualTo:
-                return handle_unary_numeric(type, negate, std::move(attribute), std::move(document));
+                return handle_unary_numeric(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::Between:
-                return handle_between(type, negate, std::move(attribute), std::move(document));
+                return handle_between(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::InSplitTreatment:
-                return handle_dependency(type, negate, std::move(attribute), std::move(document));
+                return handle_dependency(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::EqualToBoolean:
-                return handle_boolean(type, negate, std::move(attribute), std::move(document));
+                return handle_boolean(type, negate, std::move(attribute), std::move(ref));
             case Matcher::Type::MatchesString:
-                return handle_regex(type, negate, std::move(attribute), std::move(document));
+                return handle_regex(type, negate, std::move(attribute), std::move(ref));
             default:
                 return no_result_t{Error::DeserializationError};
         }
@@ -78,25 +86,24 @@ class MatcherMapper
 
     private:
     
-    static result_t handle_all_keys(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_all_keys(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using splitio::components::models::AllKeysMatcher;
-        (void) doc;
+        (void) ref;
         return result_t{creator_t::template create<AllKeysMatcher>(type, negate, std::move(attribute))};
     }
 
-    static result_t handle_in_segment(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_in_segment(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using splitio::components::models::InSegmentMatcher;
-        std::string segment_name;
-        doc.get_document("userDefinedSegmentMatcherData").on_success([&segment_name](document_t d) {
-            d.get_string("segmentName").on_success([&segment_name](std::string n) { segment_name = std::move(n); });
-        });
+        auto segment_name{ref.get_key("userDefinedSegmentMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("segmentName"); })
+            .result_or("")};
         if (segment_name.empty()) return no_result_t{Error::DeserializationError};
         return result_t{creator_t::template create<InSegmentMatcher>(type, negate, std::move(attribute), std::move(segment_name))};
     }
 
-    static result_t handle_string_or_set(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_string_or_set(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using models::WhitelistMatcher;
         using models::StartsWithMatcher;
@@ -107,33 +114,16 @@ class MatcherMapper
         using models::PartOfSetMatcher;
         using models::EqualToSetMatcher;
 
-        using Iterator = typename document_t::Iterator;
+        using StringMapper = foundation::serialization::StringMapper<Serializer>;
+        using StringArrayMapper = foundation::serialization::ArrayMapper<StringMapper, Serializer>;
+        auto whitelist_e{ref.get_key("whitelistMatcherData")
+            .map([](iterator_t&& it) { return (*it).get_key("whitelist"); })
+            .map([](iterator_t&& it) { return StringArrayMapper::from_reference(*it); })};
+        if (!whitelist_e.has_result()) return no_result_t{Error::DeserializationError};
 
-        models::StringMatcher::whitelist_t whitelist;
-
-        // This gets a little ugly because:
-        // - empty whitelist is ok
-        // - whitelist with only strings is ok
-        // - any other thing inside a whitelist is not
-        // - missing whitelist is not
-        // - missing whitelistMatcherData is not.
-        bool ok{false};
-        doc.get_document("whitelistMatcherData").on_success([&whitelist, &ok](document_t d) {
-            if_all([&whitelist, &ok](Iterator begin, Iterator end) {
-                ok = true;
-                while (begin != end) {
-                    auto as_str{(*begin).as_string()};
-                    if (!as_str.has_result()) {
-                        ok = false;
-                        return;
-                    }
-                    whitelist.insert(std::move(as_str.result()));
-                    ++begin;
-                }
-            }, d.begin("whitelist"), d.end("whitelist"));
-        });
-
-        if (!ok) return no_result_t{Error::DeserializationError};
+        std::set<std::string> whitelist{
+            std::make_move_iterator(whitelist_e.result().begin()),
+            std::make_move_iterator(whitelist_e.result().end())};
 
         switch (type) {
             case Matcher::Type::Whitelist:
@@ -157,24 +147,22 @@ class MatcherMapper
         }
     }
 
-    static result_t handle_unary_numeric(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_unary_numeric(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using models::EqualToMatcher;
         using models::GreaterThanOrEqualToMatcher;
         using models::LessThanOrEqualToMatcher;
 
-        auto matcher_data_e{doc.get_document("unaryNumericMatcherData")};
-        if (!matcher_data_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto& matcher_data{matcher_data_e.result()};
-
-        auto data_type_e{matcher_data.get_string("dataType")};
+        auto data_type_e{ref.get_key("unaryNumericMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("dataType"); })
+            .map([](std::string&& s) { return numeric_datatype(s); })};
         if (!data_type_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto parsed_datatype_e{numeric_datatype(data_type_e.result())};
-        if (!parsed_datatype_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto& data_type{parsed_datatype_e.result()};
 
-        auto value_e{matcher_data.get_int("value")};
+        auto value_e{ref.get_key("unaryNumericMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<int64_t>("value"); })};
         if (!value_e.has_result()) return no_result_t{Error::DeserializationError};
+
+        auto data_type{data_type_e.result()};
         auto value{value_e.result()};
 
         switch(type) {
@@ -189,60 +177,56 @@ class MatcherMapper
         }
     }
 
-    static result_t handle_between(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_between(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using models::BetweenMatcher;
 
-        auto matcher_data_e{doc.get_document("betweenMatcherData")};
-        if (!matcher_data_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto& matcher_data{matcher_data_e.result()};
-
-        auto data_type_e{matcher_data.get_string("dataType")};
+        auto data_type_e{ref.get_key("betweenMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("dataType"); })
+            .map([](std::string&& s) { return numeric_datatype(s); })};
         if (!data_type_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto parsed_datatype_e{numeric_datatype(data_type_e.result())};
-        if (!parsed_datatype_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto& data_type{parsed_datatype_e.result()};
 
-        auto start_e{matcher_data.get_int("start")};
+        auto start_e{ref.get_key("betweenMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<int64_t>("start"); })};
         if (!start_e.has_result()) return no_result_t{Error::DeserializationError};
-        auto start{start_e.result()};
 
-
-
-        auto end_e{matcher_data.get_int("end")};
+        auto end_e{ref.get_key("betweenMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<int64_t>("end"); })};
         if (!end_e.has_result()) return no_result_t{Error::DeserializationError};
+
+        auto data_type{data_type_e.result()};
+        auto start{start_e.result()};
         auto end{end_e.result()};
 
         return result_t{creator_t::template create<BetweenMatcher>(type, negate, std::move(attribute), start, end, data_type)};
     }
 
-    static result_t handle_dependency(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_dependency(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using splitio::components::models::DependencyMatcher;
-        std::string split;
-        std::string treatment;
-        doc.get_document("dependencyMatcherData").on_success([&split, &treatment](document_t d) {
-            d.get_string("split").on_success([&split](std::string s) { split = std::move(s); });
-            d.get_string("treatment").on_success([&treatment](std::string t) { treatment = std::move(t); });
-        });
+        std::string split{ref.get_key("dependencyMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("split"); }).result_or("")};
+
+        std::string treatment{ref.get_key("dependencyMatcherData")
+            .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("treatment"); }).result_or("")};
 
         if (split.empty() || treatment.empty()) return no_result_t{Error::DeserializationError};
         return result_t{creator_t::template create<DependencyMatcher>(type, negate, std::move(attribute), std::move(split), std::move(treatment))};
     }
 
-    static result_t handle_boolean(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_boolean(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using splitio::components::models::BooleanMatcher;
-        auto value_e{doc.get_bool("booleanMatcherData")};
+        auto value_e{ref.template get_key_as<bool>("booleanMatcherData")};
         if (!value_e.has_result()) return no_result_t{Error::DeserializationError};
         return result_t{creator_t::template create<BooleanMatcher>(type, negate, std::move(attribute), value_e.result())};
     }
 
 #ifndef SPLITIO_CONFIG_DISABLE_EXCEPTIONS
-    static result_t handle_regex(Matcher::Type type, bool negate, std::string&& attribute, document_t&& doc)
+    static result_t handle_regex(Matcher::Type type, bool negate, std::string&& attribute, reference_t&& ref)
     {
         using splitio::components::models::RegexMatcher;
-        auto value_e{doc.get_string("stringMatcherData")};
+        auto value_e{ref.template get_key_as<std::string>("stringMatcherData")};
         if (!value_e.has_result()) return no_result_t{Error::DeserializationError};
         try {
             std::regex regex{value_e.result()};
@@ -252,7 +236,7 @@ class MatcherMapper
         }
     }
 #endif
-
+    
     using data_type_res_t = foundation::coreutil::Expected<models::NumericDataType, bool>;
     static data_type_res_t numeric_datatype(const std::string& str)
     {
@@ -283,9 +267,8 @@ class MatcherMapper
         if (str_type == "MATCHES_STRING")           return Matcher::Type::MatchesString;
         return foundation::coreutil::Unexpected<bool>{false};
     }
-
-
 };
+
 
 } // namespace dtos
 } // namespace api

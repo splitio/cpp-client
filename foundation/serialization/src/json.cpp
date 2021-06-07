@@ -9,313 +9,204 @@ namespace serialization {
 namespace json {
 
 Document::Document(nlohmann::json doc) :
-    doc_{std::move(doc)}
+    doc_{{"_w", std::move(doc)}}
 {}
 
-// Modifiers
+Document::Document() :
+    doc_{{"_w", nullptr}}
+{}
 
-void Document::add_string(const std::string& key, std::string value) { doc_[key] = std::move(value); }
-void Document::add_int(const std::string& key, int64_t value) { doc_[key] = value; }
-void Document::add_bool(const std::string& key, bool value) { doc_[key] = value; }
-void Document::add_float(const std::string &key, double value) { doc_[key] = value; }
-void Document::add_null(const std::string& key) { doc_[key] = nullptr; }
-void Document::add_document(const std::string& key, Document value) { doc_[key] = std::move(value.doc_); }
-
-Error Document::add_to_array(const std::string& key, int64_t value)
+Document Document::empty_array()
 {
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({value});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(value);
-    return Error::Ok;
+    return Document{nlohmann::json::array()};
 }
 
-Error Document::add_to_array(const std::string& key, std::string value)
+Document Document::empty_map()
 {
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({std::move(value)});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(std::move(value));
-    return Error::Ok;
+    return Document{nlohmann::json::object()};
 }
 
-Error Document::add_to_array(const std::string& key, Document value)
+detail::Reference Document::root()
 {
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({value.doc_});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(std::move(value.doc_));
-    return Error::Ok;
+    return detail::Reference{detail::Iterator{doc_.find("_w"), detail::Iterator::Type::None, true}};
 }
 
-Error Document::add_to_array(const std::string& key, bool value)
+// Iterator
+
+detail::Iterator::Iterator(it_t it, Type t, bool valid) :
+    valid_{valid},
+    it_{std::move(it)},
+    type_{t}
+{}
+
+detail::Iterator& detail::Iterator::operator++()
 {
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({value});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(value);
-    return Error::Ok;
-
-}
-
-Error Document::add_to_array(const std::string& key, double value)
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({value});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(value);
-    return Error::Ok;
-}
-
-Error Document::add_null_to_array(const std::string& key)
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        doc_[key] = nlohmann::json::array({nullptr});
-        return Error::Ok;
-    }
-
-    if (!it->is_array()) {
-        return Error::TypeMismatch;
-    }
-
-    it->push_back(nullptr);
-    return Error::Ok;
-}
-
-// -- Accessors
-
-Document::ExpectedString Document::get_string(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (!it->is_string()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it->get<nlohmann::json::string_t>();
-}
-
-Document::ExpectedInt Document::get_int(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (!it->is_number_integer()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it->get<nlohmann::json::number_integer_t>();
-}
-
-Document::ExpectedDocument Document::get_document(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (!it->is_object()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return Document::ExpectedDocument{Document{it->get<nlohmann::json::object_t>()}};
-}
-
-
-Document::ExpectedDouble Document::get_float(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (!it->is_number_float()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it->get<nlohmann::json::number_float_t>();
-}
-
-Document::ExpectedBool Document::get_bool(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (!it->is_boolean()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it->get<nlohmann::json::boolean_t>();
-
-}
-
-// Array iterator
-
-Document::ExpectedIterator Document::begin(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (it->is_array()) return Iterator{it->begin(), Document::Iterator::Type::Array};
-    if (it->is_object()) return Iterator{it->begin(), Document::Iterator::Type::Object};
-    return coreutil::Unexpected<Error>{Error::TypeMismatch};
-}
-
-Document::ExpectedIterator Document::end(const std::string& key) const
-{
-    auto it{doc_.find(key)};
-    if (it == doc_.end()) {
-        return coreutil::Unexpected<Error>{Error::ElementNotFound};
-    }
-
-    if (it->is_array()) return Iterator{it->end(), Document::Iterator::Type::Array};
-    if (it->is_object()) return Iterator{it->end(), Document::Iterator::Type::Object};
-    return coreutil::Unexpected<Error>{Error::TypeMismatch};
-}
-
-// Private
-
-const nlohmann::json& Document::internal() const
-{
-    return doc_;
-}
-
-// Document::Iterator
-
-Document::Iterator& Document::Iterator::operator++()
-{
-    ++view_.it_;
+    ++it_;
     return *this;
 }
 
-Document::Iterator::reference Document::Iterator::operator*()
+detail::Iterator::reference detail::Iterator::operator*()
 {
-    return view_;
+    return detail::Reference{*this};
 }
 
-Document::Iterator::pointer Document::Iterator::operator->()
+bool detail::Iterator::operator==(const detail::Iterator& other) const
 {
-    return &view_;
+    return it_ == other.it_;
 }
 
-bool Document::Iterator::operator==(const Document::Iterator& other) const
+bool detail::Iterator::operator!=(const detail::Iterator& other) const
 {
-    return view_.it_ == other.view_.it_;
+    return it_ != other.it_;
 }
 
-bool Document::Iterator::operator!=(const Document::Iterator& other) const
-{
-    return !(view_.it_ == other.view_.it_);
-}
+ // Reference
 
-Document::Iterator::Iterator(Iterator::it_t it, Document::Iterator::Type type) :
-    view_{std::move(it), type}
+detail::Reference::Reference(Iterator it) :
+    it_{std::move(it)}
 {}
 
-// Document::Iterator::View
-
-Document::Iterator::View::View(it_t it, Document::Iterator::Type type) :
-    it_{std::move(it)},
-    type_{type}
-{}
-
-Document::Iterator::Type Document::Iterator::View::iterable_type() const
+detail::Iterator::Type detail::Reference::iterable_type() const
 {
-    return type_;
+    return it_.type_;
 }
 
-Document::ExpectedString Document::Iterator::View::key() const
+ExpectedString detail::Reference::key() const
 {
-    return type_ == Document::Iterator::Type::Object ?
-        ExpectedString{it_.key()} :
-        coreutil::Unexpected<Error>{Error::TypeMismatch};
+    return it_.it_.key();
 }
 
-Document::ExpectedString Document::Iterator::View::as_string() const 
+ExpectedString detail::Reference::as_string()
 {
-    if (!it_->is_string()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it_->get<nlohmann::json::string_t>();
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    auto& v{it_.it_.value()};
+    return (v.is_string())
+        ? ExpectedString{v.get<nlohmann::json::string_t>()}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-Document::ExpectedInt Document::Iterator::View::as_int() const
+ExpectedInt detail::Reference::as_int()
 {
-    if (!it_->is_number_integer()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it_->get<nlohmann::json::number_integer_t>();
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    auto& v{it_.it_.value()};
+    return (v.is_number_integer())
+        ? ExpectedInt{v.get<nlohmann::json::number_integer_t>()}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-Document::ExpectedDocument Document::Iterator::View::as_document() const
+ExpectedDouble detail::Reference::as_float()
 {
-    if (!it_->is_object()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return ExpectedDocument{Document{*it_}};
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    auto& v{it_.it_.value()};
+    return (v.is_number_float())
+        ? ExpectedDouble{v.get<nlohmann::json::number_float_t>()}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-Document::ExpectedDouble Document::Iterator::View::as_float() const
+ExpectedBool detail::Reference::as_bool()
 {
-    if (!it_->is_number_float()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it_->get<nlohmann::json::number_float_t>();
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    auto& v{it_.it_.value()};
+    return (v.is_boolean())
+        ? ExpectedBool{v.get<nlohmann::json::boolean_t>()}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-Document::ExpectedBool Document::Iterator::View::as_bool() const
+ExpectedIteratorPair detail::Reference::array_its()
 {
-    if (!it_->is_boolean()) {
-        return coreutil::Unexpected<Error>{Error::TypeMismatch};
-    }
-    return it_->get<nlohmann::json::boolean_t>();
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    using t = detail::Iterator::Type;
+    auto& v{it_.it_.value()};
+    return (v.is_array())
+        ? ExpectedIteratorPair{std::make_pair(detail::Iterator{v.begin(), t::Array, true}, detail::Iterator{v.end(), t::Array, false})}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
 }
 
-// -- SERIALIZER
+// ExpectedConstIteratorPair detail::Reference::array_cits()
+// {
+//     using t = detail::Iterator::Type;
+//     auto& v{it_.it_.value()};
+//     return (v.is_array())
+//         ? ExpectedConstIteratorPair{std::make_pair(detail::Iterator{v.cbegin(), t::Array}, detail::Iterator{v.cend(), t::Array})}
+//         : coreutil::Unexpected<Error>{Error::TypeMismatch};
+// }
 
-Serializer::document_t Serializer::make_document()
+ExpectedIteratorPair detail::Reference::object_its()
 {
-    return Serializer::document_t{};
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    using t = detail::Iterator::Type;
+    auto& v{it_.it_.value()};
+    return (v.is_object())
+        ? ExpectedIteratorPair{std::make_pair(detail::Iterator{v.begin(), t::Object, true}, detail::Iterator{v.end(), t::Object, false})}
+        : coreutil::Unexpected<Error>{Error::TypeMismatch};
+}
+
+// ExpectedConstIteratorPair detail::Reference::object_cits()
+// {
+//     using t = detail::Iterator::Type;
+//     auto& v{it_.it_.value()};
+//     return (v.is_object())
+//         ? ExpectedConstIteratorPair{std::make_pair(detail::Iterator{v.cbegin(), t::Object}, detail::Iterator{v.cend(), t::Object})}
+//         : coreutil::Unexpected<Error>{Error::TypeMismatch};
+// }
+
+ExpectedIterator detail::Reference::get_key(const std::string& key)
+{
+    if (!it_.valid_) return coreutil::Unexpected<Error>{Error::InvalidIterator};
+    auto& v{it_.it_.value()};
+    auto it{v.find(key)};
+    Iterator::Type t{Iterator::Type::None};
+    if (v.is_array())   t = Iterator::Type::Array;
+    if (v.is_object())  t = Iterator::Type::Object;
+    return detail::Iterator{it, t, it != v.end()};
+}
+
+/*
+const detail::Iterator detail::Reference::get_key(const std::string& key) const // NOLINT
+{
+    if (!it_.valid_) return Iterator{it_.it_, detail::Iterator::Type::None, false};
+    auto& v{it_.it_.value()};
+    auto it{v.find(key)};
+    Iterator::Type t{Iterator::Type::None};
+    if (v.is_array())   t = Iterator::Type::Array;
+    if (v.is_object())  t = Iterator::Type::Object;
+    return detail::Iterator{it, t, it != v.end()};
+}
+*/
+
+template<typename T> coreutil::Expected<T, Error>   as(ExpectedIterator it);
+template<> ExpectedBool     as(ExpectedIterator it) { return (*it.result()).as_bool(); }
+template<> ExpectedInt      as(ExpectedIterator it) { return (*it.result()).as_int(); }
+template<> ExpectedDouble   as(ExpectedIterator it) { return (*it.result()).as_float(); }
+template<> ExpectedString   as(ExpectedIterator it) { return (*it.result()).as_string(); }
+
+template<typename T, typename>
+coreutil::Expected<T, Error> detail::Reference::get_key_as(const std::string& key)
+{
+    auto k{get_key(key)};
+    if (!k.has_result()) return coreutil::Unexpected<Error>{Error::ElementNotFound};
+    return as<T>(std::move(k));
+}
+
+template ExpectedBool     detail::Reference::get_key_as<bool>(const std::string& key);
+template ExpectedInt      detail::Reference::get_key_as<int64_t>(const std::string& key);
+template ExpectedDouble   detail::Reference::get_key_as<double>(const std::string& key);
+template ExpectedString   detail::Reference::get_key_as<std::string>(const std::string& key);
+
+detail::Iterator detail::Reference::add_key(const std::string& key)
+{
+    auto& v{it_.it_.value()};
+    v[key] = nullptr;
+    return detail::Iterator{v.find(key), Iterator::Type::None, true};
+}
+
+detail::Iterator detail::Reference::push_back()
+{
+    auto& v{it_.it_.value()};
+    v.push_back(nullptr);
+    auto end{v.end()};
+    std::advance(end, -1);
+    return detail::Iterator{end, Iterator::Type::None, true};
 }
 
 } //namespace json

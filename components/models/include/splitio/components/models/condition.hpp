@@ -26,7 +26,7 @@ class Condition
         Rollout,
     };
 
-    Condition(Type type, Combiner combiner, std::string label, matchers_t matchers, partitions_t partitions);
+    Condition(Type type, Combiner combiner, std::string label, matchers_t&& matchers, partitions_t&& partitions);
     ~Condition() = default;
     Condition(const Condition&) = delete;
     Condition(Condition&&) noexcept = default;

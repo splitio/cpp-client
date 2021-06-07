@@ -11,3 +11,4 @@
 - POC an app that uses spdlog by itself and bundles our SDK.
 - Migrate from git submobules to fechContent
 - JSON serialization: Make iterator a template, and `key` only available to object type.
+- Thorough tests for coreutil::Cache in all its variants

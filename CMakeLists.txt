@@ -25,9 +25,10 @@ include(cmake/static_analysis.cmake)    # Setup static analysis
 include(cmake/sanitizers.cmake)         # Import runtime sanitization enabling function (used on targets)
 include(cmake/doxygen.cmake)            # Allow building associated documentation
 
-add_subdirectory(foundation)          # Build internal foundation libraries
-add_subdirectory(components)    # Build internal split-specific components
-add_subdirectory(src)           # Build main project
+add_subdirectory(foundation)            # Build internal foundation libraries
+add_subdirectory(components)            # Build internal split-specific components
+add_subdirectory(optional)              # Pluggable storages, impression listener, etc.
+add_subdirectory(src)                   # Build main project
 
 if (BUILD_EXAMPLES)
     add_subdirectory(examples)

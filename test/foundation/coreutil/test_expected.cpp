@@ -389,3 +389,31 @@ TEST_CASE("[Expected] - result_or") {
     auto res{std::move(e2).result_or("something else")};
     REQUIRE(res == "sarasa");
 }
+
+TEST_CASE("Expected - map", "[expected]")
+{
+    Expected<std::string, int> e1{"sarasa"};
+    bool executed{false};
+    bool executed2{false};
+    bool executed3{false};
+    auto m_res{
+        e1.map([&executed](const std::string& r) {
+            REQUIRE(r == "sarasa");
+            executed = true;
+            return Expected<int, char>{4};
+        }).map([&executed2](int x) -> Expected<std::string, int> {
+            REQUIRE(x == 4);
+            executed2 = true;
+            return Unexpected<int>{21};
+        }).map([&executed3](const std::string&) -> Expected<bool, int> {
+            executed3 = true;
+            REQUIRE(false);
+            return Unexpected<int>{0};
+        })
+    };
+
+    REQUIRE(executed);
+    REQUIRE(executed2);
+    REQUIRE(!executed3);
+    REQUIRE(!m_res.has_result());
+}

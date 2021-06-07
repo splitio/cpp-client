@@ -15,6 +15,7 @@ add_subdirectory(util)
 # Add test cases
 add_subdirectory(foundation)
 add_subdirectory(components)
+add_subdirectory(optional)
 
 add_subdirectory(splitio)
 add_subdirectory(integration)
@@ -22,6 +23,7 @@ add_subdirectory(integration)
 add_executable(unit_tests
     ${FOUNDATION_TEST_FILES}
     ${COMPONENTS_TEST_FILES}
+    ${OPTIONAL_TEST_FILES}
     # ${SPLITIO_INTERFACE_TEST_FILES}
     main.cpp)
 
@@ -35,7 +37,9 @@ target_link_libraries(unit_tests
     PRIVATE logging
     PRIVATE serialization
     PRIVATE models
-    PRIVATE api)
+    PRIVATE api
+    PRIVATE storage
+    PRIVATE pluggable_storage)
 
 # Link against winsock if in windows
 if (WIN32)

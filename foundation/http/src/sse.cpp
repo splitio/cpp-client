@@ -1,14 +1,43 @@
-#include <splitio/foundation/sse/parser.hpp>
-#include <splitio/foundation/sse/sse.hpp>
-
+#include <splitio/foundation/http/sse.hpp>
+#include <splitio/foundation/coreutil/expected.hpp>
 #include <splitio/foundation/backports/string_view.hpp>
+
+#include <string>
+#include <vector>
 #include <array>
-#include <algorithm>
-#include <utility>
 
 namespace splitio {
 namespace foundation {
+namespace http {
 namespace sse {
+
+Event::Event(std::string id, std::string event, std::string data, int retry) :
+    id_{std::move(id)},
+    event_{std::move(event)},
+    data_{std::move(data)},
+    retry_{retry}
+{}
+
+const std::string& Event::id() const noexcept
+{
+    return id_;
+}
+const std::string& Event::event() const noexcept
+{
+    return event_;
+}
+
+const std::string& Event::data() const noexcept
+{
+    return data_;
+}
+
+int Event::retry() const noexcept
+{
+    return retry_;
+}
+
+// Parser
 
 constexpr const char EventFieldSeparator{'\n'};
 constexpr const char EventCommentPrefix{':'};
@@ -162,6 +191,23 @@ RawEventsGatherResult get_raw_events(logging::Logger& logger, const std::string&
     return std::make_pair(get_raw_events(buffer + data), true);
 }
 
+
 } // namespace sse
+} // namespace http
 } // namespace foundation
 } // namespace splitio
+
+namespace std {
+
+std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::sse::Event& event)
+{
+    os << "{\n";
+    os << '\t' << "id: " << event.id() << '\n';
+    os << '\t' << "event: " << event.event() << '\n';
+    os << '\t' << "data: " << event.data() << '\n';
+    os << '\t' << "retry: " << event.retry() << '\n';
+    return os << "}";
+}
+
+} // namespace std
+

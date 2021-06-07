@@ -8,8 +8,7 @@
 
 #include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/http/callback.hpp>
-#include <splitio/foundation/sse/callbacks.hpp>
-#include <splitio/foundation/sse/parser.hpp>
+#include <splitio/foundation/http/sse.hpp>
 #include <splitio/foundation/mpspp_curl/handles.hpp>
 #include <splitio/foundation/mpspp_curl/headers.hpp>
 #include <splitio/foundation/logging/logging.hpp>
@@ -80,16 +79,16 @@ class StreamingRequestContext : public BaseRequestContext
 {
     public:
     StreamingRequestContext(http::Request::Id id, logging::Logger logger, http::Request request, 
-            const SessionPointer& general, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close);
+            const SessionPointer& general, http::sse::OnEventCallback on_event, http::sse::OnConnectionCloseCallback on_close);
     void invoke_callback_success() override;
     void invoke_callback_failure(http::Error) override;
     void handle_incoming_data(const std::string& data) override;
     ~StreamingRequestContext() override = default;
 
     private:
-    sse::Parser parser_;
-    sse::OnEventCallback on_event_;
-    sse::OnConnectionCloseCallback on_close_;
+    http::sse::Parser parser_;
+    http::sse::OnEventCallback on_event_;
+    http::sse::OnConnectionCloseCallback on_close_;
 };
 
 } // namespace mpspp_curl

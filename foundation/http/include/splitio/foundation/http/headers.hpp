@@ -38,7 +38,7 @@ class HeaderIterator
 } // namespace detail
 
 template<template<typename...> class Container>
-class BasicHeaders : public std::forward_iterator_tag
+class BasicHeaders
 {
     public:
     using container_t = Container<std::string, std::string>;

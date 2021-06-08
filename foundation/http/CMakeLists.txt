@@ -3,7 +3,6 @@ add_library(http OBJECT)
 target_sources(http
     PRIVATE src/request.cpp
     PRIVATE src/response.cpp
-    PRIVATE src/headers.cpp
     PRIVATE src/callback.cpp
     PRIVATE src/sse.cpp)
 

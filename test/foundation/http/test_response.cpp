@@ -65,8 +65,8 @@ TEST_CASE("Http - Response construction", "[HTTP]")
     REQUIRE(r.status_line().status() == 123);
     REQUIRE(r.status_line().reason() == "some reason");
     REQUIRE(r.body() == "some body");
-    REQUIRE(r.headers().at("h1") == "v1");
-    REQUIRE(r.headers().at("h2") == "v2");
+    REQUIRE(r.headers().get("h1") == "v1");
+    REQUIRE(r.headers().get("h2") == "v2");
 
     SECTION("Copy construction")
     {
@@ -75,8 +75,8 @@ TEST_CASE("Http - Response construction", "[HTTP]")
         REQUIRE(r2.status_line().status() == 123);
         REQUIRE(r2.status_line().reason() == "some reason");
         REQUIRE(r2.body() == "some body");
-        REQUIRE(r2.headers().at("h1") == "v1");
-        REQUIRE(r2.headers().at("h2") == "v2");
+        REQUIRE(r2.headers().get("h1") == "v1");
+        REQUIRE(r2.headers().get("h2") == "v2");
     }
 
     SECTION("Move construction")
@@ -86,7 +86,7 @@ TEST_CASE("Http - Response construction", "[HTTP]")
         REQUIRE(r3.status_line().status() == 123);
         REQUIRE(r3.status_line().reason() == "some reason");
         REQUIRE(r3.body() == "some body");
-        REQUIRE(r3.headers().at("h1") == "v1");
-        REQUIRE(r3.headers().at("h2") == "v2");
+        REQUIRE(r3.headers().get("h1") == "v1");
+        REQUIRE(r3.headers().get("h2") == "v2");
     }
 }

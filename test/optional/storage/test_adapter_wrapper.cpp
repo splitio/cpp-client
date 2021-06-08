@@ -69,6 +69,7 @@ struct WithPipelineAdapter
 
     struct Pipeline
     {
+        Pipeline() = default;
         std::string get(const std::string&) { calls["get"]++; return ""; }
         std::string get_keys_by_prefix(const std::string&) { calls["get_keys_by_prefix"]++; return ""; }
         std::string get_many(const std::string&) { calls["get_many"]++; return ""; }
@@ -79,8 +80,8 @@ struct WithPipelineAdapter
     };
 
     // return a reference to a per-adapter pipeline isntance so we can inspect it
-    Pipeline& pipeline() { return pipeline_; } 
-    void execute_pipeline(const Pipeline&) { calls["execute_pipeline"]++; }
+    static Pipeline pipeline() { return Pipeline{}; } 
+    void execute_pipeline(const Pipeline& p) { calls["execute_pipeline"]++; pipe = p; }
 
     std::string get(const std::string&) { calls["get"]++; return ""; }
     std::string get_keys_by_prefix(const std::string&) { calls["get_keys_by_prefix"]++; return ""; }
@@ -90,16 +91,15 @@ struct WithPipelineAdapter
     void incrby(const std::string&, int64_t) { calls["incrby"]++; }
     std::map<std::string, int64_t> calls;
   
-    Pipeline pipeline_;
+    Pipeline pipe;
 };
 
 
 
 TEST_CASE("user storage adapter wrapper w/pipeline tests", "[pluggable-storages]")
 {
-    WithPipelineAdapter adapter;
     using UWA = UserAdapterWrapper<WithPipelineAdapter>;
-    UWA wrapper{adapter};
+    UWA wrapper{WithPipelineAdapter{}};
     wrapper.execute_in_pipeline([](UWA::pipeline_t& pipeline) {
         pipeline.get("some");
         pipeline.get_keys_by_prefix("some");
@@ -125,11 +125,11 @@ TEST_CASE("user storage adapter wrapper w/pipeline tests", "[pluggable-storages]
     });
 
     REQUIRE(wrapper.adapter().calls["execute_pipeline"] == 1);
-    REQUIRE(wrapper.adapter().pipeline_.calls["get"] == 1);
-    REQUIRE(wrapper.adapter().pipeline_.calls["get_keys_by_prefix"] == 2);
-    REQUIRE(wrapper.adapter().pipeline_.calls["get_many"] == 3);
-    REQUIRE(wrapper.adapter().pipeline_.calls["set_many"] == 4);
-    REQUIRE(wrapper.adapter().pipeline_.calls["del_many"] == 5);
-    REQUIRE(wrapper.adapter().pipeline_.calls["incrby"] == 6);
+    REQUIRE(wrapper.adapter().pipe.calls["get"] == 1);
+    REQUIRE(wrapper.adapter().pipe.calls["get_keys_by_prefix"] == 2);
+    REQUIRE(wrapper.adapter().pipe.calls["get_many"] == 3);
+    REQUIRE(wrapper.adapter().pipe.calls["set_many"] == 4);
+    REQUIRE(wrapper.adapter().pipe.calls["del_many"] == 5);
+    REQUIRE(wrapper.adapter().pipe.calls["incrby"] == 6);
 };
 

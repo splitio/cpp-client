@@ -1,3 +1,4 @@
+#include "splitio/foundation/http/headers.hpp"
 #include <splitio/test/util/server.hpp>
 
 #include <thread>
@@ -255,7 +256,7 @@ RequestParser::Result RequestParser::parse(Connection::buffer_pointer_t raw)
     std::cout << "Path: " << path << '\n';
     std::cout << "Protocol: " << protocol << '\n' ;
 
-    std::map<std::string, std::string> headers;
+    foundation::http::Headers headers;
     while (true) {
         const auto* key{strtok(nullptr, "\r\n: \t")};
         if (!key) {
@@ -267,7 +268,7 @@ RequestParser::Result RequestParser::parse(Connection::buffer_pointer_t raw)
             value++;
         }
 
-        headers.emplace(key, value);
+        headers.set(key, value);
 
         const auto *next{value + std::strlen(value) + 1};
         if (*(next+1) == '\r' && *(next+2) == '\n') {

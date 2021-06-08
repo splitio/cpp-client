@@ -16,8 +16,8 @@ TEST_CASE("Http - Request basic usage", "[HTTP]")
     REQUIRE(r.verb() == Request::Verb::Patch);
     REQUIRE(r.body() == "some body");
     REQUIRE(r.url() == "http://mal.do");
-    REQUIRE(r.headers().at("h1") == "v1");
-    REQUIRE(r.headers().at("h2") == "v2");
+    REQUIRE(r.headers().get("h1") == "v1");
+    REQUIRE(r.headers().get("h2") == "v2");
     REQUIRE(r.read_timeout() == std::chrono::seconds{12});
 
     SECTION("Copy constructor")
@@ -26,8 +26,8 @@ TEST_CASE("Http - Request basic usage", "[HTTP]")
         REQUIRE(r2.verb() == Request::Verb::Patch);
         REQUIRE(r2.body() == "some body");
         REQUIRE(r2.url() == "http://mal.do");
-        REQUIRE(r2.headers().at("h1") == "v1");
-        REQUIRE(r2.headers().at("h2") == "v2");
+        REQUIRE(r2.headers().get("h1") == "v1");
+        REQUIRE(r2.headers().get("h2") == "v2");
         REQUIRE(r2.read_timeout() == std::chrono::seconds{12});
     }
 
@@ -37,8 +37,8 @@ TEST_CASE("Http - Request basic usage", "[HTTP]")
         REQUIRE(r2.verb() == Request::Verb::Patch);
         REQUIRE(r2.body() == "some body");
         REQUIRE(r2.url() == "http://mal.do");
-        REQUIRE(r2.headers().at("h1") == "v1");
-        REQUIRE(r2.headers().at("h2") == "v2");
+        REQUIRE(r2.headers().get("h1") == "v1");
+        REQUIRE(r2.headers().get("h2") == "v2");
         REQUIRE(r2.read_timeout() == std::chrono::seconds{12});
     }
 
@@ -61,8 +61,8 @@ TEST_CASE("Http - Request basic usage", "[HTTP]")
         REQUIRE(r4.verb() == Request::Verb::Patch);
         REQUIRE(r4.body() == "some body");
         REQUIRE(r4.url() == "http://mal.do");
-        REQUIRE(r4.headers().at("h1") == "v1");
-        REQUIRE(r4.headers().at("h2") == "v2");
+        REQUIRE(r4.headers().get("h1") == "v1");
+        REQUIRE(r4.headers().get("h2") == "v2");
         REQUIRE(r4.read_timeout() == std::chrono::seconds{12});
     }
 

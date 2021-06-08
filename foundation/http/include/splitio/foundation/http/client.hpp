@@ -2,13 +2,13 @@
 #define SPLITIO_HTTPCLIENT_HPP
 
 #include <splitio/foundation/http/request.hpp>
+#include <splitio/foundation/http/sse.hpp>
 #include <splitio/foundation/http/callback.hpp>
 #include <splitio/foundation/backports/type_traits.hpp>
 
 #include <type_traits>
 #include <memory>
 #include <string>
-#include <map>
 
 namespace splitio {
 namespace foundation {
@@ -45,12 +45,11 @@ class BasicHttpClient
     {
         return session_->add_transfer(std::move(request), std::move(callback));
     }
-/*
-    http::Request::Id schedule_sse(http::Request request, sse::OnEventCallback on_event, sse::OnConnectionCloseCallback on_close)
+
+    http::Request::Id schedule_sse(http::Request request, http::sse::OnEventCallback on_event, http::sse::OnConnectionCloseCallback on_close)
     {
         return session_->add_streaming_transfer(std::move(request), std::move(on_event), std::move(on_close));
     }
-*/
     private:
     SessionType session_;
 };

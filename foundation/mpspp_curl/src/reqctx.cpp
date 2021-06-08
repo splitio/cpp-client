@@ -91,7 +91,7 @@ http::Request::Id BaseRequestContext::id() const
 
 void BaseRequestContext::add_header(std::string&& name, std::string&& value)
 {
-    response_headers_.emplace(std::move(name), std::move(value));
+    response_headers_.set(std::move(name), std::move(value));
 }
 
 void BaseRequestContext::set_status_line(std::string&& status_line)

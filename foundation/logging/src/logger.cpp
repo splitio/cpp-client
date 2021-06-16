@@ -14,7 +14,7 @@ Logger::Logger(const Options& options) : // NOLINT(misc-unused-parameters)
     logger_{build_logger(options)}
 {}
 
-Logger::LoggerPointer& Logger::get()
+Logger::LoggerPointer& Logger::get() const
 {
     return logger_;
 }

@@ -40,10 +40,10 @@ class Logger
     Logger& operator=(const Logger&) = default;
     Logger& operator=(Logger&&) noexcept = default;
 
-    LoggerPointer& get();
+    LoggerPointer& get() const;
 
     private:
-    std::shared_ptr<spdlog::logger> logger_;
+    mutable std::shared_ptr<spdlog::logger> logger_;
 };
 
 } // namespace logging

@@ -33,6 +33,7 @@ target_link_libraries(unit_tests
     PRIVATE http
     PRIVATE backports
     PRIVATE mpspp
+    PRIVATE mpspp_curl
     PRIVATE coreutil
     PRIVATE logging
     PRIVATE serialization

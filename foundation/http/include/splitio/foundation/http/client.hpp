@@ -19,6 +19,10 @@ class BasicHttpClient
 {
     public:
 
+    explicit BasicHttpClient(SessionType session) :
+        session_{std::move(session)}
+    {}
+
     template<typename ...SessionArguments, typename = typename std::enable_if<
         std::is_constructible<SessionType, SessionArguments...>::value &&
         !std::is_same<BasicHttpClient, typename std::decay<SessionArguments...>::type>::value
@@ -35,11 +39,11 @@ class BasicHttpClient
         session_{method(std::forward<FactoryArguments>(args)...)}
     {}
 
-    BasicHttpClient(const BasicHttpClient&) = delete;
-    BasicHttpClient(BasicHttpClient&&) noexcept = default;
-    BasicHttpClient& operator=(const BasicHttpClient&) = delete;
-    BasicHttpClient& operator=(BasicHttpClient&&) noexcept = default;
     ~BasicHttpClient() = default;
+    BasicHttpClient(const BasicHttpClient&) = default;
+    BasicHttpClient(BasicHttpClient&&) noexcept = default;
+    BasicHttpClient& operator=(const BasicHttpClient&) = default;
+    BasicHttpClient& operator=(BasicHttpClient&&) noexcept = default;
 
     http::Request::Id schedule(http::Request request, http::Callback callback)
     {

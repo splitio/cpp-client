@@ -6,6 +6,7 @@
 #include <splitio/components/api/dtos/condition.hpp>
 #include <splitio/components/api/dtos/partition.hpp>
 #include <splitio/components/api/dtos/split.hpp>
+#include <splitio/components/api/dtos/split_changes.hpp>
 #include <splitio/components/api/dtos/matchers.hpp>
 #include <splitio/foundation/serialization/json.hpp>
 #include <splitio/foundation/serialization/common.hpp>
@@ -1075,4 +1076,47 @@ TEST_CASE("split deserialization", "[api/dtos]")
     REQUIRE(as_all_keys->attribute().empty());
     REQUIRE(!as_all_keys->negate());
     REQUIRE(as_all_keys->type() == Matcher::Type::AllKeys);
+}
+
+TEST_CASE("split changes deserialization", "[api/dtos]")
+{
+    using splitio::foundation::serialization::json::Serializer;
+
+    using SplitChangesMapper = splitio::components::api::dtos::SplitChangesMapper<
+        Serializer,
+        splitio::foundation::serialization::policies::Value>;
+
+    auto parsed{Serializer::deserialize<SplitChangesMapper>(R"({
+        "splits": [{
+            "changeNumber": 123,
+            "trafficTypeName": "user",
+            "name": "some_name",
+            "trafficAllocation": 100,
+            "trafficAllocationSeed": 123456,
+            "seed": 321654,
+            "status": "ACTIVE",
+            "killed": false,
+            "defaultTreatment": "off",
+            "algo": 2,
+            "conditions": [
+                {
+                    "partitions": [{"treatment": "on", "size": 50}, {"treatment": "off", "size": 50}],
+                    "conditionType": "WHITELIST",
+                    "label": "some_label",
+                    "matcherGroup": {
+                        "matchers": [{ "matcherType": "ALL_KEYS", "negate": false } ],
+                        "combiner": "AND"
+                    }
+                }
+            ]
+        }],
+        "since": -1,
+        "till": 123
+    })")};
+
+    REQUIRE(parsed.has_result());
+    REQUIRE(parsed.result().splits().size() == 1);
+    REQUIRE(parsed.result().since() == -1);
+    REQUIRE(parsed.result().till() == 123);
+
 }

@@ -33,8 +33,6 @@ class SplitMapper
 
     static result_t from_reference(reference_t ref)
     {
-
-
         using condition_mapper = ConditionMapper<Serializer, foundation::serialization::policies::Value>;
         using cond_aray_mapper = foundation::serialization::ArrayMapper<condition_mapper, Serializer>;
         using string_mapper = foundation::serialization::StringMapper<Serializer>;

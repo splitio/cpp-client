@@ -21,25 +21,52 @@ enum class QueueStatus {
 };
 
 namespace detail {
-    class AlwaysFalse
-    {
-        public:
-        bool operator()() const { return false; }
-    };
-}// namespace detail
+/// \brief Functor class that when evaluated always returns false.
+///
+/// It's used as a way to handle the lack of an external awakening condition in the queue.
+class AlwaysFalse
+{
+    public:
+    bool operator()() const { return false; }
+};
+} // namespace detail
 
+/// \brief Queue that allows blocking on push & pop methods and (tries to) handles concurrency approriately
+/// 
+/// If a pop is called on an empty queue the popping thread is blocked.
+/// if a push is caled on a full queue, the popping thread is blocked.
+/// If the queue is destroyed, any sleeping thread will be awaken and return from the call without an element.
+///
+/// \tparam T   Type of the element stored in the queue.
 template <typename T>
 class ThreadSafeQueue
 {
     public:
     using ExtraValidation = std::function<bool(void)>;
 
+    /// \brief Default constructor whith no external awakening condition.
     ThreadSafeQueue() : extra_{detail::AlwaysFalse{}} {}
+
+    /// \brief Constructor that accepts an external awakening condition
+    ///
+    /// \param extra Function to call when a thread blocked in pop() or push is awakened.
+    ///
+    ///  If the function returns true, it's assumed that it was awakened by an external trigger
+    ///  and such result will be reflected in the return value of the original call
     explicit ThreadSafeQueue(ExtraValidation extra) : extra_{std::move(extra)} {}
+
+    /// \name Special functions (all deleted but destructor)
+    /// \{
     ThreadSafeQueue(const ThreadSafeQueue&) = delete;
     ThreadSafeQueue& operator=(const ThreadSafeQueue&) = delete;
     ThreadSafeQueue(ThreadSafeQueue&&) = delete;
     ThreadSafeQueue& operator=(ThreadSafeQueue&&) = delete;
+    /// \}
+
+    /// \brief Class destructor.
+    ///
+    /// It will set the approapriate value on a shared flag, and awaken any thread blocked
+    /// on push() or pop() calls.
     ~ThreadSafeQueue()
     {
         // According to https://en.cppreference.com/w/cpp/named_req/Mutex :
@@ -47,12 +74,16 @@ class ThreadSafeQueue
         // - We do have priviliges to aquire a lock (Otherwise the program would be exploding everywhere)
         // - The mutex is private to this class and only used in restricted scopes in a leak-safe fashion.
         // - No deadlock should happen unless we have a bug :)
-        { std::unique_lock<std::mutex> lock{mutex_};
+        {
+            std::unique_lock<std::mutex> lock{mutex_};
             destroyed_->store(true);
         }
-        cv_.notify_all(); 
+        cv_.notify_all();
     }
 
+    /// \brief Try to feth an elemen if the queue is not empty
+    ///
+    /// \return an element or an error signaling that the queue was empty
     Expected<T, QueueStatus> pop_if_not_empty()
     {
         auto destroyed = destroyed_;
@@ -68,6 +99,14 @@ class ThreadSafeQueue
         return Expected<T, QueueStatus>{std::move(item)};
     }
 
+    /// \brief  Fetch an element in a blocking manner.
+    ///
+    /// The thraed executing this operation will block here until either:
+    /// - there's an element to return
+    /// - the queue's destroyed
+    /// - an external signal is triggered (and the condition passed is met)
+    ///
+    /// \return Element or error indicating why no element is returned
     Expected<T, QueueStatus> pop()
     {
         auto destroyed = destroyed_;
@@ -95,6 +134,11 @@ class ThreadSafeQueue
         return Expected<T, QueueStatus>{std::move(item)};
     }
 
+    /// \brief Pushes an element and signals one of the threads blocked on a pop() call
+    ///
+    /// TODO(mredolatti): Should pass by value here and std::move into the push_back
+    ///
+    /// \param item Item to add
     void push(T&& item)
     {
         auto destroyed = destroyed_;
@@ -108,12 +152,23 @@ class ThreadSafeQueue
         cv_.notify_one();
     }
 
+    /// \brief Check if the queue has items
+    ///
+    /// \return true if the queue's not empty
     bool has_items() const
     {
         std::unique_lock<std::mutex> lock{mutex_};
         return !queue_.empty();
     }
 
+    /// \brief Execute any code that may alter the return value of the passed External function.
+    ///
+    /// As mentioned, this function is used to externally unblock threads blocked on the pop() method 
+    /// of this class.
+    /// Since that function's return value triggers a condition-variable signaling, any change made to it,
+    /// must be made with the CV's lock aquired, so that no update is lost.
+    ///
+    /// \param op Code to execute that may alter the result of the extra function supplied.
     void update_external_condition(const std::function<void(void)>& op)
     {
         {
@@ -139,6 +194,13 @@ class ThreadSafeQueue
     // the flag will live as long as the queue is alive OR any thread is on the wait queue.
     std::shared_ptr<std::atomic_bool> destroyed_{std::make_shared<std::atomic_bool>(false)};
 
+    /// \brief CV's readt function
+    ///
+    /// This private function is passed to the CV, in order to check whether the awakening is spurious or real.
+    ///
+    /// \param destroyed atomic bool that tells us if the class has been destroyed and no member should be accessed.
+    ///
+    /// \return true if there's a reason to unblock the thread.
     bool ready(const std::shared_ptr<std::atomic_bool>& destroyed)
     {
         return destroyed->load() || extra_() || !queue_.empty();

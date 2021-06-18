@@ -15,6 +15,9 @@ namespace policies {
 
 namespace expiration {
 
+/// @brief  Cache policy that doesn't expire items
+///
+/// @tparam Key Cache-key type
 template<typename Key>
 class NoExpiration
 {
@@ -24,6 +27,10 @@ class NoExpiration
     void remove(const Key&) {}
 };
 
+/// @brief Time-based expiration policy
+///
+/// @tparam Milliseconds    Item TTL.
+/// @tparam Key             Cache key type
 template<int64_t Milliseconds, typename Key>
 class TimedExpiration
 {
@@ -61,6 +68,9 @@ class TimedExpiration
 
 namespace eviction {
 
+/// @brief  No-eviction policy for Cache template
+///
+/// @tparam Key Cache-key type
 template<typename Key>
 class None
 {
@@ -69,6 +79,10 @@ class None
     Expected<Key, bool> next_eviction() { return Unexpected<bool>{false}; }
 };
 
+/// @brief LRU-based eviction policy for the Cache template
+///
+/// @tparam MaxItems    How many items to handle at most
+/// @tparam Key         Cache-key type
 template<size_t MaxItems, typename Key>
 class LRUEviction
 {
@@ -123,6 +137,7 @@ class LRUEviction
 
 namespace concurrency {
 
+/// @brief No-concurrency handling policy
 class None
 {
     public:
@@ -130,6 +145,10 @@ class None
     inline locker_t locker() { return nullptr; } //NOLINT(readability-convert-member-functions-to-static)
 };
 
+/// @brief Lock-based concurrency policy
+///
+/// @tparam Mutex   Mutex type to use
+/// @tparam Locker  Template to use to obtain & release locks using RAII
 template<
     typename Mutex = std::mutex,
     template<typename> class Locker = std::lock_guard
@@ -149,6 +168,17 @@ class LockBased
 
 } // namespace policies
 
+/// @brief Policy-based Cache implementation
+///
+/// The cache design is intended to be as flexible as possible and accomodate the various use
+/// cases that may arise in different modules of our SDK.
+///
+/// @tparam Key                 Type of the cache key used to refer to elements
+/// @tparam Value               Type of the value stored in the cache associated to a key
+/// @tparam Populator           Type of the function that will populate the cache when a request Key is missing
+/// @tparam EvictionPolicy      Eviction-policy to use
+/// @tparam ExpirationPolicy    Expiration-policy to use
+/// @tparam Container           Underlying container to use
 template<
     typename Key,
     typename Value,
@@ -166,10 +196,23 @@ class Cache
     using value_t = Value;
     using error_t = typename Populator::error_t;
 
+    /// @brief Main constructor, accepting a populator function
+    ///
+    /// @param populator function that returns an element associated to a specific Key
     explicit Cache(Populator populator) :
         populator_{populator}
     {}
 
+    /// @brief Fetches a value if available, and not expired
+    ///
+    /// This method makes use of all the policies specified upon construction.
+    /// It may or may not support concurrency
+    /// It may or may not handle expiration
+    /// It may or may not evict records
+    ///
+    /// @param  key Item to fetch
+    ///
+    /// @return Item associated to the supplied key, or an error indicating what went wrong
     Expected<Value, error_t> get(Key&& key)
     {
         auto locker{concurrency_.locker()};

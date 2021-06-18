@@ -10,6 +10,12 @@ namespace foundation {
 namespace mpspp {
 namespace util {
 
+/// \brief  PriorityQueue with iteration support
+///
+/// \tparam T   Type stored in the queue
+/// \tparam     Underlying container 
+///
+/// TODO(mredolatti): use a template-template param for the container!
 template<typename T, typename Container = std::deque<T>,
          typename Comparator = std::less<typename Container::value_type>>
 class IterablePriorityQueue
@@ -20,33 +26,67 @@ class IterablePriorityQueue
     using Iterator = typename Container::iterator;
     using ConstIterator = typename Container::const_iterator;
 
-    // Special members
-    IterablePriorityQueue() = default;
+    /// \brief  Constructor
+    ///
+    /// \param cmp  Comparison function to determine ordering in the heap
     explicit IterablePriorityQueue(const Comparator& cmp);
-    IterablePriorityQueue(const IterablePriorityQueue&) = default;
-    IterablePriorityQueue(IterablePriorityQueue&&) = default;
-    IterablePriorityQueue& operator=(const IterablePriorityQueue&) = default;
-    IterablePriorityQueue& operator=(IterablePriorityQueue&&) = default;
-    ~IterablePriorityQueue() = default;
 
-    // Observers
+    /// \name Special functions
+    /// \{
+    IterablePriorityQueue() = default;
+    IterablePriorityQueue(const IterablePriorityQueue&) = default;
+    IterablePriorityQueue(IterablePriorityQueue&&) noexcept = default;
+    IterablePriorityQueue& operator=(const IterablePriorityQueue&) = default;
+    IterablePriorityQueue& operator=(IterablePriorityQueue&&) noexcept = default;
+    ~IterablePriorityQueue() = default;
+    /// \}
+
+    /// \brief  Get the size of the queue
+    ///
+    /// \return the amount of elements in the queue
     std::size_t size() const;
+
+    /// \brief  Check whether the queue is empty
+    ///
+    /// \return true if the queue is empty
     bool empty() const;
+
+    /// \brief  Access the first element
+    ///
+    /// \return const ref to the first element
     const T& peek() const;
 
-    // Modifiers
+    /// \brief  Adds a new item to the queue
+    ///
+    /// \param item Item to push
     void add (T item);
+
+    /// \brief  Pop an item from the queue
+    ///
+    /// \return the top item in the queue
     T pop();
+
+    /// \brief  Remove an item from the queue
+    ///
+    /// \param ref const reference to an elemente equal to what we're removing
     void remove(const T& ref);
 
+    /// \brief  Construct an element in-place
+    ///
+    /// \tparam Args    Type of arguments to be passed to T's constructor
+    /// \param args     Arguments to be passed to T's constructor
+    ///
+    /// \return ?
     template<typename... Args>
     T emplace (Args&&... args);
 
-    // Iterators
+    /// \name Iterator functions
+    /// \{
     Iterator begin();
     Iterator end();
     ConstIterator cbegin() const;
     ConstIterator cend() const;
+    /// \}
 
     private:
     Container container_;
@@ -136,7 +176,7 @@ void IterablePriorityQueue<T, Container, Comparator>::remove(const T& ref)
 }
 
 } // namespace util
-} // namespace mspp
+} // namespace mpspp
 } // namespace foundation
 } // namespace splitio
 

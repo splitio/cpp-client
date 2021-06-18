@@ -48,7 +48,7 @@ ThreadPool<DestructionPolicy>::~ThreadPool() //NOLINT(bugprone-exception-escape)
 }
 
 template <typename DestructionPolicy>
-bool ThreadPool<DestructionPolicy>::submit(ThreadPool::Callable callable)
+bool ThreadPool<DestructionPolicy>::submit(ThreadPool::callable_t callable)
 {
     if (!reject_elements_->load()) {
         incoming_->push(detail::CallableWrapper{std::move(callable)});
@@ -83,7 +83,7 @@ void ThreadPool<DestructionPolicy>::abort()
 }
 
 template <typename DestructionPolicy>
-void ThreadPool<DestructionPolicy>::do_work()
+void ThreadPool<DestructionPolicy>::do_work() // NOLINT - TODO(mredolatti): See if we can simplify this horrible thing
 {
     // In case we get detached and the threadpool gets destroyed,
     // we need to keep references to the queue and it's associated status variasbles

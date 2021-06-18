@@ -19,41 +19,33 @@ template<typename Serializer, template<typename> class CreationPolicy>
 class ConditionMapper
 {
     using Condition = splitio::components::models::Condition;
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(Condition, Serializer, CreationPolicy)
 
     public:
-    using mapped_t      = Condition;
-    using creator_t     = CreationPolicy<mapped_t>;
-    using return_t      = typename creator_t::return_t;
-    using reference_t   = typename Serializer::reference_t;
-    using iterator_t    = typename Serializer::iterator_t;
-    using result_t      = typename Serializer::template Result<return_t>;
-    using no_result_t   = typename Serializer::NoResult;
-    using Error         = typename Serializer::Error;
-
     static result_t from_reference(reference_t ref)
     {
         auto label_e{ref.template get_key_as<std::string>("label")};
         auto type_e{ref.template get_key_as<std::string>("conditionType")
             .map([](const std::string& s) { return parse_type(s); })};
-        if (!label_e.has_result() || !type_e.has_result()) return no_result_t{Error::DeserializationError};
+        if (!label_e.has_result() || !type_e.has_result()) return no_result_t{error_t::DeserializationError};
 
         auto combiner_e{ref.get_key("matcherGroup")
             .map([](iterator_t&& it) { return (*it).template get_key_as<std::string>("combiner"); })
             .map([](std::string&& s) { return parse_combiner(s); })};
-        if (!combiner_e.has_result()) return no_result_t{Error::DeserializationError};
+        if (!combiner_e.has_result()) return no_result_t{error_t::DeserializationError};
 
         using matcher_mapper = MatcherMapper<Serializer>;
         using matcher_array_mapper = foundation::serialization::ArrayMapper<matcher_mapper, Serializer>;
         auto matchers_e{ref.get_key("matcherGroup")
             .map([](iterator_t&& it) { return (*it).get_key("matchers"); })
             .map([](iterator_t&& it) { return matcher_array_mapper::from_reference(*it); })};
-        if (!matchers_e.has_result()) return no_result_t{Error::DeserializationError};
+        if (!matchers_e.has_result()) return no_result_t{error_t::DeserializationError};
 
         using partition_mapper = PartitionMapper<Serializer, foundation::serialization::policies::Value>;
         using partition_array_mapper = foundation::serialization::ArrayMapper<partition_mapper, Serializer>;
         auto partitions_e{ref.get_key("partitions")
             .map([](iterator_t&& it) { return partition_array_mapper::from_reference(*it); })};
-        if (!partitions_e.has_result()) return no_result_t{Error::DeserializationError};
+        if (!partitions_e.has_result()) return no_result_t{error_t::DeserializationError};
 
         auto type{type_e.result()};
         auto combiner{combiner_e.result()};

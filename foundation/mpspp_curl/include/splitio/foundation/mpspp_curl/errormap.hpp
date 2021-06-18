@@ -17,6 +17,11 @@ namespace splitio {
 namespace foundation {
 namespace mpspp_curl {
 
+/// \brief  Map a curl internal error to a "generic" transport error
+///
+/// \param code Internal curl error code
+///
+/// \return transport error
 http::Error map_curl_status(CURLcode code);
 
 } // namespace mpspp_curl

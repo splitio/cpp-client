@@ -19,7 +19,7 @@ namespace internal {
 
 /// \brief  implementation of span's reference storage
 ///
-/// @tparam E   type of items stored in span
+/// \tparam E   type of items stored in span
 template <typename E>
 struct span_storage // NOLINT(readability-identifier-naming) -- honouring original std name convetions
 {
@@ -62,8 +62,8 @@ struct has_size_and_data<T, backports::void_t<decltype(backports::size(std::decl
 
 /// \brief  meta-helper to determine at compile time if a type is a Container other than std::array && span
 ///
-/// @tparam C   container type
-/// @tparam U   container type without const/volatile/reference qualifiers
+/// \tparam C   container type
+/// \tparam U   container type without const/volatile/reference qualifiers
 template <typename C, typename U = backports::uncvref_t<C>>
 struct is_container // NOLINT(readability-identifier-naming) -- honouring original std name convetions
 {
@@ -74,7 +74,7 @@ struct is_container // NOLINT(readability-identifier-naming) -- honouring origin
 
 /// \brief  Alias of template STL template metahelper to remove pointer qualifier
 ///
-/// @tparam Type we're removing pointer qualifier from
+/// \tparam Type we're removing pointer qualifier from
 template <typename T>
 using remove_pointer_t = typename std::remove_pointer<T>::type;
 
@@ -102,7 +102,7 @@ struct is_complete<T, decltype(sizeof(T))> : std::true_type {};
 
 /// \brief  view-type layer over a contiguous sequence of elements
 ///
-/// @tparam ElementType type of elements in the underlying container
+/// \tparam ElementType type of elements in the underlying container
 template <typename ElementType>
 class span {
     static_assert(std::is_object<ElementType>::value, "A span's ElementType must be an object type (not a reference type or void)");
@@ -143,8 +143,8 @@ public:
 
     /// \brief  Constructor for an array of known size
     ///
-    /// @tparam N           size of the array
-    /// @tparam ElementType type of elements in the array
+    /// \tparam N           size of the array
+    /// \tparam ElementType type of elements in the array
     /// \param  &arr        array reference
     template<std::size_t N, typename std::enable_if<internal::is_container_element_type_compatible<
         element_type (&)[N], ElementType>::value, int>::type = 0> // NOLINT(modernize-avoid-c-arrays) -- this IS a wrapper for C arrays
@@ -152,7 +152,7 @@ public:
 
     /// \brief  Constructor accepting a std::array reference
     ///
-    /// @tparam N   size of the std::array
+    /// \tparam N   size of the std::array
     /// \param  arr std::array reference
     template<std::size_t N, typename std::enable_if<internal::is_container_element_type_compatible<
         std::array<value_type, N>&, ElementType>::value, int>::type = 0>
@@ -160,7 +160,7 @@ public:
 
     /// \brief  Constructor accepting a const std::array reference
     ///
-    /// @tparam N   size of the std::array
+    /// \tparam N   size of the std::array
     /// \param      arr std::array reference
     template<std::size_t N, typename std::enable_if<internal::is_container_element_type_compatible<
         const std::array<value_type, N>&, ElementType>::value, int>::type = 0>
@@ -168,7 +168,7 @@ public:
 
     /// \brief  Constructor accepting a reference generic container with .data() && .size() members
     ///
-    /// @tparam Container   type of the container
+    /// \tparam Container   type of the container
     /// \param  cont        reference to container
     template<typename Container, typename std::enable_if<internal::is_container<Container>::value 
         && internal::is_container_element_type_compatible< Container&, ElementType>::value, int>::type = 0>
@@ -176,7 +176,7 @@ public:
 
     /// \brief  Constructor accepting a const reference generic container with .data() && .size() members
     ///
-    /// @tparam Container   type of the container
+    /// \tparam Container   type of the container
     /// \param  cont        const-reference to container
     template<typename Container, typename std::enable_if<internal::is_container<Container>::value 
         && internal::is_container_element_type_compatible<const Container&, ElementType>::value, int>::type = 0>
@@ -189,7 +189,7 @@ public:
 
     /// \brief  Copy constructor accepting a span of another (compatible type)
     ///
-    /// @tparam OtherElementType    type of element of the other span
+    /// \tparam OtherElementType    type of element of the other span
     /// \param  other               span to copy from
     ///
     /// \return 

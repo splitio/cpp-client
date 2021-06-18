@@ -12,17 +12,23 @@ namespace foundation {
 namespace serialization {
 
 namespace detail {
-    template<class Value>
-    using DefaultLinearContainer = std::vector<Value>;
 
-    template<class Key, class Value>
-    using DefaultAssociativeContainer = std::map<Key, Value>;
+template<class Value>
+using DefaultLinearContainer = std::vector<Value>;
+
+template<class Key, class Value>
+using DefaultAssociativeContainer = std::map<Key, Value>;
+
 }
 
+/// \brief String mapping class
+///
+/// \tparam Serializer      Serialization framework class
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<typename Serializer, template<typename> class CreationPolicy = policies::Value>
 class StringMapper 
 {
-    ENABLE_SERIALIZATION_TRAITS(std::string, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(std::string, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t ref)
     {
@@ -41,10 +47,14 @@ class StringMapper
 };
 
 
+/// \brief Integer mapping class
+///
+/// \tparam Serializer      Serialization framework class
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<typename Serializer, template<typename> class CreationPolicy = policies::Value>
 class IntMapper
 {
-    ENABLE_SERIALIZATION_TRAITS(int64_t, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(int64_t, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t document)
     {
@@ -62,10 +72,14 @@ class IntMapper
     }
 };
 
+/// \brief Float mapping class
+///
+/// \tparam Serializer      Serialization framework class
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<typename Serializer, template<typename> class CreationPolicy = policies::Value>
 class FloatMapper
 {
-    ENABLE_SERIALIZATION_TRAITS(double, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(double, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t ref)
     {
@@ -83,10 +97,14 @@ class FloatMapper
     }
 };
 
+/// \brief Boolean mapping class
+///
+/// \tparam Serializer      Serialization framework class
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<typename Serializer, template<typename> class CreationPolicy = policies::Value>
 class BoolMapper
 {
-    ENABLE_SERIALIZATION_TRAITS(bool, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(bool, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t ref)
     {
@@ -104,6 +122,11 @@ class BoolMapper
     }
 };
 
+/// \brief  Array mapper
+///
+/// \tparam InnerMapper     How to deserialize/serialize objects contained in the array
+/// \tparam Serializer      Serialization framework class
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<
     typename InnerMapper, 
     typename Serializer,
@@ -112,7 +135,7 @@ template<
 class ArrayMapper
 {
     using pcont_ = Container<typename InnerMapper::creator_t::return_t>;
-    ENABLE_SERIALIZATION_TRAITS(pcont_, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(pcont_, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t ref)
     {
@@ -145,6 +168,12 @@ class ArrayMapper
     }
 };
 
+/// \brief  Associative array/map/dictionary mapper
+///
+/// \tparam InnerMapper     How to deserialize/serialize objects mapped in the container
+/// \tparam Serializer      Serialization framework class
+/// \tparam Container       What container to put items into
+/// \tparam CreationPolicy  How to create the object after de-serialization
 template<
     typename InnerMapper, 
     typename Serializer, 
@@ -153,7 +182,7 @@ template<
 class AssociativeArrayMapper
 {
     using pcont_ = Container<std::string, typename InnerMapper::creator_t::return_t>;
-    ENABLE_SERIALIZATION_TRAITS(pcont_, Serializer, CreationPolicy)
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(pcont_, Serializer, CreationPolicy)
     public:
     static result_t from_reference(reference_t ref)
     {
@@ -192,5 +221,4 @@ class AssociativeArrayMapper
 } // namespace foundation
 } // namespace splitio
 
-#undef ENABLE_SERIALIZATION_TRAITS // do not propagate this macro outside of mapper classes
 #endif

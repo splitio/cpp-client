@@ -31,7 +31,14 @@ class BaseEvent
     /// \brief	Virtual function to invoke handlers. to be implemented by each event.
     virtual bool invoke_handler() = 0;
 
+    /// \brief  returns whether the event is pending
+    ///
+    /// \return true if the event is pending 
     bool is_pending() const { return pending_; }
+
+    /// \brief  update the pending status
+    ///
+    /// \param pending  new status
     void set_pending_status(bool pending) { pending_ = pending; }
 
     protected:
@@ -41,23 +48,52 @@ class BaseEvent
     bool pending_{false};
 };
 
+/// \brief File descriptor event class
 class FileDescriptorEvent : public BaseEvent
 {
     public:
     using Handler = std::function<void(bool, bool)>;
 
+    /// \brief  Construct a file-descriptor event
+    ///
+    /// \param fd       File descriptor to track
+    /// \param handler  Handler function associated to a change in the fd
     FileDescriptorEvent(platform::Handle fd, Handler handler) : fd_{fd}, handler_{std::move(handler)} {}
+
+    /// \name Special functions
+    /// \{
     FileDescriptorEvent() = delete;
     ~FileDescriptorEvent() override = default;
     FileDescriptorEvent(const FileDescriptorEvent&) = delete;
     FileDescriptorEvent& operator=(const FileDescriptorEvent&) = delete;
     FileDescriptorEvent(FileDescriptorEvent&&) = default;
     FileDescriptorEvent& operator=(FileDescriptorEvent&&) = default;
+    /// \}
 
+    /// \brief  Returns whether the FD can be read from without blocking
+    ///
+    /// \return true if ready to read
     bool is_ready_to_read() const;
+
+    /// \brief  Returns whether the FD can be written to withour blocking
+    ///
+    /// \return true if ready to write
     bool is_ready_to_write() const;
+
+    /// \brief  Update read/write status
+    ///
+    /// \param read     whether we're ready to be read from
+    /// \param write    whether we're ready to be written to
     void set_status(bool read, bool write);
+
+    /// \brief  Call associated handler
+    ///
+    /// \return ?
     bool invoke_handler() override;
+
+    /// \brief  Get the associated FD
+    ///
+    /// \return platform-specific FD (int in posix, SOCKET in win32)
     platform::Handle fd() const;
 
     private:
@@ -68,6 +104,7 @@ class FileDescriptorEvent : public BaseEvent
     Handler handler_;
 };
 
+/// \brief  Timer event class
 class TimerEvent : public BaseEvent
 {
     public:
@@ -75,16 +112,43 @@ class TimerEvent : public BaseEvent
     using TimePoint = std::chrono::steady_clock::time_point;
     using Duration = std::chrono::steady_clock::duration;
 
+    /// \brief Class constructor
+    ///
+    /// \param now          Current time
+    /// \param after        When to trigger the delayed event
+    /// \param repeatable   Whether the timer should be repeated every (after - now) 
+    /// \param handler      What to execute when the timer gets triggered
     TimerEvent(TimePoint now, Duration after, bool repeatable, Handler handler);
+
+    /// \name Special functions
+    /// \{
     ~TimerEvent() override = default;
     TimerEvent(const TimerEvent&) = delete;
     TimerEvent(TimerEvent&&) = default;
     TimerEvent& operator=(const TimerEvent&) = delete;
     TimerEvent& operator=(TimerEvent&&) = default;
+    /// \}
 
+    /// \brief  Invoke the associated handle
+    ///
+    /// \return ?
     bool invoke_handler() override;
+
+    /// \brief  When is the timer's next expiration
+    ///
+    /// \return time_point of hte next expiration
     std::chrono::steady_clock::time_point at() const;
+
+    /// \brief  Whether the timer should be repeated or fired only once
+    ///
+    /// \return true if the timer is repeatable
     bool repeatable() const;
+
+    /// \brief  Whether the timer expires earlier than another one
+    ///
+    /// \param rhs Timer to compare to
+    ///
+    /// \return true if this timer expires earlier than rhs
     bool operator<(const TimerEvent& rhs) const;
 
     private:

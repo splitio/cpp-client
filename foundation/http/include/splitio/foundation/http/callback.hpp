@@ -12,6 +12,7 @@ namespace foundation {
 namespace http {
 
 
+/// \brief Transport level errors
 enum class Error : int64_t
 {
     Ok,
@@ -56,20 +57,28 @@ enum class Error : int64_t
     InternalError
 };
 
+/// \brief Argument to provide to statless HTTP request callbacks (Response + error)
 using CallbackArg = coreutil::Expected<Response, Error>;
+
+/// \brief Tyoe of callback to invoke when a request finishes
 using Callback = std::function<void(CallbackArg)>;
 
 namespace sse {
 
+/// \brief SSE specific error values
 enum class Error
 {
     ParseError,
     IncompleteChunk
 };
 
+/// \brief Argument to provide to sse callbacks whenever something happens (event or error)
 using OnEventCallbackArg = coreutil::Expected<Event, Error>;
+
+/// \brief Callback to execute whenever an event or error happens
 using OnEventCallback = std::function<void(OnEventCallbackArg)>;
 
+/// \brief SSE Connection end reason values
 enum class ConnectionEndReason
 {
     UserRequestedShutdown,
@@ -77,6 +86,7 @@ enum class ConnectionEndReason
     ConnectionBroken
 };
 
+/// \brief Callback to execute whenever the connection closes (includes the reason)
 using OnConnectionCloseCallback = std::function<void(ConnectionEndReason)>;
 
 } // namespace sse
@@ -88,6 +98,12 @@ using OnConnectionCloseCallback = std::function<void(ConnectionEndReason)>;
 
 namespace std {
 
+/// \brief  Write an http error to an ostream for "pretty-printing"
+///
+/// \param os   Output stream to write to
+/// \param e    Error to write
+///
+/// \return     reference to the updated ostream
 std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::Error& e);
 
 } // namespace std

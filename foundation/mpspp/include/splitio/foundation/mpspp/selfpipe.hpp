@@ -12,19 +12,30 @@ namespace internal {
 class SelfPipe
 {
     public:
-        SelfPipe();
-        ~SelfPipe();
-        SelfPipe(const SelfPipe&) = delete;
-        SelfPipe(SelfPipe&&) = delete;
-        SelfPipe& operator=(const SelfPipe&) = delete;
-        SelfPipe&& operator=(SelfPipe&&) = delete;
 
-        platform::Handle read_handle() const;
-        void trigger();
-        void ack();
+    /// \name Special functions
+    /// \{
+    SelfPipe();
+    ~SelfPipe();
+    SelfPipe(const SelfPipe&) = delete;
+    SelfPipe(SelfPipe&&) = delete;
+    SelfPipe& operator=(const SelfPipe&) = delete;
+    SelfPipe&& operator=(SelfPipe&&) = delete;
+    /// \}
+
+    /// \brief  Get the read handle
+    ///
+    /// \return FD/Socket handle
+    platform::Handle read_handle() const;
+
+    /// \brief  Signal the pipe
+    void trigger();
+
+    /// \brief Acknowledge the trigger
+    void ack();
 
     private:
-        std::array<platform::Handle, 2> fds_;
+    std::array<platform::Handle, 2> fds_;
 };
 
 } // namespace internal

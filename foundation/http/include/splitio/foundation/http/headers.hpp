@@ -17,6 +17,9 @@ template <bool... V>
 using all_true = std::is_same<bool_pack<true, V...>, bool_pack<V..., true>>;
 
 
+/// \brief Custom iterator warpper for the underlying container used in the headers class
+///
+/// \tparam NativeIt    Concrete iterator used by the underlying container.
 template<typename NativeIt>
 class HeaderIterator
 {
@@ -37,6 +40,9 @@ class HeaderIterator
 
 } // namespace detail
 
+/// \brief Headers class mapping string -> string
+///
+/// \tparam Container   Template that generaters container classes capable of mapping string to string
 template<template<typename...> class Container>
 class BasicHeaders
 {
@@ -51,6 +57,11 @@ class BasicHeaders
         headers_{il}
     {}
 
+    /// \brief  Get the value for a specific header
+    ///
+    /// \param  name name of the header to fetch
+    ///
+    /// \return the value of the requested header
     const std::string& get(const std::string& name) const
     {
         auto it{headers_.find(name)};
@@ -60,32 +71,46 @@ class BasicHeaders
         return it->second;
     }
 
+    /// \brief Returns whether the Header container is empty
+    ///
+    /// \return true if there are no headers
     bool empty() const
     {
         return headers_.empty();
     }
 
+    /// \brief Returns the number of headers
+    ///
+    /// \return header count
     size_t size() const
     {
         return headers_.size();
     }
 
+    /// \brief Sets a specific header to a certain value
+    ///
+    /// \param name     Header name
+    /// \param value    Header value
     void set(std::string name, std::string value)
     {
         headers_.emplace(std::move(name), std::move(value));
     }
 
+    /// \brief Removes all current headers from the container
     void clear()
     {
         headers_.clear();
     }
 
+    /// \name Iterator functions
+    /// \{
     iterator begin()                { return iterator{headers_.begin()}; }
     iterator end()                  { return iterator{headers_.end()}; }
     const_iterator begin()  const   { return const_iterator{headers_.cbegin()}; }
     const_iterator end()    const   { return const_iterator{headers_.cend()}; }
     const_iterator cbegin() const   { return const_iterator{headers_.cbegin()}; }
     const_iterator cend()   const   { return const_iterator{headers_.cend()}; }
+    /// \}
 
     private:
 
@@ -93,9 +118,16 @@ class BasicHeaders
     container_t headers_;
 };
 
+/// \brief Constant representing a not-found header (empty string)
 template<template<typename...> class Container>
 const std::string BasicHeaders<Container>::HeaderNotFound;
 
+/// \brief Headers output stream writer
+///
+/// \param os       output stream to write to
+/// \param headers  headers to write
+///
+/// \return a reference to the ostream provided
 template<template<typename...> class Container>
 inline std::ostream& operator<<(std::ostream& os, const BasicHeaders<Container>& headers)
 {
@@ -109,8 +141,6 @@ inline std::ostream& operator<<(std::ostream& os, const BasicHeaders<Container>&
     }
     return os << "}";
 }
-
-// using Headers = BasicHeaders<std::map>;
 
 using Headers = BasicHeaders<std::map>;
 

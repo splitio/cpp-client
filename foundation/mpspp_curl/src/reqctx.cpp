@@ -89,7 +89,7 @@ http::Request::Id BaseRequestContext::id() const
     return id_;
 }
 
-void BaseRequestContext::add_header(std::string&& name, std::string&& value)
+void BaseRequestContext::add_response_header(std::string&& name, std::string&& value)
 {
     response_headers_.set(std::move(name), std::move(value));
 }
@@ -110,9 +110,9 @@ logging::Logger& BaseRequestContext::logger()
 RegularRequestContext::RegularRequestContext(http::Request::Id id,
         logging::Logger logger,
         http::Request request,
-        const SessionPointer& general,
+        const SessionPointer& session,
         http::Callback callback) :
-    BaseRequestContext{id, std::move(logger), std::move(request), general},
+    BaseRequestContext{id, std::move(logger), std::move(request), session},
     callback_{std::move(callback)}
 {}
 
@@ -138,10 +138,10 @@ void RegularRequestContext::handle_incoming_data(const std::string& data)
 StreamingRequestContext::StreamingRequestContext(http::Request::Id id,
         logging::Logger logger,
         http::Request request,
-        const SessionPointer& general,
+        const SessionPointer& session,
         http::sse::OnEventCallback on_event,
         http::sse::OnConnectionCloseCallback on_close) :
-    BaseRequestContext{id, logger, std::move(request), general},
+    BaseRequestContext{id, logger, std::move(request), session},
     parser_{std::move(logger)},
     on_event_{std::move(on_event)},
     on_close_{std::move(on_close)}
@@ -228,7 +228,7 @@ extern "C" {
         auto name{std::string(buffer, separator_idx)};
         auto value{std::string(buffer + separator_idx + 2 , line.size() - separator_idx - 4)}; // skipping ": " and "\r\n"
         SPLITIO_LOG_DEBUG(context->logger(), "BaseRequestContext - ({}) - Adding header [{}: {}]", context->id(), name, value);
-        context->add_header(std::move(name), std::move(value));
+        context->add_response_header(std::move(name), std::move(value));
         return total_size;
     }
 }

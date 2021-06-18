@@ -10,6 +10,14 @@ namespace coreutil {
 
 namespace policies {
 
+/// \name OnDestrcut
+///
+/// These policies specify what to do with the wrapped thread once the guard is destroyed.
+/// Currently we support:
+/// - Joining (waiting for completion)
+/// - Deteching (leaving the thread run to God's will)
+/// - Aborting (Program crashes if a thread exits a scope)
+/// \{
 class JoinOnDestruct
 {
     public:
@@ -33,26 +41,41 @@ class AbortOnDestruct
     private:
     AbortOnDestruct() = default;
 };
+/// \}
 
 } // namespace policies
 
 
+/// \brief A Wrapper/Guard object that executes an ation before a Thread goes out of scope.
+///
+/// \tparam DestroyPolicy What to do with a thread exiting a scope
 template<typename DestroyPolicy = policies::DetachOnDestruct>
 class ThreadGuard
 {
     public:
     using policy_t = DestroyPolicy;
 
+    /// \brief  Forwarding constructor. Creates a thread with the supplied Callable and wraps it (no-arg-version)
+    ///
+    /// \tparam Callable    Type of the function to be executed by the created thread
+    /// \param callable     Function to call
     template<typename Callable, typename = typename std::enable_if<std::is_constructible<std::thread, Callable>::value>::type>
     explicit ThreadGuard(Callable&& callable) : // NOLINT(bugprone-forwarding-reference-overload)
         guarded_{std::forward<Callable>(callable)}
     {}
 
+    /// \brief  Forwarding constructor. Creates a thread with the supplied Callable and wraps it (with-args-version)
+    ///
+    /// \tparam Callable    Type of the function to be executed by the created thread
+    /// \tparam Arg         Type of Arguments to pass to the Callable
+    /// \param callable     Function to call with supplied arguments
+    /// \param args         Arguments that will be passed to the callable
     template<typename Callable, typename... Args, typename = typename std::enable_if<std::is_constructible<std::thread, Callable, Args...>::value>::type>
     explicit ThreadGuard(Callable&& callable, Args&& ...args) : // NOLINT(bugprone-forwarding-reference-overload)
         guarded_{std::forward<Callable>(callable), std::forward<Args...>(args...)}
     {}
 
+    /// \brief Destructor that will call the OnDestruct policy if the thread is still joinable.
     ~ThreadGuard()
     {
         std::lock_guard<std::mutex> l{join_guard_};
@@ -61,6 +84,7 @@ class ThreadGuard
         }
     }
 
+    /// \brief Join the wrapped thread
     void join()
     {
         std::lock_guard<std::mutex> l{join_guard_};
@@ -69,6 +93,7 @@ class ThreadGuard
         }
     }
 
+    /// \brief Detach the wrapped thread
     void detach()
     {
         std::lock_guard<std::mutex> l{join_guard_};
@@ -77,11 +102,14 @@ class ThreadGuard
         }
     }
 
-    // disabled functions
+    /// \name Special functions
+    /// \{
     ThreadGuard(const ThreadGuard&) = delete;
     ThreadGuard(ThreadGuard&&) noexcept = default;
     ThreadGuard& operator=(const ThreadGuard&) = delete;
     ThreadGuard& operator=(ThreadGuard&&) = delete;
+    /// \}
+
     private:
     std::thread guarded_;
     std::mutex join_guard_;

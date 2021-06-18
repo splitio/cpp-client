@@ -101,6 +101,11 @@ Parser::Result Parser::push_data(const std::string& data)
 
 // Free funcitons implementation
 
+/// \brief  Try to parse a single event from a string_view
+///
+/// \param raw_event string view with the payload received so far
+///
+/// \return A successful event or a parse error
 EventParseResult parse_single_event(backports::string_view raw_event)
 {
     Event::Builder event_builder;
@@ -146,6 +151,11 @@ EventParseResult parse_single_event(backports::string_view raw_event)
                        : coreutil::Unexpected<ParseEventError>{ParseEventError::Empty});
 }
 
+/// \brief Try to split raw data by Events separator
+///
+/// \param data data fetched from HTTP transport
+///
+/// \return sequence of string views pointing to events within the data
 std::vector<backports::string_view> get_raw_events(const std::string& data)
 {
     std::vector<backports::string_view> raw_events;
@@ -161,6 +171,13 @@ std::vector<backports::string_view> get_raw_events(const std::string& data)
     return raw_events;
 }
 
+/// \brief Try to split raw data by Events separator using a remaining buffer from previous parsing.
+///
+/// \param logger   Logger instance
+/// \param data     Data fetched from HTTP transport
+/// \param buffer   Data remaining from previous parsing.
+///
+/// \return sequence of string views pointing to events within the data
 RawEventsGatherResult get_raw_events(logging::Logger& logger, const std::string& data, std::string& buffer)
 {
     if (buffer.empty()) {

@@ -1,3 +1,8 @@
+- HTTP client (in foundation/http) and components/all doxygen
+- update platform-specific header to have generic read/write ops
+- IterablePriorityQueue emplace return type?
+- SSE parser tests
+- Check if it's worth logging the body of the request in non-200 status codes
 - Update all serializers to use macro defined in serialization/common.hpp instead of 483092 `using` declarations
 - RegexMatcher: Define what to do when customer uses non-std c++ (ie: no exceptions)
 - Expected tests for destructor yield different results in win32

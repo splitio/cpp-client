@@ -20,17 +20,9 @@ template<typename Serializer, template<typename> class CreationPolicy>
 class SplitMapper
 {
     using Split = splitio::components::models::Split;
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(Split, Serializer, CreationPolicy)
 
     public:
-    using mapped_t      = Split;
-    using creator_t     = CreationPolicy<mapped_t>;
-    using return_t      = typename creator_t::return_t;
-    using reference_t   = typename Serializer::reference_t;
-    using iterator_t    = typename Serializer::iterator_t;
-    using result_t      = typename Serializer::template Result<return_t>;
-    using no_result_t   = typename Serializer::NoResult;
-    using Error         = typename Serializer::Error;
-
     static result_t from_reference(reference_t ref)
     {
         using condition_mapper = ConditionMapper<Serializer, foundation::serialization::policies::Value>;
@@ -39,7 +31,7 @@ class SplitMapper
         using configs_mapper = foundation::serialization::AssociativeArrayMapper<string_mapper, Serializer>;
 
         using splitio::foundation::coreutil::if_all;
-        result_t res{no_result_t{Error::DeserializationError}};
+        result_t res{no_result_t{error_t::DeserializationError}};
         
         // properties with default/fallback values
         auto traffic_allocation{ref.template get_key_as<int64_t>("trafficAllocation").result_or(100)};

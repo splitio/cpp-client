@@ -7,6 +7,7 @@ namespace splitio {
 namespace foundation {
 namespace logging {
 
+/// \brief  Logging level enum
 enum class LogLevel
 {
     Critical,
@@ -17,6 +18,7 @@ enum class LogLevel
     Trace
 };
 
+/// \brief Options to fine tune the logger used by the SDK.
 struct Options
 {
     LogLevel level;

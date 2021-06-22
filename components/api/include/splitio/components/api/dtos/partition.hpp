@@ -3,6 +3,7 @@
 
 #include <splitio/foundation/coreutil/expected.hpp>
 #include <splitio/components/models/partition.hpp>
+#include <splitio/foundation/serialization/common.hpp>
 
 namespace splitio {
 namespace components {
@@ -13,15 +14,9 @@ using splitio::components::models::Partition;
 template<typename Serializer, template<typename> class CreationPolicy>
 class PartitionMapper
 {
-    public:
-    using mapped_t      = Partition;
-    using creator_t     = CreationPolicy<mapped_t>;
-    using return_t      = typename creator_t::return_t;
-    using reference_t   = typename Serializer::reference_t;
-    using result_t      = typename Serializer::template Result<return_t>;
-    using no_result_t   = typename Serializer::NoResult;
-    using error_t       = typename Serializer::Error;
+    SPLITIO_ENABLE_SERIALIZATION_TRAITS(Partition, Serializer, CreationPolicy)
 
+    public:
     static result_t from_reference(reference_t ref)
     {
         auto e_treatment{ref.template get_key_as<std::string>("treatment")};

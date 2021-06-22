@@ -42,6 +42,7 @@ using ExpectedReference = coreutil::Expected<detail::Reference, Error>;
 
 namespace detail {
 
+/// \brief  Iterator class used to traverse the whole json structure.
 class Iterator
 {
     using it_t = nlohmann::json::iterator;
@@ -74,27 +75,80 @@ class Iterator
     bool valid_;
 };
 
+/// \brief Wraps an iterator, and provides type-safe functions to get/update it's value
 class Reference
 {
     friend Document;
 
     public:
 
+    /// \brief Get the type of iterable object (if any).
+    ///
+    /// References can point to objects from an array, an object, or none of the above. This method returns
+    /// such information
+    ///
+    /// \return Type of iterable (or None)
     detail::Iterator::Type iterable_type() const;
+
+    /// \brief  If we're iterating an object, this method allows us to fetch the Key of the current object.
+    ///
+    /// \return Key if it's anobject, error otherwise
     ExpectedString key() const;
 
+    /// \brief  Try to interpret the current object as a string
+    ///
+    /// \return String or error
     ExpectedString as_string();
+
+    /// \brief  Try to interpret the current object as an int
+    ///
+    /// \return int or error
     ExpectedInt as_int();
+
+    /// \brief  Try to interpret the current object as a float
+    ///
+    /// \return double or error
     ExpectedDouble as_float();
+
+    /// \brief  Try to interpret as boolean
+    ///
+    /// \return bool or error
     ExpectedBool as_bool();
 
+    /// \brief  Try to parse the current object as an array and return a pair of iterators
+    ///
+    /// \return Pair of array iterators or error
     ExpectedIteratorPair array_its();
-    // ExpectedConstIteratorPair array_cits();
+
+    /// \brief  Try to parse the current object as an object and return a pair of iterators
+    ///
+    /// \return Pair of object iterators or error
     ExpectedIteratorPair object_its();
+
+    // ExpectedConstIteratorPair array_cits();
     // ExpectedConstIteratorPair object_cits();
 
+    /// \brief  (If this an object) get the nested object with the requested key
+    ///
+    /// \param key  key associated to the object to be fetched
+    ///
+    /// \return     Object or error
     ExpectedIterator get_key(const std::string& key);
 
+    //ExpectedConstIterator get_key(const std::string& key) const;
+
+    /// \brief  (If this an object) get the nested object with the requested key
+    ///
+    /// This method (while being a tamplate) is only implemented for the following types:
+    /// - std::string
+    /// - bool
+    /// - int64_t
+    /// - double
+    ///
+    /// \tparam T   Type that will be used to try and reinterpret the parsed data
+    /// \param key  Key to fetch
+    ///
+    /// \return T if the object's type matches the provided one, an error otherwise
     template<
         typename T, 
         typename = typename std::enable_if<
@@ -105,8 +159,17 @@ class Reference
         >
     >
     coreutil::Expected<T, Error> get_key_as(const std::string& key);
-    //ExpectedConstIterator get_key(const std::string& key) const;
 
+    /// \brief  Set the object being pointed to to the provided value
+    ///
+    /// This is only enabled for certain types, those that can be used to construct a Value
+    /// according to the underlying lib. 
+    ///
+    /// TODO(mredolatti): Eventually we should restrict to only certain types so that we don't
+    /// rely on the json library to do this for us.
+    ///
+    /// \tparam T   Type of object provided
+    /// \param arg  Value to store
     template<typename T, typename = typename std::enable_if<std::is_constructible<nlohmann::json, T>::value>::type>
     void set(T arg)
     {
@@ -115,11 +178,30 @@ class Reference
         *native_it = std::forward<T>(arg);
     }
 
+    /// \brief  Set the current object to the value of another reference
+    ///
+    /// note: The other reference is moved from.
+    ///
+    /// \param  r   Reference to steal the value from
     void set(Reference&& r) { *it_.it_ = std::move(*r.it_.it_); }
+
+    /// \brief  (Only for arrays) add a Reference to the array
+    ///
+    /// note: The other reference is moved from.
+    ///
+    /// \param  r   Reference to steal thev alue from
     void push_back(Reference&& r){ it_.it_->push_back(std::move(*r.it_.it_)); }
 
-
+    /// \brief  (Only for objects) Add a new key to the object and initialize it to nullptr
+    ///
+    /// \param  key to add
+    ///
+    /// \return An iterator to the newly created key
     detail::Iterator add_key(const std::string& key);
+
+    /// \brief  (Only for arrays) add a new element and set it to nullptr
+    ///
+    /// \return An iterator to the newly pushed element
     detail::Iterator push_back();
 
     private:
@@ -134,16 +216,37 @@ class Reference
 class Document
 {
     public:
+    /// \brief Default constructor
     explicit Document();
+
+    /// \brief  Construct a document from a json value
+    ///
+    /// \param  doc library json value
     explicit Document(nlohmann::json doc);
+
+
+    /// \name   Special functions
+    /// \{
     ~Document() = default;
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
     Document(Document&&) noexcept = default;
     Document& operator=(Document&&) noexcept = default;
+    /// \}
 
+    /// \brief  Create a document starting with an empty array
+    ///
+    /// \return New document
     static Document empty_array();
+
+    /// \brief  Create a document starting with an empty object
+    ///
+    /// \return New document
     static Document empty_map();
+
+    /// \brief  Get a reference to the root object of the document
+    ///
+    /// \return Reference to the root object/value
     detail::Reference root();
 
     private:
@@ -169,8 +272,17 @@ class Serializer
     template<typename T> using Result = coreutil::Expected<T, Error>;
     using NoResult = coreutil::Unexpected<Error>;
 
+    /// \brief  Create a new document
+    ///
+    /// \return New document
     static document_t make_document();
 
+    /// \brief  Serialize a document into a string
+    ///
+    /// \tparam Mapper  Mapper used to turn the object into a document
+    /// \param  object  Object to serialize
+    ///
+    /// \return serialized object (string) or error
     template<typename Mapper>
     static Result<std::string> serialize(typename Mapper::mapped_t&& object)
     {
@@ -178,6 +290,12 @@ class Serializer
             .and_then([](Document&& d) { return (*d.root().it_.it_).dump(); });
     }
 
+    /// \brief  Deserialize an value (from string to object)
+    ///
+    /// \tparam Mapper  Mapper used to turn the document into an object
+    /// \param source   source string to parse
+    ///
+    /// \return Constructed object or error
     template<typename Mapper>
     static Result<typename Mapper::return_t> deserialize(const std::string& source)
     {

@@ -1,5 +1,5 @@
-#ifndef SMPSPP_LOOP_HPP
-#define SMPSPP_LOOP_HPP
+#ifndef SPLITIO_FOUNDATION_MPSPP_LOOP_HPP
+#define SPLITIO_FOUNDATION_MPSPP_LOOP_HPP
 
 #include <chrono>
 #include <atomic>
@@ -43,27 +43,72 @@ class EventLoop
     using TimerEventPointer = TimerEventTracker::EventPointer;
     using Duration = std::chrono::steady_clock::duration;
 
-    // Special members
+    /// \brief  class constructor
+    ///
+    /// \param logger   Logger instance
     explicit EventLoop(logging::Logger logger);
+
+    /// \name Special functions
+    /// \{
     ~EventLoop() = default;
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
     EventLoop(EventLoop&&) = delete;
     EventLoop& operator=(EventLoop&&) = delete;
+    /// \}
 
-    // User API
+    /// \brief  Schedule a timer event
+    ///
+    /// \param delay    How long till the handler is called
+    /// \param handler  What to do when the timer expires
+    ///
+    /// \return Handle for timer manipulation
     TimerEventHandle setup_timer(Duration delay, TimerHandler handler);
+
+    /// \brief  Start tracking (or update) an FD
+    ///
+    /// \param handle   FD/Socket to track
+    /// \param read     Whether we want our handler to be invoked when the FD is ready to be read from
+    /// \param write    Whether we want our handler to be invoked when the FD is ready to be written to
+    /// \param handler  What to do
+    ///
+    /// \return Handle for event manipulation
     FDEventHandle setup_fd(platform::Handle handle, bool read, bool write, FDHandler handler);
+
+    /// \brief  Stop tracking a particular FD
+    ///
+    /// \param handle   rvalue ref (it's a unique_ptr, requires resinging ownsership fo the handle)
     void teardown_fd(FDEventHandle&& handle);
+
+    /// \brief  Cancel a timer
+    ///
+    /// \param handle   rvalue ref (it's a unique_ptr, requires resinging ownsership fo the handle)
     void teardown_timer(TimerEventTracker::HandlePointer&& handle);
-    void submit(Submittable);
+
+    /// \brief  Submit an async task to be executed in the loop thread immediately
+    ///
+    /// \param  submittable task to be executed
+    void submit(Submittable task);
+
+    /// \brief  start executing the loop
     void start();
+
+    /// \brief  stop execution of the loop
+    ///
+    /// \param blocking whether to block until the loop has finished
     void stop(bool blocking);
 
     private:
+    /// \brief  perform a single loop iteration
     void loop();
+
+    /// \brief  initialize the loop
     void initialize();
+
+    /// \brief  call handlers for all pending events
     void invoke_pending_handlers();
+
+    /// \brief  call all submitted async functions
     void invoke_async();
 
     struct Flags {
@@ -96,4 +141,4 @@ class EventLoop
 } // namespace mpspp
 } // namespace foundation
 } // namespace splitio
-#endif /* ifndef SMPSPP */
+#endif

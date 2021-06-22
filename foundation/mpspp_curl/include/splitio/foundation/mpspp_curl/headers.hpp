@@ -15,6 +15,7 @@ namespace splitio {
 namespace foundation {
 namespace mpspp_curl {
 
+/// \brief Wrapper for curl's own header implementation
 class HeaderList    
 {    
     public:    
@@ -31,7 +32,14 @@ class HeaderList
     /// \brief  Default destructor    
     ~HeaderList() noexcept = default;    
 
+    /// \brief  Access the raw headers pointer
+    ///
+    /// \return 
     const curl_slist* raw() const;
+
+    /// \brief  Check whether the headers are empty
+    ///
+    /// \return true if there are no headers
     bool empty() const;
 
     private:

@@ -52,6 +52,11 @@ bool TimerEvent::repeatable() const
     return repeatable_; 
 }
 
+void TimerEvent::regenerate()
+{
+    at_ += after_;
+}
+
 bool TimerEvent::operator<(const TimerEvent& rhs) const
 {
     return at_ < rhs.at_;

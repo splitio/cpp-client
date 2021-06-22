@@ -20,10 +20,12 @@ EventLoop::EventLoop(logging::Logger logger) :
     setup_fd(sp_.read_handle(), true, false, [this](bool, bool) { sp_.ack(); }); // Async awakening
 }
 
-TimerEventTracker::HandlePointer EventLoop::setup_timer(std::chrono::steady_clock::duration delay, TimerEvent::Handler handler)
+TimerEventTracker::HandlePointer EventLoop::setup_timer(std::chrono::steady_clock::duration delay,
+        TimerEvent::Handler handler,
+        bool repeatable)
 {
     active_event_count_++;
-    return timers_.track(clocks_.steady_now(), delay, false, std::move(handler));
+    return timers_.track(clocks_.steady_now(), delay, repeatable, std::move(handler));
 }
 
 EventLoop::FDEventHandle EventLoop::setup_fd(platform::Handle handle, bool read, bool write, FDHandler handler)

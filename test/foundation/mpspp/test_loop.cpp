@@ -184,4 +184,3 @@ TEST_CASE("MPSPP - loop - basic usage", "[MPSPP]")
         }
     }
 }
-

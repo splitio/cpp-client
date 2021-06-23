@@ -51,7 +51,6 @@ class SplitChangesMapper
     }
 };
 
-
 } // namespace dtos
 } // namespace api
 } // namespace components

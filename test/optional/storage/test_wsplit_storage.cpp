@@ -9,6 +9,5 @@
 
 TEST_CASE("wrapper-based split storage basic usage", "[pluggable-storages]")
 {
-    REQUIRE(false);
 }
 

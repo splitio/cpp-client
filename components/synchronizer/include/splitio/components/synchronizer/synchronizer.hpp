@@ -16,6 +16,8 @@ class Synchronizer
     using Logger = foundation::logging::Logger;
     public:
 
+    using pointer_t = std::shared_ptr<Synchronizer>;
+
     using split_storage_ptr = std::shared_ptr<storage::SplitStorage>;
 
     template<typename ApiClient>
@@ -31,9 +33,12 @@ class Synchronizer
     Synchronizer& operator=(const Synchronizer&) = delete;
     Synchronizer& operator=(Synchronizer&&) noexcept = delete;
 
+    /*
     static Synchronizer build(api::DefaultHttpClient, std::string apikey, Logger logger, api::SplitApiUrls ulrs,
             split_storage_ptr split_storage);
-
+    */
+    static pointer_t build(api::DefaultHttpClient, std::string apikey, Logger logger, api::SplitApiUrls ulrs,
+            split_storage_ptr split_storage);
 
     template<typename Callable = decltype(detail::no_op)>
     void refresh_splits(int64_t target_cn = -1, Callable op = detail::no_op)

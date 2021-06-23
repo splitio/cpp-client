@@ -21,7 +21,7 @@ using splitio::foundation::logging::Options;
 using splitio::foundation::logging::LogLevel;
 using splitio::foundation::mpspp_curl::Session;
 using splitio::foundation::mpspp::EventLoop;
-using splitio::components::api::BasicSplitApiClient;
+using splitio::components::api::SplitApiClient;
 // using splitio::components::api::dtos::SplitChangesDTO;
 
 
@@ -38,7 +38,7 @@ TEST_CASE("split fetcher basic usage", "[api/split-fetcher]")
     using HttpClient = BasicHttpClient<std::shared_ptr<Session>>;
     HttpClient http_client{std::move(session)};
 
-    using ApiClient = BasicSplitApiClient<HttpClient>;
+    using ApiClient = SplitApiClient<HttpClient>;
     ApiClient split_api_client{std::move(http_client), "SOMETHING"};
 
     split_api_client.split_changes([](ApiClient::callback_arg_t&& response_e) {

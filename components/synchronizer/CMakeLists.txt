@@ -1,10 +1,13 @@
-add_library(synchronizer INTERFACE)
+add_library(synchronizer OBJECT)
 
 target_include_directories(api
-    INTERFACE include/)    
+    PUBLIC include/)
+
+target_sources(synchronizer
+    PRIVATE src/synchronizer.cpp)
 
 target_link_libraries(synchronizer
-    INTERFACE coreutil # expected
-    INTERFACE api
-    INTERFACE logging
+    PUBLIC coreutil # expected
+    PUBLIC api
+    PUBLIC logging
 )

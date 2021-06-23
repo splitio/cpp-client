@@ -1,3 +1,4 @@
+#include <memory>
 #include <splitio/foundation/coreutil/tguard.hpp>
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/foundation/logging/options.hpp>
@@ -50,9 +51,9 @@ TEST_CASE("Split fetcher - transport error", "[splitfetcher]") //NOLINT
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
-    m.make_result = [](){ return CallbackArg{ErrorCbArg{Error::OutOfMemory}}; };
-    m.check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
+    auto m{std::make_shared<MockApiClient>()};
+    m->make_result = [](){ return CallbackArg{ErrorCbArg{Error::OutOfMemory}}; };
+    m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
     int calls{};
@@ -74,11 +75,11 @@ TEST_CASE("Split fetcher - http error", "[splitfetcher]") // NOLINT
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
-    m.make_result = [](){
+    auto m{std::make_shared<MockApiClient>()};
+    m->make_result = [](){
         return CallbackArg{Response{{"HTTP/1.1", 404, "Not found"}, "", Headers{}}};
     };
-    m.check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
+    m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
     int calls{};
@@ -99,11 +100,11 @@ TEST_CASE("Split fetcher - body json error", "[splitfetcher]") // NOLINT
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
-    m.make_result = [](){
+    auto m{std::make_shared<MockApiClient>()};
+    m->make_result = [](){
         return CallbackArg{Response{{"HTTP/1.1", 200, "Ok"}, "{", Headers{}}};
     };
-    m.check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
+    m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
     int calls{};
@@ -125,11 +126,11 @@ TEST_CASE("Split fetcher - missing fields in payload", "[splitfetcher]") // NOLI
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
-    m.make_result = [](){
+    auto m{std::make_shared<MockApiClient>()};
+    m->make_result = [](){
         return CallbackArg{Response{{"HTTP/1.1", 200, "Ok"}, "{}", Headers{}}};
     };
-    m.check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
+    m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
     int calls{};
@@ -151,13 +152,13 @@ TEST_CASE("Split fetcher - single result ok", "[splitfetcher]") //NOLINT
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
-    m.make_result = [](){
+    auto m{std::make_shared<MockApiClient>()};
+    m->make_result = [](){
         return CallbackArg{Response{
             {"HTTP/1.1", 200, "Ok"},
             R"({"since": 123, "till": 123, "splits": []})", Headers{}}};
     };
-    m.check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
+    m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
     int calls{};
@@ -180,9 +181,9 @@ TEST_CASE("Split fetcher - greedy fetchs", "[splitfetcher]") //NOLINT
     using MyFetcher = SplitFetcher<MockApiClient>;
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
-    MockApiClient m;
+    auto m{std::make_shared<MockApiClient>()};
     int result{};
-    m.make_result = [&result](){
+    m->make_result = [&result](){
         ++result;
         if (result == 1) {
             return CallbackArg{Response{
@@ -193,7 +194,7 @@ TEST_CASE("Split fetcher - greedy fetchs", "[splitfetcher]") //NOLINT
             {"HTTP/1.1", 200, "Ok"},
             R"({"since": 456, "till": 456, "splits": []})", Headers{}}};
     };
-    m.check_cn = [&result](int64_t cn) {
+    m->check_cn = [&result](int64_t cn) {
         if (result == 0) {
             REQUIRE(cn == 123);
         } else {

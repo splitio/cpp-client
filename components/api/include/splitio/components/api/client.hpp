@@ -16,6 +16,9 @@ namespace api {
 using foundation::http::Request;
 using foundation::http::Headers;
 
+using splitio::foundation::mpspp_curl::Session;
+using DefaultHttpClient = splitio::foundation::http::BasicHttpClient<Session::Pointer>;
+
 struct SplitApiUrls
 {
     std::string sdk; // = "https://sdk.split.io/";
@@ -36,15 +39,15 @@ namespace urlpaths {
 const std::string SplitChanges{"/api/splitChanges"};
 }; // namespace urlpaths
 
-template<class HttpClient>
-class BasicSplitApiClient
+template<class HttpClient = DefaultHttpClient>
+class SplitApiClient
 {
     public:
-    using pointer_t = std::shared_ptr<BasicSplitApiClient>;
+    using pointer_t = std::shared_ptr<SplitApiClient>;
     using callback_t = foundation::http::Callback;
     using callback_arg_t = foundation::http::CallbackArg;
     
-    explicit BasicSplitApiClient(
+    explicit SplitApiClient(
             HttpClient http_client, 
             std::string apikey, 
             SplitApiUrls urls = SplitApiUrls::default_values()) :
@@ -76,9 +79,6 @@ class BasicSplitApiClient
     HttpClient client_;
 };
 
-using splitio::foundation::mpspp_curl::Session;
-using HttpClient = splitio::foundation::http::BasicHttpClient<Session::Pointer>;
-using SplitApiClient = BasicSplitApiClient<HttpClient>;
 
 } // namespace api
 } // namespace components

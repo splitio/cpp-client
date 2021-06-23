@@ -39,6 +39,7 @@ struct MockSplitFetcher
 
                 callable(CBArg{SplitChangesDTO{std::move(v), -1, 123}});
             }
+            break;
         case 2:
             {
                 REQUIRE(cn == 123);
@@ -50,6 +51,7 @@ struct MockSplitFetcher
                         2, 3, 4, Split::configs_t{}, Split::conditions_t{}});
                 callable(CBArg{SplitChangesDTO{std::move(v), 123, 456}});
             }
+            break;
         }
     }
     static int calls_;

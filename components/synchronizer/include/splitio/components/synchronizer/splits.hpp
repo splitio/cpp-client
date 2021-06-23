@@ -1,5 +1,5 @@
-#ifndef SPLITIO_FOUNDATION_SYNCRHONIZER_HPP
-#define SPLITIO_FOUNDATION_SYNCRHONIZER_HPP
+#ifndef SPLITIO_COMPONENTS_SPLIT_SYNCHRONIZER_HPP
+#define SPLITIO_COMPONENTS_SPLIT_SYNCHRONIZER_HPP
 
 #include <functional>
 #include <memory>
@@ -15,6 +15,10 @@
 namespace splitio {
 namespace components {
 namespace synchronizer {
+
+namespace detail {
+    inline void no_op() {}
+} // namespace detail
 
 template<typename Fetcher = api::SplitFetcher<>, typename Storage = storage::SplitStorage>
 class SplitSynchronizer
@@ -34,8 +38,11 @@ class SplitSynchronizer
         logger_{std::move(logger)}
     {}
 
-    void run(int64_t target_change_number = -1);
-    void handle(FetcherCbArg&& changes_e);
+    template<typename Callable = decltype(detail::no_op)>
+    void run(int64_t target_change_number = -1, Callable after = detail::no_op);
+
+    template<typename Callable>
+    void handle(FetcherCbArg&& changes_e, Callable after);
 
     private:
     Fetcher fetcher_;
@@ -44,24 +51,28 @@ class SplitSynchronizer
 };
 
 template<typename Fetcher, typename Storage>
-void SplitSynchronizer<Fetcher, Storage>::run(int64_t target_change_number)
+template<typename Callable>
+void SplitSynchronizer<Fetcher, Storage>::run(int64_t target_change_number, Callable after)
 {
     auto cn{storage_->change_number()};
-    fetcher_.fetch(std::bind(&SplitSynchronizer::handle, this, std::placeholders::_1), cn, target_change_number);
+    fetcher_.fetch(std::bind(&SplitSynchronizer::handle<Callable>, this, std::placeholders::_1, std::move(after)), cn, target_change_number);
     SPLITIO_LOG_INFO(logger_, "Scheduled split fetch. Starting point: {}, target: {}", cn, target_change_number);
 }
 
 template<typename Fetcher, typename Storage>
-void SplitSynchronizer<Fetcher, Storage>::handle(FetcherCbArg&& changes_e)
+template<typename Callable>
+void SplitSynchronizer<Fetcher, Storage>::handle(FetcherCbArg&& changes_e, Callable after)
 {
     if (!changes_e.has_result()) {
         SPLITIO_LOG_ERROR(logger_, "Split synchronization failed.");
+        after();
         return;
     }
 
     auto& split_changes{changes_e.result()};
     if (split_changes.till() <= storage_->change_number()) {
         SPLITIO_LOG_INFO(logger_, "Split synchronization succeeded with no changes");
+        after();
         return;
     }
 

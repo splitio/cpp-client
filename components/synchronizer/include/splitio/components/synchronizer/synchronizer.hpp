@@ -17,7 +17,6 @@ class Synchronizer
     public:
 
     using pointer_t = std::shared_ptr<Synchronizer>;
-
     using split_storage_ptr = std::shared_ptr<storage::SplitStorage>;
 
     template<typename ApiClient>
@@ -33,10 +32,6 @@ class Synchronizer
     Synchronizer& operator=(const Synchronizer&) = delete;
     Synchronizer& operator=(Synchronizer&&) noexcept = delete;
 
-    /*
-    static Synchronizer build(api::DefaultHttpClient, std::string apikey, Logger logger, api::SplitApiUrls ulrs,
-            split_storage_ptr split_storage);
-    */
     static pointer_t build(api::DefaultHttpClient, std::string apikey, Logger logger, api::SplitApiUrls ulrs,
             split_storage_ptr split_storage);
 

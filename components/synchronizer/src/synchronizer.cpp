@@ -10,7 +10,6 @@ Synchronizer<>::build(api::DefaultHttpClient http_client, std::string apikey, Lo
 {
     auto apiclient{std::make_shared<api::SplitApiClient<>>(std::move(http_client), std::move(apikey), std::move(urls))};
     return std::make_shared<Synchronizer<>>(std::move(apiclient), std::move(logger), std::move(split_storage));
-    //return Synchronizer<>{std::move(apiclient), std::move(logger), std::move(split_storage)};
 }
 
 

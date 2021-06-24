@@ -162,4 +162,25 @@ TEST_CASE("MPSPP - loop - basic usage", "[MPSPP]")
             REQUIRE(expirations_c == 0);
         }
     }
+
+    SECTION("repeatable timers")
+    {
+        int expirations{0};
+        std::mutex exp_mutex;
+
+        auto handle{loop.setup_timer(std::chrono::milliseconds{200}, [&expirations, &exp_mutex]() {
+            std::lock_guard<std::mutex> l{exp_mutex};
+            expirations++;
+        }, true)};
+
+        ThreadGuard<JoinOnDestruct> loop_tread{&EventLoop::start, &loop};
+        auto loop_cleanup{on_scope_exit([&loop]{ loop.stop(true); })};
+
+        // wait until the first timer is done
+        std::this_thread::sleep_for(std::chrono::milliseconds{1100});
+        {
+            std::lock_guard<std::mutex> l{exp_mutex};
+            REQUIRE(expirations == 5);
+        }
+    }
 }

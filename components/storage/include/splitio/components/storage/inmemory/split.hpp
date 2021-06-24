@@ -35,7 +35,7 @@ class InMemoryTrafficTypeStorage
 };
 
 
-class InMemorySplitStorage : SplitStorage
+class InMemorySplitStorage : public SplitStorage
 {
     public:
     InMemorySplitStorage() = default;
@@ -53,8 +53,10 @@ class InMemorySplitStorage : SplitStorage
     std::vector<std::string> get_segment_names() const override;
     std::unordered_map<std::string, const split_ptr_t> get_many(name_iterator_t begin, name_iterator_t end) override;
 
-    void update(split_ptr_iterator_t begin_add,  split_ptr_iterator_t end_add,
+    void update_from_ptrs(split_ptr_iterator_t begin_add,  split_ptr_iterator_t end_add,
             split_ptr_iterator_t begin_del, split_ptr_iterator_t end_del, int64_t cn) override;
+    void update(split_iterator_t begin_add, split_iterator_t end_add,
+            split_iterator_t begin_del, split_iterator_t end_del, int64_t cn) override;
 
     private:
     using map_t = std::unordered_map<std::string, split_ptr_t>;

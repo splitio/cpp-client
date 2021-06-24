@@ -12,7 +12,20 @@ namespace mpspp {
 void TimerEventTracker::update_pending(std::chrono::steady_clock::time_point now)
 {
     while (has_incoming() && incoming_.peek()->at() <= now) {
-        pending_.add(incoming_.pop());
+        auto original{incoming_.pop()};
+        if (!original->repeatable()) {
+            pending_.add(std::move(original));
+            continue;
+        }
+
+        // clone the event and add it to the pending queue.
+        auto clone{std::make_shared<TimerEvent>(*original)};
+        pending_.add(std::move(clone));
+
+        // update the expiration time on the original event,
+        // and re-add it to the priority queue
+        original->regenerate();
+        incoming_.add(std::move(original));
     }
 }
 

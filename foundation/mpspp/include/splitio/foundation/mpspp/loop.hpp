@@ -63,7 +63,7 @@ class EventLoop
     /// \param handler  What to do when the timer expires
     ///
     /// \return Handle for timer manipulation
-    TimerEventHandle setup_timer(Duration delay, TimerHandler handler);
+    TimerEventHandle setup_timer(Duration delay, TimerHandler handler, bool repeatable = false);
 
     /// \brief  Start tracking (or update) an FD
     ///

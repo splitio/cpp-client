@@ -62,7 +62,7 @@ TEST_CASE("split storage - basic usage", "[storage/inemmory/splits]")
     split_list.emplace_back(std::make_shared<Split>("split2", 123, "account", Split::Status::Active, false, "off",
         Split::BucketingAlgorithm::Murmur, 456, 25, 789, Split::configs_t{{"on", "sarasa"}},
         Split::conditions_t{std::make_move_iterator(std::begin(s2conds)), std::make_move_iterator(std::end(s2conds))}));
-    ss.update(split_list.begin(), split_list.end(), split_list.end(), split_list.end(), 10);
+    ss.update_from_ptrs(split_list.begin(), split_list.end(), split_list.end(), split_list.end(), 10);
 
     REQUIRE(ss.change_number() == 10);
 
@@ -102,9 +102,9 @@ TEST_CASE("split storage - basic usage", "[storage/inemmory/splits]")
     new_split_list.emplace_back(std::make_shared<Split>("split2", 123, "account", Split::Status::Archived, false, "off",
         Split::BucketingAlgorithm::Murmur, 456, 25, 789, Split::configs_t{{"on", "sarasa"}},
         Split::conditions_t{std::make_move_iterator(std::begin(s2conds_b)), std::make_move_iterator(std::end(s2conds_b))}));
-    ss.update(split_list.begin(), split_list.end(), split_list.end(), split_list.end(), 10);
+    ss.update_from_ptrs(split_list.begin(), split_list.end(), split_list.end(), split_list.end(), 10);
 
-    ss.update(new_split_list.end(), new_split_list.end(), new_split_list.begin(), new_split_list.end(), 20);
+    ss.update_from_ptrs(new_split_list.end(), new_split_list.end(), new_split_list.begin(), new_split_list.end(), 20);
     REQUIRE(ss.change_number() == 20);
     REQUIRE(ss.get("split1"));
     REQUIRE(!ss.get("split2"));

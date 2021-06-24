@@ -41,4 +41,16 @@ TEST_CASE("MPSPP - TimerEvent", "[MPSPP]")
 
     e1.invoke_handler();
     REQUIRE(executed);
+
+    TimerEvent e2{now, std::chrono::seconds{1}, true, [&executed]() {
+        executed = true;
+    }};
+    REQUIRE(e2.repeatable());
+    REQUIRE(e2.at() == now + std::chrono::seconds{1});
+    e2.regenerate();
+    REQUIRE(e2.at() == now + std::chrono::seconds{2});
+    e2.regenerate();
+    REQUIRE(e2.at() == now + std::chrono::seconds{3});
+
+
 }

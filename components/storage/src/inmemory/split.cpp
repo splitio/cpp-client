@@ -1,3 +1,4 @@
+#include <iterator>
 #include <splitio/components/storage/inmemory/split.hpp>
 #include <splitio/components/models/matchers.hpp>
 
@@ -114,7 +115,7 @@ std::unordered_map<std::string, const SplitStorage::split_ptr_t> InMemorySplitSt
     return splits;
 }
 
-void InMemorySplitStorage::update(SplitStorage::split_ptr_iterator_t begin_add,  SplitStorage::split_ptr_iterator_t end_add,
+void InMemorySplitStorage::update_from_ptrs(SplitStorage::split_ptr_iterator_t begin_add,  SplitStorage::split_ptr_iterator_t end_add,
         SplitStorage::split_ptr_iterator_t begin_del, SplitStorage::split_ptr_iterator_t end_del, int64_t cn)
 {
     locker l{mutex_};
@@ -154,6 +155,23 @@ void InMemorySplitStorage::update(SplitStorage::split_ptr_iterator_t begin_add, 
     }
     change_number_ = cn;
 }
+
+void InMemorySplitStorage::update(SplitStorage::split_iterator_t begin_add, SplitStorage::split_iterator_t end_add,
+            SplitStorage::split_iterator_t begin_del, SplitStorage::split_iterator_t end_del, int64_t cn)
+{
+    std::vector<SplitStorage::split_ptr_t> to_add;
+    std::vector<SplitStorage::split_ptr_t> to_del;
+    std::transform(std::make_move_iterator(begin_add), std::make_move_iterator(end_add), std::back_inserter(to_add),
+        [](SplitStorage::split_t&& s) { return std::make_shared<SplitStorage::split_t>(std::move(s)); }
+    );
+
+    std::transform(std::make_move_iterator(begin_del), std::make_move_iterator(end_del), std::back_inserter(to_del),
+        [](SplitStorage::split_t&& s) { return std::make_shared<SplitStorage::split_t>(std::move(s)); }
+    );
+
+    update_from_ptrs(to_add.begin(), to_add.end(), to_del.begin(), to_del.end(), cn);
+}
+
 
 } // namespace storage
 } // namespace components

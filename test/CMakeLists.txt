@@ -40,7 +40,8 @@ target_link_libraries(unit_tests
     PRIVATE models
     PRIVATE api
     PRIVATE storage
-    PRIVATE pluggable_storage)
+    PRIVATE pluggable_storage
+    PRIVATE synchronizer)
 
 # Link against winsock if in windows
 if (WIN32)

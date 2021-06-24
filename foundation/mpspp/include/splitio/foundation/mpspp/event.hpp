@@ -123,7 +123,7 @@ class TimerEvent : public BaseEvent
     /// \name Special functions
     /// \{
     ~TimerEvent() override = default;
-    TimerEvent(const TimerEvent&) = delete;
+    TimerEvent(const TimerEvent&) = default;
     TimerEvent(TimerEvent&&) = default;
     TimerEvent& operator=(const TimerEvent&) = delete;
     TimerEvent& operator=(TimerEvent&&) = default;
@@ -143,6 +143,15 @@ class TimerEvent : public BaseEvent
     ///
     /// \return true if the timer is repeatable
     bool repeatable() const;
+
+    /// \brief  Regenerate a repeatable timer to setup the new expiration
+    ///
+    /// Repeatable timers should have it's expiration time resetted periodically.
+    /// this function updates the time_point returned by `at()` to match the next expiration time.
+    /// Nothing is done if the timer is not repeatable.
+    ///
+    /// \return Void
+    void regenerate();
 
     /// \brief  Whether the timer expires earlier than another one
     ///

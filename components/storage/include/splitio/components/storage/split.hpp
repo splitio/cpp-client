@@ -37,8 +37,11 @@ class SplitStorage
     virtual std::vector<split_ptr_t> all() const = 0;
     virtual std::vector<std::string> get_segment_names() const = 0;
     virtual std::unordered_map<std::string, const split_ptr_t> get_many(name_iterator_t begin, name_iterator_t end) = 0;
-    virtual void update(split_ptr_iterator_t begin_add,  split_ptr_iterator_t end_add,
+    virtual void update_from_ptrs(split_ptr_iterator_t begin_add, split_ptr_iterator_t end_add,
             split_ptr_iterator_t begin_del, split_ptr_iterator_t end_del, int64_t cn) = 0;
+    virtual void update(split_iterator_t begin_add, split_iterator_t end_add,
+            split_iterator_t begin_del, split_iterator_t end_del, int64_t cn) = 0;
+
 };
 
 } // namespace storage

@@ -4,6 +4,7 @@
 // Adapted from https://github.com/TinyTinni/AnyIterator/blob/master/any_iterator.hpp
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <iterator>
 #include <cstdlib>
 #include <stdexcept>
@@ -125,7 +126,6 @@ struct TypeErasedIteratorVtable
     explicit TypeErasedIteratorVtable(const Iterator&) :
         inc_fn_{&inc<Iterator>},
         equal_fn_{&equal<Iterator>},
-        const_deref_fn_{&const_deref<Iterator>},
         deref_fn_{&deref<Iterator>},
         dtor_fn_{&destructor<Iterator>},
         copy_ctor_fn_{copy_constructor<Iterator>},
@@ -149,8 +149,7 @@ struct TypeErasedIteratorVtable
     /// \{
     void increment(void* it)                                { inc_fn_(it); }
     bool equal_to(const void* lhs, const void* rhs) const   { return equal_fn_(lhs, rhs); }
-    const T* const_dereference(const void* it) const        { return const_deref_fn_(it); }
-    T* dereference(void* it)                                { return deref_fn_(it); }
+    T* dereference(const void* it) const                    { return deref_fn_(it); }
     void destruct(void* it)                                 { dtor_fn_(it); }
     void copy_construct(void* where, const void* it)        { copy_ctor_fn_(where, it); }
     void move_construct(void* where, const void* it)        { move_ctor_fn_(where, it); }
@@ -177,8 +176,7 @@ struct TypeErasedIteratorVtable
     /// \{
     void        (*inc_fn_)(void*);
     bool        (*equal_fn_)(const void*, const void*);
-    const T*    (*const_deref_fn_)(const void*);
-    T*          (*deref_fn_)(void*);
+    T*          (*deref_fn_)(const void*);
     void        (*dtor_fn_)(void*);
     void        (*copy_ctor_fn_)(void*, const void*);
     void        (*move_ctor_fn_)(void*, const void*);
@@ -199,21 +197,12 @@ struct TypeErasedIteratorVtable
     }
 
     template<typename Iterator>
-    static const T* const_deref(const void* ptr)
+    static T* deref(const void* ptr)
     {
         // one * to convert the pointer to the iterator
         // another * to get a reference to the element held by the iterator
         // a & to get the address of the actual element.
         return &(*(*reinterpret_cast<const Iterator*>(ptr)));
-    }
-
-    template<typename Iterator>
-    static T* deref(void* ptr)
-    {
-        // one * to convert the pointer to the iterator
-        // another * to get a reference to the element held by the iterator
-        // a & to get the address of the actual element.
-        return &(*(*reinterpret_cast<Iterator*>(ptr)));
     }
 
     template<typename Iterator>
@@ -252,9 +241,14 @@ struct TypeErasedIteratorVtable
 ///
 /// \tparam T   Type of the element being iterated
 template<typename T>
-class AnyForwardIterator : public std::iterator<std::forward_iterator_tag, T>
+class AnyForwardIterator
 {
     public:
+    using value_type = T;
+    using reference = T&;
+    using pointer = T*;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::forward_iterator_tag;
 
     /// \brief Constructor template that accepts an iterator lvale and stores a copy
     ///
@@ -455,7 +449,7 @@ class AnyForwardIterator : public std::iterator<std::forward_iterator_tag, T>
     /// \brief Dereference the underlying iterator
     ///
     /// \return a reference to the element pointed by the underlying iterator
-    T& operator*()
+    reference operator*() const
     {
         return *(vtable_.dereference(storage_.address()));
     }
@@ -463,25 +457,9 @@ class AnyForwardIterator : public std::iterator<std::forward_iterator_tag, T>
     /// \brief Dereference (by pointer) the underlying iterator
     ///
     /// \return a pointer to the element pointed by the underlying iterator
-    T* operator->()
+    pointer operator->()
     {
         return vtable_.dereference(storage_.address());
-    }
-
-    /// \brief const-Dereference the underlying iterator
-    ///
-    /// \return a reference to const of the element pointed by the underlying iterator
-    const T& operator*() const
-    {
-        return *(vtable_.const_dereference(storage_.address()));
-    }
-
-    /// \brief Dereference (by pointer to const) the underlying iterator
-    ///
-    /// \return a pointer to const of the element pointed by the underlying iterator
-    const T* operator->() const
-    {
-        return vtable_.const_dereference(storage_.address());
     }
 
     private:

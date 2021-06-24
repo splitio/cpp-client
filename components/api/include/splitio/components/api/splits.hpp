@@ -84,7 +84,7 @@ class SplitFetchContext
 
 } // namespace detail
 
-template<typename Client = SplitApiClient, template<typename...> class Context = detail::SplitFetchContext>
+template<typename Client = SplitApiClient<>, template<typename...> class Context = detail::SplitFetchContext>
 class SplitFetcher
 {
     template<typename Callable>
@@ -94,7 +94,7 @@ class SplitFetcher
     using apiclient_cb_t = typename Client::callback_arg_t;
     using callback_t = foundation::coreutil::Expected<api::dtos::SplitChangesDTO, detail::ApiError>;
 
-    SplitFetcher(Client client, foundation::logging::Logger logger) :
+    SplitFetcher(std::shared_ptr<Client> client, foundation::logging::Logger logger) :
         client_{std::move(client)},
         logger_{std::move(logger)}
     {}
@@ -103,7 +103,7 @@ class SplitFetcher
     void fetch(Callable callable, int64_t cn, int64_t target_cn = -1)
     {
         context_t<Callable> ctx{*this, std::move(callable), cn, target_cn};
-        client_.split_changes(std::move(ctx), cn);
+        client_->split_changes(std::move(ctx), cn);
     }
 
     // TODO(mredolatti): see if we can make this private and friend all instantiations of context
@@ -126,7 +126,7 @@ class SplitFetcher
             }
 
             if (ctx.attempts() < max_attempts_) {
-                client_.split_changes(std::move(ctx), ctx.cn());
+                client_->split_changes(std::move(ctx), ctx.cn());
             } else {
                 // If we reach the max number of attempts, we invoke the callback with the last error
                 ctx.callback()(std::move(result));
@@ -142,12 +142,12 @@ class SplitFetcher
         // if we have attempts left and we still haven't hit reached the target change number
         // (or since != till)
         if ((ctx.attempts() < max_attempts_) && (since < till || till < ctx.target_cn())) {
-            client_.split_changes(std::move(ctx), till);
+            client_->split_changes(std::move(ctx), till);
         }
     }
 
     private:
-    Client client_;
+    std::shared_ptr<Client> client_;
     foundation::logging::Logger logger_;
     int max_attempts_{10};
 };

@@ -176,7 +176,7 @@ class WrappedSplitStorage : public SplitStorage
         return parsed.has_result() ? parsed.result() : std::unordered_map<std::string, split_ptr_t>{};
     }
 
-    void update(split_ptr_iterator_t begin_add,  split_ptr_iterator_t end_add,
+    void update_from_ptrs(split_ptr_iterator_t begin_add,  split_ptr_iterator_t end_add,
             split_ptr_iterator_t begin_del, split_ptr_iterator_t end_del, int64_t cn) override
     {
         std::map<std::string, int64_t> tts;

@@ -11,6 +11,7 @@
 #include <splitio/components/api/splits.hpp>
 #include <splitio/components/storage/split.hpp>
 #include <splitio/components/models/split.hpp>
+#include <splitio/components/runtime/runtime.hpp>
 
 namespace splitio {
 namespace components {
@@ -30,6 +31,7 @@ class SplitSynchronizer
 
     public:
 
+    using pointer_t = std::shared_ptr<SplitSynchronizer>;
     using storage_ptr_t = std::shared_ptr<Storage>;
 
     SplitSynchronizer(storage_ptr_t storage, Fetcher&& fetcher, Logger logger) :
@@ -37,6 +39,8 @@ class SplitSynchronizer
         storage_{std::move(storage)},
         logger_{std::move(logger)}
     {}
+
+    static pointer_t build(const runtime::Runtime<>& runtime, storage_ptr_t storage);
 
     template<typename Callable = decltype(detail::no_op)>
     void run(int64_t target_change_number = -1, Callable after = detail::no_op);

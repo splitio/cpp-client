@@ -6,7 +6,8 @@
 #include <mutex>
 
 #include <splitio/foundation/mpspp/loop.hpp>
-#include <splitio/components/synchronizer/synchronizer.hpp>
+#include <splitio/components/synchronizer/splits.hpp>
+#include <splitio/components/runtime/runtime.hpp>
 
 
 namespace splitio {
@@ -15,12 +16,12 @@ namespace tasks {
 
 template<
     typename EventLoop = foundation::mpspp::EventLoop,
-    typename Synchronizer = synchronizer::Synchronizer<>
+    typename SplitSync = synchronizer::SplitSynchronizer<>
 >
 class SplitRefreshPeriodicTask
 {
     using loop_ptr_t = std::shared_ptr<EventLoop>;
-    using synchronizer_ptr_t = std::shared_ptr<Synchronizer>;
+    using split_sync_ptr_t = std::shared_ptr<SplitSync>;
     using milliseconds = std::chrono::milliseconds;
     using task_handle_t = typename EventLoop::TimerEventHandle;
     using handler_t = typename EventLoop::TimerHandler;
@@ -28,9 +29,9 @@ class SplitRefreshPeriodicTask
 
     public:
 
-    SplitRefreshPeriodicTask(loop_ptr_t loop, synchronizer_ptr_t synchronizer, milliseconds period) :
+    SplitRefreshPeriodicTask(loop_ptr_t loop, split_sync_ptr_t split_sync, milliseconds period) :
         loop_{std::move(loop)},
-        sync_{std::move(synchronizer)},
+        sync_{std::move(split_sync)},
         period_{period}
     {}
 
@@ -73,7 +74,7 @@ class SplitRefreshPeriodicTask
     }
 
     loop_ptr_t loop_;
-    synchronizer_ptr_t sync_;
+    split_sync_ptr_t sync_;
     milliseconds period_;
     task_handle_t handle_;
     bool active_{};

@@ -45,3 +45,5 @@ compile_commands.json
 # In case someone tries to run cmake in the root folder
 CMakeCache.txt
 CMakeFiles/
+
+core_dumps/

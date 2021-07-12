@@ -60,7 +60,7 @@ class Session : public std::enable_shared_from_this<Session>
     /// \param logger   Logger instance
     ///
     /// \return a shared pointer to a new session
-    static std::shared_ptr<Session> make(LoopPointer loop, logging::Logger);
+    static std::shared_ptr<Session> make(const LoopPointer& loop, logging::Logger);
 
     /// \name Special functions
     /// \{
@@ -95,6 +95,8 @@ class Session : public std::enable_shared_from_this<Session>
     ///
     /// \param id Request id
     void cancel_transfer(http::Request::Id id);
+
+    void cancel_all_transfers();
 
     /// \name   Inner API used by C static functions that communicate with curl
     /// \{

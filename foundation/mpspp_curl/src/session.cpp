@@ -1,7 +1,9 @@
+#include <splitio/foundation/coreutil/awaiter.hpp>
 #include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/mpspp_curl/errormap.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
 
+#include <thread>
 #include <utility>
 #include <cassert>
 
@@ -25,9 +27,11 @@ http::Request::Id detail::RequestIdGenerator::next()
     return next_++;
 }
 
-std::shared_ptr<Session> Session::make(LoopPointer loop, logging::Logger logger)
+std::shared_ptr<Session> Session::make(const LoopPointer& loop, logging::Logger logger)
 {
-    return std::shared_ptr<Session>{new Session{std::move(loop), std::move(logger)}};
+    std::shared_ptr<Session> session{new Session{loop, std::move(logger)}};
+//    loop->on_shutdown([session]() { session->cancel_all_transfers(); });
+    return session;
 }
 
 Session::Session(LoopPointer loop, logging::Logger logger) : 
@@ -184,9 +188,35 @@ void Session::stop_timer()
     }
 }
 
+void Session::cancel_all_transfers()
+{
+    auto clear_all_transfers{[this]() {
+        for (auto it{connections_.cbegin()}; it != connections_.cend(); ++it) {
+            it->second->invoke_callback_failure(http::Error::Interrupted);
+            handle_.remove_easy_handle(it->second->handle());
+            connections_.erase(it);
+        }
+    }};
+
+    if (loop_->running_thread_id() == std::this_thread::get_id()) { 
+        // destroy was called from the event loop
+        clear_all_transfers();
+        return;
+    }
+    
+    // destroy was called from another thread, we will submit the callable to the loop
+    // and wait for it to be executed
+    coreutil::Awaiter w{false};
+    loop_->submit([&w, &clear_all_transfers](const mpspp::EventLoop&) {
+        clear_all_transfers();
+        w.set();
+    });
+    w.wait();
+}
+
 Session::~Session() // NOLINT(modernize-use-equals-default)
 {
-    // TODO(mredolatti): Check if we need to define this to ensure everything is cleaned up.
+    cancel_all_transfers();
 }
 
 void Session::track_socket(curl_socket_t socket, bool read, bool write)
@@ -231,7 +261,7 @@ extern "C" {
         SPLITIO_LOG_TRACE(session->logger(), "Http Session - Handle:{}/Socket:{} new tatus: {}", e, s, whatstr[what]);
 
         switch (what) {
-            case CURL_POLL_REMOVE: session->untrack_socket(s);               break;
+            case CURL_POLL_REMOVE: session->untrack_socket(s);            break;
             case CURL_POLL_IN:     session->track_socket(s, true, false); break;
             case CURL_POLL_OUT:    session->track_socket(s, false, true); break;
             case CURL_POLL_INOUT:  session->track_socket(s, true, true);  break;

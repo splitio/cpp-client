@@ -18,11 +18,13 @@ using splitio::foundation::logging::Logger;
 using splitio::foundation::logging::Options;
 using splitio::foundation::logging::LogLevel;
 using splitio::foundation::http::Callback;
+using splitio::foundation::http::Request;
 using splitio::foundation::http::Response;
+using splitio::foundation::http::RequestError;
 using splitio::foundation::http::Error;
 using splitio::foundation::http::Headers;
 using splitio::foundation::http::CallbackArg;
-using ErrorCbArg = splitio::foundation::coreutil::Unexpected<Error>;
+using ErrorCbArg = splitio::foundation::coreutil::Unexpected<RequestError>;
 using JSONSerializer = splitio::foundation::serialization::json::Serializer;
 using splitio::components::api::SplitFetcher;
 using splitio::components::api::detail::ApiError;
@@ -33,10 +35,11 @@ struct MockApiClient
     using callback_t = Callback;
     using callback_arg_t = CallbackArg;
 
-    void split_changes(const callback_t& cb, int64_t cn = -1, const Headers& = Headers{}) const
+    Request::Id split_changes(const callback_t& cb, int64_t cn = -1, const Headers& = Headers{}) const
     {
         check_cn(cn);
         cb(make_result());
+        return 0;
     }
 
     Headers expected_headers;
@@ -52,7 +55,7 @@ TEST_CASE("Split fetcher - transport error", "[splitfetcher]") //NOLINT
     using FetcherCbArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
 
     auto m{std::make_shared<MockApiClient>()};
-    m->make_result = [](){ return CallbackArg{ErrorCbArg{Error::OutOfMemory}}; };
+    m->make_result = [](){ return CallbackArg{ErrorCbArg{RequestError{0, Error::OutOfMemory}}}; };
     m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
     MyFetcher fetcher{m, logger};
@@ -77,7 +80,7 @@ TEST_CASE("Split fetcher - http error", "[splitfetcher]") // NOLINT
 
     auto m{std::make_shared<MockApiClient>()};
     m->make_result = [](){
-        return CallbackArg{Response{{"HTTP/1.1", 404, "Not found"}, "", Headers{}}};
+        return CallbackArg{Response{0, {"HTTP/1.1", 404, "Not found"}, "", Headers{}}};
     };
     m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
@@ -102,7 +105,7 @@ TEST_CASE("Split fetcher - body json error", "[splitfetcher]") // NOLINT
 
     auto m{std::make_shared<MockApiClient>()};
     m->make_result = [](){
-        return CallbackArg{Response{{"HTTP/1.1", 200, "Ok"}, "{", Headers{}}};
+        return CallbackArg{Response{0, {"HTTP/1.1", 200, "Ok"}, "{", Headers{}}};
     };
     m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
@@ -128,7 +131,7 @@ TEST_CASE("Split fetcher - missing fields in payload", "[splitfetcher]") // NOLI
 
     auto m{std::make_shared<MockApiClient>()};
     m->make_result = [](){
-        return CallbackArg{Response{{"HTTP/1.1", 200, "Ok"}, "{}", Headers{}}};
+        return CallbackArg{Response{0, {"HTTP/1.1", 200, "Ok"}, "{}", Headers{}}};
     };
     m->check_cn = [](int64_t cn) { REQUIRE(cn == 123); };
 
@@ -155,6 +158,7 @@ TEST_CASE("Split fetcher - single result ok", "[splitfetcher]") //NOLINT
     auto m{std::make_shared<MockApiClient>()};
     m->make_result = [](){
         return CallbackArg{Response{
+            0,
             {"HTTP/1.1", 200, "Ok"},
             R"({"since": 123, "till": 123, "splits": []})", Headers{}}};
     };
@@ -187,10 +191,12 @@ TEST_CASE("Split fetcher - greedy fetchs", "[splitfetcher]") //NOLINT
         ++result;
         if (result == 1) {
             return CallbackArg{Response{
+                0,
                 {"HTTP/1.1", 200, "Ok"},
                 R"({"since": 123, "till": 456, "splits": []})", Headers{}}};
         }
         return CallbackArg{Response{
+            0,
             {"HTTP/1.1", 200, "Ok"},
             R"({"since": 456, "till": 456, "splits": []})", Headers{}}};
     };

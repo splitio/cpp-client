@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 
+#include <splitio/foundation/coreutil/tguard.hpp>
 #include <splitio/foundation/mpspp/loop.hpp>
 #include <splitio/foundation/mpspp_curl/session.hpp>
 #include <splitio/foundation/logging/logging.hpp>
@@ -22,6 +23,9 @@ template<
 >
 class Runtime
 {
+
+    using loop_thread_guard = foundation::coreutil::ThreadGuard<foundation::coreutil::policies::DetachOnDestruct>;
+
     public:
     using loop_ptr_t = std::shared_ptr<EventLoop>;
     using http_session_ptr_t = std::shared_ptr<HttpSession>;
@@ -33,14 +37,19 @@ class Runtime
         apikey_{std::move(apikey)},
         logger_{std::move(logger)},
         loop_{std::move(loop)},
+        loop_thread_{&EventLoop::start, loop_.get()},
         session_{std::move(session)},
         api_client_{std::move(apiclient)}
     {}
 
-    ~Runtime()
+    ~Runtime() = default;
+    /*
     {
-        loop_thread_.join();
+        // session_->cancel_all_transfers();
+        // loop_->stop(true);
+        // loop_thread_.join();
     }
+    */
 
     Runtime() = delete;
     Runtime(const Runtime&) = delete;
@@ -51,21 +60,6 @@ class Runtime
 
     static Runtime build(std::string apikey, foundation::logging::Logger logger,
             api::SplitApiUrls&& urls = api::SplitApiUrls::default_values());
-
-    bool start_loop()
-    {
-        //TODO(mredolatti): Ensure this can only be called if the loop is off!
-        std::thread looper{&EventLoop::start, loop_.get()};
-        loop_thread_.swap(looper);
-        return true;
-    }
-
-    bool stop_loop()
-    {
-        //TODO(mredolatti): Ensure this can only be called if the loop is on!
-        loop_->stop(true);
-        return true;
-    }
 
     const loop_ptr_t& loop() const
     {
@@ -91,7 +85,8 @@ class Runtime
     std::string apikey_;
     foundation::logging::Logger logger_;
     loop_ptr_t loop_;
-    std::thread loop_thread_;
+    //std::thread loop_thread_;
+    loop_thread_guard loop_thread_;
     http_session_ptr_t session_;
     apiclient_ptr_t api_client_;
 };
@@ -99,6 +94,5 @@ class Runtime
 } // namespace runtime
 } // namespace components
 } // namespace splitio
-
 
 #endif

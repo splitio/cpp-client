@@ -2,17 +2,20 @@
 #define SPLITIO_COMPONENTS_API_SPLIT_FETCHER_HPP
 
 #include <splitio/foundation/coreutil/expected.hpp>
+#include <splitio/foundation/coreutil/scopeguard.hpp>
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/foundation/serialization/json.hpp>
 #include <splitio/foundation/serialization/common.hpp>
 #include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/http/response.hpp>
 #include <splitio/components/api/client.hpp>
+#include <splitio/components/api/reqtracker.hpp>
 #include <splitio/components/api/dtos/split_changes.hpp>
 #include <splitio/components/api/common.hpp>
 
 #include <string>
 #include <utility>
+#include <atomic>
 
 namespace splitio {
 namespace components {
@@ -47,14 +50,15 @@ class SplitFetchContext
     {
         ++attempts_;
         if (!response_e.has_result()) {
-            fetcher_.handle(std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::Transport, response_e.error()}});
+            auto& error{response_e.error()};
+            fetcher_.handle(error.id(), std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::Transport, error.error()}});
             return;
         }
 
         auto& response{response_e.result()};
         auto status_code{response.status_line().status()};
         if (status_code != 200) {
-            fetcher_.handle(std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::HttpStatus, status_code}});
+            fetcher_.handle(response.request_id(), std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::HttpStatus, status_code}});
             return;
         }
 
@@ -62,11 +66,11 @@ class SplitFetchContext
         using SCMapper = dtos::SplitChangesMapper<JSONSerializer, foundation::serialization::policies::Value>;
         auto split_changes_e{JSONSerializer::template deserialize<SCMapper>(response.body())};
         if (!split_changes_e.has_result()) {
-            fetcher_.handle(std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::Parsing, split_changes_e.error()}});
+            fetcher_.handle(response.request_id(), std::move(*this), unsuccessful_arg_t{ApiError{ApiError::Type::Parsing, split_changes_e.error()}});
             return;
         }
 
-        fetcher_.handle(std::move(*this), callable_arg_t{std::move(split_changes_e.result())});
+        fetcher_.handle(response.request_id(), std::move(*this), callable_arg_t{std::move(split_changes_e.result())});
     }
 
     int attempts() { return attempts_; }
@@ -98,18 +102,52 @@ class SplitFetcher
         client_{std::move(client)},
         logger_{std::move(logger)}
     {}
+
+    ~SplitFetcher() // NOLINT
+    {
+        active_.store(false);
+        request_tracker_.wait();
+    }
+
+    SplitFetcher(SplitFetcher&& other) noexcept :
+        client_{std::move(other.client_)},
+        logger_{std::move(other.logger_)},
+        max_attempts_{other.max_attempts_},
+        active_{other.active_.load()}
+    {}
+
+    SplitFetcher() = delete;
+    SplitFetcher(const SplitFetcher&) = delete;
+    SplitFetcher& operator=(const SplitFetcher&) = delete;
+    SplitFetcher& operator=(SplitFetcher&&) = delete;
    
     template<typename Callable>
     void fetch(Callable callable, int64_t cn, int64_t target_cn = -1)
     {
+        if (!active_.load()) {
+            // TODO(mredolatti): log more detailed output.
+            SPLITIO_LOG_WARN(logger_, "SplitFetcher is being destroyed. Dropping request");
+            return;
+        }
+
         context_t<Callable> ctx{*this, std::move(callable), cn, target_cn};
-        client_->split_changes(std::move(ctx), cn);
+        request_tracker_.track(client_->split_changes(std::move(ctx), cn));
     }
 
     // TODO(mredolatti): see if we can make this private and friend all instantiations of context
     template<typename Callable>
-    void handle(context_t<Callable>&& ctx, typename context_t<Callable>::callable_arg_t result)
+    void handle(foundation::http::Request::Id request_id, context_t<Callable>&& ctx, typename context_t<Callable>::callable_arg_t result)
     {
+        // Ensure that the current request is untracked (marked as completed) AFTER the function ends.
+        using foundation::coreutil::on_scope_exit;
+        auto cleanup{on_scope_exit([this, request_id]() { request_tracker_.untrack(request_id); })};
+
+        if (!active_.load()) {
+            // TODO(mredolatti): log more detailed output.
+            SPLITIO_LOG_WARN(logger_, "SplitFetcher is being destroyed. Dropping received response");
+            return;
+        }
+
         if (!result.has_result()) {
             auto& error{result.error()};
             switch (error.type) {
@@ -126,7 +164,7 @@ class SplitFetcher
             }
 
             if (ctx.attempts() < max_attempts_) {
-                client_->split_changes(std::move(ctx), ctx.cn());
+                request_tracker_.track(client_->split_changes(std::move(ctx), ctx.cn()));
             } else {
                 // If we reach the max number of attempts, we invoke the callback with the last error
                 ctx.callback()(std::move(result));
@@ -142,7 +180,7 @@ class SplitFetcher
         // if we have attempts left and we still haven't hit reached the target change number
         // (or since != till)
         if ((ctx.attempts() < max_attempts_) && (since < till || till < ctx.target_cn())) {
-            client_->split_changes(std::move(ctx), till);
+            request_tracker_.track(client_->split_changes(std::move(ctx), till));
         }
     }
 
@@ -150,6 +188,8 @@ class SplitFetcher
     std::shared_ptr<Client> client_;
     foundation::logging::Logger logger_;
     int max_attempts_{10};
+    std::atomic_bool active_{true};
+    internal::InFlightRequestTracker<> request_tracker_;
 };
 
 } // namespace api

@@ -1,15 +1,6 @@
 #ifndef SPLITIO_COMPONENTS_API_FETCHER_COMMON_FETCHER_HPP
 #define SPLITIO_COMPONENTS_API_FETCHER_COMMON_FETCHER_HPP
 
-#include <splitio/foundation/coreutil/expected.hpp>
-#include <splitio/foundation/logging/logging.hpp>
-#include <splitio/foundation/serialization/json.hpp>
-#include <splitio/foundation/serialization/common.hpp>
-#include <splitio/foundation/http/request.hpp>
-#include <splitio/foundation/http/response.hpp>
-#include <splitio/components/api/client.hpp>
-#include <splitio/components/api/dtos/split_changes.hpp>
-
 #include <string>
 #include <utility>
 

@@ -14,30 +14,33 @@ namespace components {
 namespace synchronizer {
 
 namespace config {
-    struct TaskPeriods
-    {
-        std::chrono::milliseconds split_refresh_rate{5000};
-    };
+
+struct TaskPeriods
+{
+    using duration_t = std::chrono::steady_clock::duration;
+
+    duration_t split_refresh_rate{std::chrono::seconds{5}};
+};
+
 } // namespace config
 
 template<
-    typename SplitSync = SplitSynchronizer<>,
-    typename SplitSyncTask = tasks::SplitRefreshPeriodicTask<>
+    typename SplitSync = SplitSynchronizer<>, typename SplitSyncTask = tasks::SplitRefreshPeriodicTask<>
 >
 class Synchronizer
 {
-    using Logger = foundation::logging::Logger;
-    using split_sync_ptr_t = typename SplitSync::pointer_t;
-    using split_task_ptr_t = std::unique_ptr<SplitSyncTask>;
-    public:
 
+    public:
     using pointer_t = std::shared_ptr<Synchronizer>;
     using split_storage_ptr = std::shared_ptr<storage::SplitStorage>;
+    using split_sync_ptr_t = typename SplitSync::pointer_t;
+    using split_task_ptr_t = std::unique_ptr<SplitSyncTask>;
+    using logger_t = foundation::logging::Logger;
 
-    Synchronizer(Logger logger, split_sync_ptr_t split_sync, split_task_ptr_t&& split_task) :
+    Synchronizer(logger_t logger, split_sync_ptr_t split_sync, split_task_ptr_t&& split_task) :
+        logger_{std::move(logger)},
         split_sync_{std::move(split_sync)},
-        split_task_{std::move(split_task)},
-        logger_{std::move(logger)}
+        split_task_{std::move(split_task)}
     {}
 
     Synchronizer() = delete;
@@ -55,6 +58,15 @@ class Synchronizer
         split_sync_->run(target_cn, std::move(op));
     }
 
+    template<typename Callable = decltype(detail::no_op)>
+    void sync_all(Callable op = detail::no_op)
+    {
+        refresh_splits(-1, [this, op](bool success) {
+            // TODO(mredolatti): This should call mysegments/segment_changes, and then invoke op with the final result
+            op(success);
+        });
+    }
+
     void start_periodic_fetching()
     {
         split_task_->start();
@@ -66,10 +78,9 @@ class Synchronizer
     }
 
     private:
+    logger_t logger_;
     split_sync_ptr_t split_sync_;
     split_task_ptr_t split_task_;
-    Logger logger_;
-
 };
 
 } // namespace synchronizer

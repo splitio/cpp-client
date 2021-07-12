@@ -60,7 +60,7 @@ TEST_CASE("Http - Response construction", "[HTTP]")
     using splitio::foundation::http::ResponseStatusLine;
     using splitio::foundation::http::Response;
 
-    Response r{ResponseStatusLine{"PROT", 123, "some reason"}, "some body", {{"h1", "v1"}, {"h2", "v2"}}};
+    Response r{0, ResponseStatusLine{"PROT", 123, "some reason"}, "some body", {{"h1", "v1"}, {"h2", "v2"}}};
     REQUIRE(r.status_line().protocol() == "PROT");
     REQUIRE(r.status_line().status() == 123);
     REQUIRE(r.status_line().reason() == "some reason");

@@ -41,6 +41,7 @@ target_link_libraries(unit_tests
     PRIVATE api
     PRIVATE storage
     PRIVATE pluggable_storage
+    PRIVATE runtime
     PRIVATE synchronizer)
 
 # Link against winsock if in windows

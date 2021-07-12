@@ -1,6 +1,29 @@
 #include <splitio/foundation/http/callback.hpp>
 #include <splitio/foundation/http/sse.hpp>
 
+namespace splitio {
+namespace foundation {
+namespace http {
+
+RequestError::RequestError(Request::Id id, Error error) :
+    id_{id},
+    error_{error}
+{}
+
+Request::Id RequestError::id() const
+{
+    return id_;
+}
+
+Error RequestError::error() const
+{
+    return error_;
+}
+
+} // namespace http
+} // namespace foundation
+} // namespace splitio
+
 namespace std {
 
 std::ostream& operator<<(std::ostream& os, const splitio::foundation::http::Error& e)

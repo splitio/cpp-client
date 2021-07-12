@@ -21,7 +21,7 @@ using splitio::foundation::mpspp::EventLoop;
 using splitio::foundation::mpspp_curl::Session;
 using splitio::foundation::http::Request;
 using splitio::foundation::http::Response;
-using splitio::foundation::http::Error;
+using splitio::foundation::http::RequestError;
 using splitio::foundation::http::Headers;
 using splitio::foundation::http::sse::Event;
 using SSEError = splitio::foundation::http::sse::Error;
@@ -40,14 +40,14 @@ int main(int, const char**) // NOLINT
         .with_headers(Headers{{"Authorization", "Bearer a123"}})
         .with_body(R"({"prop1": "some_value"})")
         .build(),
-        [&logger](const Expected<Response, Error>& result) {
+        [&logger](const Expected<Response, RequestError>& result) {
             const auto ok{result.has_result()};
             if (ok) {
                 SPLITIO_LOG_INFO(logger, "status code: {}", result.result().status_line().reason()); // NOLINT
                 SPLITIO_LOG_INFO(logger, "headers: {}", result.result().headers()); // NOLINT
                 SPLITIO_LOG_INFO(logger, "body: {}", result.result().body()); // NOLINT
             } else {
-                SPLITIO_LOG_ERROR(logger, "failure code: {}", result.error()); // NOLINT
+                SPLITIO_LOG_ERROR(logger, "failure code: {}", result.error().error()); // NOLINT
             }
     });
 
@@ -57,7 +57,7 @@ int main(int, const char**) // NOLINT
         .with_url("https://auth.split-stage.io/api/auth")
         .with_headers(Headers{{"Authorization","Bearer " + apitoken}})
         .build(),
-        [&logger](const Expected<Response, Error>& result) {
+        [&logger](const Expected<Response, RequestError>& result) {
             SPLITIO_LOG_INFO(logger, result.result().body()); // NOLINT
         });
 

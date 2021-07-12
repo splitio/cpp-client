@@ -20,7 +20,7 @@ namespace mpspp_curl {
 
 class Session;
 
-using FailCallbackArg = splitio::foundation::coreutil::Unexpected<http::Error>;
+using FailCallbackArg = splitio::foundation::coreutil::Unexpected<http::RequestError>;
 
 
 /// \brief Abstract base class that groups requests/response execution contexts.

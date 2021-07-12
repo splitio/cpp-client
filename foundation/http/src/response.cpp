@@ -55,11 +55,18 @@ int64_t ResponseStatusLine::status() const
 }
 
 
-Response::Response(ResponseStatusLine status_line, std::string body, Headers headers) :
+Response::Response(Request::Id request_id, ResponseStatusLine status_line, std::string body, Headers headers) :
+    request_id_{request_id},
     status_line_{std::move(status_line)},
     body_{std::move(body)},
     headers_{std::move(headers)}
 {}
+
+Request::Id Response::request_id() const
+{
+    return request_id_;
+}
+
 
 const ResponseStatusLine& Response::status_line() const
 {

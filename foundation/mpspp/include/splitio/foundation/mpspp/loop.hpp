@@ -14,6 +14,7 @@
 #include <splitio/foundation/mpspp/fdtracker.hpp>
 #include <splitio/foundation/mpspp/selectw.hpp>
 #include <splitio/foundation/mpspp/selfpipe.hpp>
+#include <splitio/foundation/coreutil/tsstack.hpp>
 #include <splitio/foundation/coreutil/tsqueue.hpp>
 #include <splitio/foundation/mpspp/eventhandle.hpp>
 #include <splitio/foundation/mpspp/tetracker.hpp>
@@ -35,6 +36,7 @@ class EventLoop
 
     // Types
     using Submittable = std::function<void(EventLoop&)>;
+    using ShutdownHandler = std::function<void()>;
     using FDHandler = FileDescriptorEvent::Handler;
     using FDEventHandle = FDTracker::HandlePointer;
     using FDEventPointer = FDTracker::EventPointer;
@@ -50,7 +52,7 @@ class EventLoop
 
     /// \name Special functions
     /// \{
-    ~EventLoop() = default;
+    ~EventLoop(); // = default;
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
     EventLoop(EventLoop&&) = delete;
@@ -98,6 +100,16 @@ class EventLoop
     /// \param blocking whether to block until the loop has finished
     void stop(bool blocking);
 
+    /// \brief   get the id where the event loop is running.
+    ///
+    /// \return  the thread if where .start() was called.
+    std::thread::id running_thread_id() const;
+
+    /// \brief   Defer a task that will be called when the event loop is 
+    ///
+    /// \param   task
+    void on_shutdown(ShutdownHandler handler);
+
     private:
     /// \brief  perform a single loop iteration
     void loop();
@@ -107,6 +119,9 @@ class EventLoop
 
     /// \brief  call handlers for all pending events
     void invoke_pending_handlers();
+
+    /// \brief   Invoke all shutdown handlers in reverse order as they were added
+    void invoke_shutdown_handlers();
 
     /// \brief  call all submitted async functions
     void invoke_async();
@@ -121,6 +136,7 @@ class EventLoop
     FDTracker fds_;
     TimerEventTracker timers_;
     coreutil::ThreadSafeQueue<Submittable> incoming_;
+    coreutil::ThreadSafeStack<ShutdownHandler> on_shutdown_;
     internal::SelfPipe sp_;
     logging::Logger logger_;
 
@@ -131,6 +147,7 @@ class EventLoop
     std::atomic_bool loop_done_;
     std::size_t active_event_count_;
     std::size_t iteration_count_;
+    std::thread::id thread_id_;
 
     // Loop shutdown control
     std::mutex shutdown_mutex_;

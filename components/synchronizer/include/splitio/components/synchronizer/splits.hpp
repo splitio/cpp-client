@@ -18,7 +18,7 @@ namespace components {
 namespace synchronizer {
 
 namespace detail {
-    inline void no_op() {}
+    inline void no_op(bool) {}
 } // namespace detail
 
 template<typename Fetcher = api::SplitFetcher<>, typename Storage = storage::SplitStorage>
@@ -69,14 +69,13 @@ void SplitSynchronizer<Fetcher, Storage>::handle(FetcherCbArg&& changes_e, Calla
 {
     if (!changes_e.has_result()) {
         SPLITIO_LOG_ERROR(logger_, "Split synchronization failed.");
-        after();
+        after(false);
         return;
     }
 
     auto& split_changes{changes_e.result()};
     if (split_changes.till() <= storage_->change_number()) {
-        SPLITIO_LOG_INFO(logger_, "Split synchronization succeeded with no changes");
-        after();
+        after(true);
         return;
     }
 

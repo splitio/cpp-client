@@ -57,8 +57,26 @@ enum class Error : int64_t
     InternalError
 };
 
+class RequestError
+{
+    public:
+    RequestError(Request::Id id, Error error);
+    ~RequestError() = default;
+    RequestError(const RequestError&) = default;
+    RequestError(RequestError&&) = default;
+    RequestError& operator=(const RequestError&) = delete;
+    RequestError& operator=(RequestError&&) = delete;
+
+    Request::Id id() const;
+    Error error() const;
+
+    private:
+    const Request::Id id_;
+    const Error error_;
+};
+
 /// \brief Argument to provide to statless HTTP request callbacks (Response + error)
-using CallbackArg = coreutil::Expected<Response, Error>;
+using CallbackArg = coreutil::Expected<Response, RequestError>;
 
 /// \brief Tyoe of callback to invoke when a request finishes
 using Callback = std::function<void(CallbackArg)>;

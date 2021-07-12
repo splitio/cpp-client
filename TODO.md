@@ -1,3 +1,7 @@
+- InFlightRequestsTracker unit tests
+- Make SplitFetcher cancel all inflight requests at destruction time
+- Add request Id to sse messages, end of connection & errors
+- Runtime shutdown UNIT TESTS!
 - Pluggable storage wrapper tests
 - HTTP client (in foundation/http) and components/all doxygen
 - update platform-specific header to have generic read/write ops

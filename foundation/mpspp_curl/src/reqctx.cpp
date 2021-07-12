@@ -120,12 +120,13 @@ void RegularRequestContext::invoke_callback_success()
 {
     auto maybe_status_line{http::ResponseStatusLine::from_string(status_line_)};
     auto status_line{maybe_status_line.has_result() ? maybe_status_line.result() : http::ResponseStatusLine("", 0, "")};
-    callback_(http::CallbackArg{Response{std::move(status_line), response_body_builder_.str(), response_headers_}});
+    callback_(http::CallbackArg{Response{id_, std::move(status_line), response_body_builder_.str(), response_headers_}});
+
 }
 
 void RegularRequestContext::invoke_callback_failure(http::Error err)
 {
-    callback_(FailCallbackArg{err});
+    callback_(FailCallbackArg{http::RequestError{id_, err}});
 }
 
 void RegularRequestContext::handle_incoming_data(const std::string& data)

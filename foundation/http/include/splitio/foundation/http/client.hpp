@@ -54,6 +54,12 @@ class BasicHttpClient
     {
         return session_->add_streaming_transfer(std::move(request), std::move(on_event), std::move(on_close));
     }
+
+    void cancel_transfer(http::Request::Id transfer_id)
+    {
+        session_->cancel_transfer(transfer_id);
+    }
+
     private:
     SessionType session_;
 };

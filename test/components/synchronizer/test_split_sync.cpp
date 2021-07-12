@@ -17,6 +17,7 @@ using splitio::components::api::dtos::SplitChangesDTO;
 using splitio::components::models::Split;
 using splitio::components::api::detail::ApiError;
 using CBArg = splitio::foundation::coreutil::Expected<SplitChangesDTO, ApiError>;
+using CBAErr = splitio::foundation::coreutil::Unexpected<ApiError>;
 
 
 struct MockSplitFetcher
@@ -38,6 +39,7 @@ struct MockSplitFetcher
                         2, 3, 4, Split::configs_t{}, Split::conditions_t{}});
 
                 callable(CBArg{SplitChangesDTO{std::move(v), -1, 123}});
+                callable(CBArg{SplitChangesDTO{std::vector<Split>{}, 123, 123}});
             }
             break;
         case 2:
@@ -50,6 +52,7 @@ struct MockSplitFetcher
                 v.push_back(Split{"s3", 1, "user", Split::Status::Active, true, "on", Split::BucketingAlgorithm::Murmur,
                         2, 3, 4, Split::configs_t{}, Split::conditions_t{}});
                 callable(CBArg{SplitChangesDTO{std::move(v), 123, 456}});
+                callable(CBArg{SplitChangesDTO{std::vector<Split>{}, 456, 456}});
             }
             break;
         }
@@ -72,7 +75,12 @@ TEST_CASE("split syncrhonizer", "[synchronizer]") //NOLINT
 
     SplitSynchronizer<MockSplitFetcher, SplitStorage> sync{p, MockSplitFetcher{}, logger};
 
-    sync.run(123);
+    int after_calls{};
+    sync.run(123, [&after_calls](bool success) {
+        REQUIRE(success);
+        ++after_calls;
+    });
+    REQUIRE(after_calls == 1);
     REQUIRE(MockSplitFetcher::calls_ == 1);
     REQUIRE(p->change_number() == 123);
 
@@ -84,7 +92,11 @@ TEST_CASE("split syncrhonizer", "[synchronizer]") //NOLINT
     REQUIRE(s2);
     REQUIRE(s2->name() == "s2");
 
-    sync.run(456);
+    sync.run(456, [&after_calls](bool success) {
+        REQUIRE(success);
+        ++after_calls;
+    });
+    REQUIRE(after_calls == 2);
     REQUIRE(MockSplitFetcher::calls_ == 2);
     REQUIRE(p->change_number() == 456);
 
@@ -100,4 +112,40 @@ TEST_CASE("split syncrhonizer", "[synchronizer]") //NOLINT
     auto s3{p->get("s3")};
     REQUIRE(s3);
     REQUIRE(s3->name() == "s3");
+}
+
+struct MockFailingSplitFetcher
+{
+    template<typename Callable>
+    void fetch(Callable callable, int64_t cn, int64_t target_cn = -1) //NOLINT
+    {
+        ++calls_;
+        callable(CBAErr{ApiError{ApiError::Type::HttpStatus, 500}});
+    }
+    static int calls_;
+};
+
+int MockFailingSplitFetcher::calls_ = 0;
+
+
+TEST_CASE("split syncrhonizer fails", "[synchronizer]") //NOLINT
+{
+    using Logger = splitio::foundation::logging::Logger;
+    using LoggerOpts = splitio::foundation::logging::Options;
+    using StoragePointer = std::shared_ptr<SplitStorage>;
+
+    Logger logger{LoggerOpts{}};
+    StoragePointer p{std::make_shared<InMemorySplitStorage>()};
+    REQUIRE(p->change_number() == -1);
+
+    SplitSynchronizer<MockFailingSplitFetcher, SplitStorage> sync{p, MockFailingSplitFetcher{}, logger};
+
+    int after_calls{};
+    sync.run(123, [&after_calls](bool success) {
+        REQUIRE(!success);
+        ++after_calls;
+    });
+    REQUIRE(after_calls == 1);
+    REQUIRE(MockFailingSplitFetcher::calls_ == 1);
+    REQUIRE(p->change_number() == -1);
 }

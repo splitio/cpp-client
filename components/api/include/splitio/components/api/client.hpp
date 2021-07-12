@@ -21,7 +21,7 @@ using DefaultHttpClient = splitio::foundation::http::BasicHttpClient<Session::Po
 
 struct SplitApiUrls
 {
-    std::string sdk; // = "https://sdk.split.io/";
+    std::string sdk;
     std::string events;
     std::string auth;
     std::string streaming;
@@ -57,7 +57,13 @@ class SplitApiClient
         client_{std::move(http_client)}
     {}
 
-    void split_changes(callback_t callback, int64_t change_number = -1, const Headers& extra_headers = Headers{})
+    SplitApiClient() = delete;
+    SplitApiClient(const SplitApiClient&) = delete;
+    SplitApiClient(SplitApiClient&&) noexcept = default;
+    SplitApiClient& operator=(const SplitApiClient&) = delete;
+    SplitApiClient& operator=(SplitApiClient&&) = delete;
+
+    foundation::http::Request::Id split_changes(callback_t callback, int64_t change_number = -1, const Headers& extra_headers = Headers{})
     {
         auto b{Request::Builder{}
             .with_verb(Request::Verb::Get)
@@ -69,13 +75,13 @@ class SplitApiClient
             b.with_headers(global_headers_);
         }
 
-        client_.schedule(b.build(), std::move(callback));
+        return client_.schedule(b.build(), std::move(callback));
     }
 
     private:
-    const std::string apikey_;
-    const Headers global_headers_;
-    const SplitApiUrls urls_;
+    std::string apikey_;
+    Headers global_headers_;
+    SplitApiUrls urls_;
     HttpClient client_;
 };
 

@@ -1,6 +1,7 @@
 #ifndef MPSPP_HTTP_COMMONS_RESPONSE
 #define MPSPP_HTTP_COMMONS_RESPONSE
 
+#include <splitio/foundation/http/request.hpp>
 #include <splitio/foundation/http/headers.hpp>
 #include <splitio/foundation/coreutil/expected.hpp>
 #include <string>
@@ -27,7 +28,7 @@ class ResponseStatusLine
     ResponseStatusLine(const ResponseStatusLine&) = default;
     ResponseStatusLine(ResponseStatusLine&&) noexcept = default;
     ResponseStatusLine& operator=(const ResponseStatusLine&) = delete;
-    ResponseStatusLine& operator=(ResponseStatusLine&&) noexcept = delete;
+    ResponseStatusLine& operator=(ResponseStatusLine&&) noexcept = default;
     /// \}
 
     /// \brief Why construction failed
@@ -62,9 +63,9 @@ class ResponseStatusLine
     const std::string& reason() const;
 
     private:
-    const std::string protocol_;
-    const int64_t status_;
-    const std::string reason_;
+    std::string protocol_;
+    int64_t status_;
+    std::string reason_;
 };
 
 class Response
@@ -76,7 +77,7 @@ class Response
     /// \param status_line  ResponseStatusLine object
     /// \param body         String encoded body of the response
     /// \param headers      Response headers
-    Response(ResponseStatusLine status_line, std::string body, Headers headers);
+    Response(Request::Id id, ResponseStatusLine status_line, std::string body, Headers headers);
 
     /// \name Special functions
     /// \{
@@ -84,8 +85,13 @@ class Response
     Response(const Response&) = default;
     Response(Response&&) noexcept = default;
     Response& operator=(const Response&) = delete;
-    Response& operator=(Response&&) noexcept = delete;
+    Response& operator=(Response&&) noexcept =default;
     /// \}
+    
+    /// \brief  Get the id of the request associated to this response
+    ///
+    /// \return Id of the request that triggered this response
+    Request::Id request_id() const;
 
     /// \brief  Access the response status line
     ///
@@ -103,9 +109,10 @@ class Response
     const Headers& headers() const;
 
     private:
-    const ResponseStatusLine status_line_;
-    const std::string body_;
-    const Headers headers_;
+    Request::Id request_id_;
+    ResponseStatusLine status_line_;
+    std::string body_;
+    Headers headers_;
 };
 
 } // namespace http

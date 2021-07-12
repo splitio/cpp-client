@@ -11,13 +11,14 @@
 #include <splitio/components/api/splits.hpp>
 #include <splitio/components/storage/split.hpp>
 #include <splitio/components/models/split.hpp>
+#include <splitio/components/runtime/runtime.hpp>
 
 namespace splitio {
 namespace components {
 namespace synchronizer {
 
 namespace detail {
-    inline void no_op() {}
+    inline void no_op(bool) {}
 } // namespace detail
 
 template<typename Fetcher = api::SplitFetcher<>, typename Storage = storage::SplitStorage>
@@ -30,6 +31,7 @@ class SplitSynchronizer
 
     public:
 
+    using pointer_t = std::shared_ptr<SplitSynchronizer>;
     using storage_ptr_t = std::shared_ptr<Storage>;
 
     SplitSynchronizer(storage_ptr_t storage, Fetcher&& fetcher, Logger logger) :
@@ -37,6 +39,8 @@ class SplitSynchronizer
         storage_{std::move(storage)},
         logger_{std::move(logger)}
     {}
+
+    static pointer_t build(const runtime::Runtime<>& runtime, storage_ptr_t storage);
 
     template<typename Callable = decltype(detail::no_op)>
     void run(int64_t target_change_number = -1, Callable after = detail::no_op);
@@ -65,14 +69,13 @@ void SplitSynchronizer<Fetcher, Storage>::handle(FetcherCbArg&& changes_e, Calla
 {
     if (!changes_e.has_result()) {
         SPLITIO_LOG_ERROR(logger_, "Split synchronization failed.");
-        after();
+        after(false);
         return;
     }
 
     auto& split_changes{changes_e.result()};
     if (split_changes.till() <= storage_->change_number()) {
-        SPLITIO_LOG_INFO(logger_, "Split synchronization succeeded with no changes");
-        after();
+        after(true);
         return;
     }
 

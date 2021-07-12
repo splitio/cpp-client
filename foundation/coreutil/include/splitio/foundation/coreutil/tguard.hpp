@@ -3,6 +3,7 @@
 
 #include <mutex>
 #include <thread>
+#include <splitio/foundation/backports/type_traits.hpp>
 
 namespace splitio {
 namespace foundation {
@@ -59,7 +60,7 @@ class ThreadGuard
     ///
     /// \tparam Callable    Type of the function to be executed by the created thread
     /// \param callable     Function to call
-    template<typename Callable, typename = typename std::enable_if<std::is_constructible<std::thread, Callable>::value>::type>
+    template<typename Callable, typename = typename std::enable_if<backports::is_invocable<Callable>::value>::type>
     explicit ThreadGuard(Callable&& callable) : // NOLINT(bugprone-forwarding-reference-overload)
         guarded_{std::forward<Callable>(callable)}
     {}
@@ -70,7 +71,9 @@ class ThreadGuard
     /// \tparam Arg         Type of Arguments to pass to the Callable
     /// \param callable     Function to call with supplied arguments
     /// \param args         Arguments that will be passed to the callable
-    template<typename Callable, typename... Args, typename = typename std::enable_if<std::is_constructible<std::thread, Callable, Args...>::value>::type>
+    template<typename Callable, typename... Args, typename = typename std::enable_if<
+        backports::is_invocable<Callable, Args...>::value
+        && (sizeof...(Args) > 0)>::type>
     explicit ThreadGuard(Callable&& callable, Args&& ...args) : // NOLINT(bugprone-forwarding-reference-overload)
         guarded_{std::forward<Callable>(callable), std::forward<Args...>(args...)}
     {}
@@ -83,6 +86,22 @@ class ThreadGuard
             policy_t::apply(guarded_);
         }
     }
+
+    /// \brief   Non-trivial move constructor
+    ///
+    /// \param   other  instance to move from
+    ThreadGuard(ThreadGuard&& other) noexcept
+    {
+        std::lock_guard<std::mutex> l{other.join_guard_};
+        guarded_ = std::move(other.guarded_);
+    }
+
+    /// \name deleted Special functions
+    /// \{
+    ThreadGuard(const ThreadGuard&) = delete;
+    ThreadGuard& operator=(const ThreadGuard&) = delete;
+    ThreadGuard& operator=(ThreadGuard&&) = delete;
+    /// \}
 
     /// \brief Join the wrapped thread
     void join()
@@ -101,14 +120,6 @@ class ThreadGuard
             guarded_.detach();
         }
     }
-
-    /// \name Special functions
-    /// \{
-    ThreadGuard(const ThreadGuard&) = delete;
-    ThreadGuard(ThreadGuard&&) noexcept = default;
-    ThreadGuard& operator=(const ThreadGuard&) = delete;
-    ThreadGuard& operator=(ThreadGuard&&) = delete;
-    /// \}
 
     private:
     std::thread guarded_;

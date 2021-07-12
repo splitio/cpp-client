@@ -15,7 +15,7 @@ int main() {
     using splitio::foundation::http::ResponseStatusLine;
     server.when(Request::Verb::Get, "/test", [](Request&& r) -> Response {
         std::cout << "LLEGUEEEE " << r.headers() << '\n';
-        return Response{ResponseStatusLine{"HTTP/1.1", 200, "OK"}, "frulaaa", {{"caca", "caca2"}}};
+        return Response{0, ResponseStatusLine{"HTTP/1.1", 200, "OK"}, "frulaaa", {{"caca", "caca2"}}};
     });
 
     std::thread server_thread{[&server]() { server.start(); }};

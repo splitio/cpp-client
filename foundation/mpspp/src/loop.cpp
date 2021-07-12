@@ -4,6 +4,7 @@
 
 #include <exception>
 #include <memory>
+#include <thread>
 #include <utility>
 
 namespace splitio {
@@ -19,6 +20,12 @@ EventLoop::EventLoop(logging::Logger logger) :
 {
     setup_fd(sp_.read_handle(), true, false, [this](bool, bool) { sp_.ack(); }); // Async awakening
 }
+
+EventLoop::~EventLoop()
+{
+    stop(true);
+}
+
 
 TimerEventTracker::HandlePointer EventLoop::setup_timer(std::chrono::steady_clock::duration delay,
         TimerEvent::Handler handler,
@@ -53,10 +60,22 @@ void EventLoop::submit(EventLoop::Submittable task)
     sp_.trigger();
 }
 
+void EventLoop::on_shutdown(ShutdownHandler handler)
+{
+    on_shutdown_.push(std::move(handler));
+}
+
 void EventLoop::start()
 {
+    thread_id_ = std::this_thread::get_id();
     loop();
 }
+
+std::thread::id EventLoop::running_thread_id() const
+{
+    return thread_id_;
+}
+
 
 void EventLoop::stop(bool blocking)
 {
@@ -102,6 +121,16 @@ void EventLoop::invoke_async()
     }
 }
 
+void EventLoop::invoke_shutdown_handlers()
+{
+    while (!on_shutdown_.empty()) {
+        const auto callable{on_shutdown_.atomic_pop()};
+        if (callable.has_result()) {
+            callable.result()();
+        }
+    }
+}
+
 void EventLoop::loop()
 {
     loop_done_.store(false);
@@ -122,14 +151,14 @@ void EventLoop::loop()
         // Wait for an event to happen
         select_wrapper_.poll(fds_, wait_time);
         if (loop_done_.load()) {
-            // if stop was requested from an async task
+            // Call any pending async task in case cleanup was scheduled, and exit
+            invoke_shutdown_handlers();
             break;
         }
 
         // In case we were awaken by an async event, handle it immediately,
         // since it may schedule a new timer.
-        invoke_async();         
-
+        invoke_async();
         clocks_.refresh();
 
         timers_.update_pending(clocks_.steady_now());

@@ -1,8 +1,7 @@
 #ifndef SPLITIO_COMPONENTS_API_FETCHER_COMMON_FETCHER_HPP
 #define SPLITIO_COMPONENTS_API_FETCHER_COMMON_FETCHER_HPP
 
-#include <string>
-#include <utility>
+#include <utility> // for int64_t
 
 namespace splitio {
 namespace components {

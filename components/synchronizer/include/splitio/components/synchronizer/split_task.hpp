@@ -6,6 +6,7 @@
 #include <chrono>
 #include <mutex>
 
+#include <splitio/foundation/coreutil/awaiter.hpp>
 #include <splitio/foundation/mpspp/loop.hpp>
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/components/synchronizer/splits.hpp>
@@ -16,79 +17,6 @@ namespace splitio {
 namespace components {
 namespace synchronizer {
 namespace tasks {
-
-namespace detail {
-
-class Awaiter
-{
-    public:
-
-    explicit Awaiter(bool initial_state)
-        : ready_{initial_state}
-    {}
-
-    Awaiter() = delete;
-    ~Awaiter() = default;
-
-    void set()
-    {
-        {
-            std::lock_guard<std::mutex> lk{mtx_};
-            ready_ = true;
-        }
-        var_.notify_all();
-    }
-
-    void wait()
-    {
-        std::unique_lock<std::mutex> lock{mtx_};
-        if (!ready_) {
-            var_.wait(lock, [this] { return ready_; });
-        }
-    }
-
-    bool is_ready()
-    {
-        std::lock_guard<std::mutex> lk{mtx_};
-        return ready_;
-    }
-
-    void reset()
-    {
-        std::lock_guard<std::mutex> lk{mtx_};
-        ready_ = false;
-    }
-
-    private:
-    bool ready_;
-    std::mutex mtx_;
-    std::condition_variable var_;
-};
-
-template<class EventLoop = foundation::mpspp::EventLoop>
-class StopTimerTask
-{
-    public:
-    using task_handle_t = typename EventLoop::TimerEventHandle;
-
-    explicit StopTimerTask(task_handle_t&& handle) :
-        handle_{std::move(handle)}
-    {}
-
-    StopTimerTask() = delete;
-    ~StopTimerTask() = default;
-    StopTimerTask(const StopTimerTask&) = delete;
-    StopTimerTask(StopTimerTask&&) noexcept = default;
-    StopTimerTask& operator=(const StopTimerTask&) = delete;
-    StopTimerTask& operator=(StopTimerTask&&) noexcept = default;
-
-    void operator()(EventLoop& l) { l.teardown_timer(std::move(handle_)); }
-
-    private:
-    task_handle_t handle_;
-};
-
-} // namespace detail
 
 template<
     typename EventLoop = foundation::mpspp::EventLoop,
@@ -166,7 +94,7 @@ class SplitRefreshPeriodicTask
     split_sync_ptr_t sync_;
     duration_t period_;
     task_handle_t handle_;
-    detail::Awaiter awaiter_;
+    foundation::coreutil::Awaiter awaiter_;
 };
 
 } // namespace tasks

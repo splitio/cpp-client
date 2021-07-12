@@ -42,16 +42,9 @@ class Runtime
         api_client_{std::move(apiclient)}
     {}
 
-    ~Runtime() = default;
-    /*
-    {
-        // session_->cancel_all_transfers();
-        // loop_->stop(true);
-        // loop_thread_.join();
-    }
-    */
 
     Runtime() = delete;
+    ~Runtime() = default; // TODO(mredolatti): It might be worth
     Runtime(const Runtime&) = delete;
     Runtime(Runtime&&) noexcept = default;
     Runtime& operator=(const Runtime&) = delete;
@@ -85,7 +78,6 @@ class Runtime
     std::string apikey_;
     foundation::logging::Logger logger_;
     loop_ptr_t loop_;
-    //std::thread loop_thread_;
     loop_thread_guard loop_thread_;
     http_session_ptr_t session_;
     apiclient_ptr_t api_client_;

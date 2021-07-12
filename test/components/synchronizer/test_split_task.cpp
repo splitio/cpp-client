@@ -1,8 +1,9 @@
-#include "splitio/foundation/backports/memory.hpp"
-#include <catch2/catch.hpp>
-
 #include <chrono>
 #include <memory>
+
+#include <catch2/catch.hpp>
+
+#include <splitio/foundation/backports/memory.hpp>
 #include <splitio/foundation/logging/logging.hpp>
 #include <splitio/foundation/logging/options.hpp>
 #include <splitio/components/synchronizer/split_task.hpp>

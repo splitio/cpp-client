@@ -14,7 +14,7 @@ Synchronizer<>::pointer_t Synchronizer<>::build(const runtime::Runtime<>& runtim
 {
     using foundation::backports::make_unique;
     auto split_sync{SplitSynchronizer<>::build(runtime, std::move(split_storage))};
-    auto split_task{make_unique<tasks::SplitRefreshPeriodicTask<>>(runtime.logger(), runtime.loop(), std::move(split_sync), periods.split_refresh_rate)};
+    auto split_task{make_unique<tasks::SplitRefreshPeriodicTask<>>(runtime.logger(), runtime.loop(), split_sync, periods.split_refresh_rate)};
     return std::make_shared<Synchronizer<>>(runtime.logger(), std::move(split_sync), std::move(split_task)); 
 }
 

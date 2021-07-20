@@ -174,7 +174,7 @@ class Reference
     void set(T arg)
     {
         (void) arg;
-        auto& native_it{it_.it_};
+        const auto& native_it{it_.it_};
         *native_it = std::forward<T>(arg);
     }
 

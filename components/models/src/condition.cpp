@@ -5,8 +5,8 @@ namespace components {
 namespace models {
 
 Condition::Condition(Type type, Combiner combiner, std::string label, matchers_t&& matchers, partitions_t&& partitions) :
-    type_{type},
     combiner_{combiner},
+    type_{type},
     label_{std::move(label)},
     matchers_{std::move(matchers)},
     partitions_{std::move(partitions)}

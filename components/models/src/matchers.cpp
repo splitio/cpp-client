@@ -6,8 +6,8 @@ namespace models {
 
 // Matcher
 Matcher::Matcher(Type type, bool negate, std::string attribute) :
-    type_{type},
     negate_{negate},
+    type_{type},
     attribute_{std::move(attribute)}
 {}
 

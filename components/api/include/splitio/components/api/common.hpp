@@ -8,8 +8,11 @@ namespace components {
 namespace api {
 namespace detail {
 
+/// \brief  Struct representing an API error that can be mapped to more than one category
+/// TODO(mredolatti): Consider using std::error_code & std::error_category
 struct ApiError
 {
+    /// \brief  Error types/categories
     enum class Type
     {
         Transport,
@@ -17,6 +20,11 @@ struct ApiError
         Parsing
     };
 
+    /// \brief   type erasing constructor
+    ///
+    /// \tparam  IntegerErrorCode   Original enum/category
+    /// \param   t                  Type/category
+    /// \param   c                  Code
     template<typename IntegerErrorCode>
     ApiError(Type t, IntegerErrorCode c) :
         type{t},

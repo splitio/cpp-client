@@ -8,10 +8,10 @@ namespace detail {
 LoopClocks::LoopClocks(duration_t max_block_time, duration_t min_wait_time) :
     system_clock_now_{std::chrono::system_clock::now()},
     steady_clock_now_{std::chrono::steady_clock::now()},
-    max_block_time_{max_block_time},
-    min_wait_time_{min_wait_time},
     last_system_now_refresh_{steady_clock_now_},
-    system_steady_diff_{system_clock_now_.time_since_epoch() - steady_clock_now_.time_since_epoch()}
+    system_steady_diff_{system_clock_now_.time_since_epoch() - steady_clock_now_.time_since_epoch()},
+    max_block_time_{max_block_time},
+    min_wait_time_{min_wait_time}
 {}
 
 std::chrono::system_clock::time_point LoopClocks::realtime_now() const

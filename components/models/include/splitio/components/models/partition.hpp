@@ -7,6 +7,7 @@ namespace splitio {
 namespace components {
 namespace models {
 
+/// \brief  Partition represents a pair (treatment, percentage)
 class Partition
 {
     public:
@@ -18,7 +19,14 @@ class Partition
     Partition& operator=(const Partition&) = delete;
     Partition& operator=(Partition&&) noexcept = default;
 
+    /// \brief  Get the associated treatment
+    ///
+    /// \return const reference to the associated treatment
     const std::string& treatment() const;
+
+    /// \brief  Get the size/percentage of the partition
+    ///
+    /// \return Integer size of the partition
     int64_t size() const;
 
     private:

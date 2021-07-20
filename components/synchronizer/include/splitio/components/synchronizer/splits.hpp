@@ -18,9 +18,13 @@ namespace components {
 namespace synchronizer {
 
 namespace detail {
-    inline void no_op(bool) {}
+inline void no_op(bool) {}
 } // namespace detail
 
+/// \brief  Classes responsible for calling the fetcher, processing the received data and updating the storage.
+///
+/// \tparam Fetcher Split fetcher implementation
+/// \tparam Storage Storage implementation
 template<typename Fetcher = api::SplitFetcher<>, typename Storage = storage::SplitStorage>
 class SplitSynchronizer
 {
@@ -34,21 +38,58 @@ class SplitSynchronizer
     using pointer_t = std::shared_ptr<SplitSynchronizer>;
     using storage_ptr_t = std::shared_ptr<Storage>;
 
+    /// \brief  Constructor  
+    ///
+    /// \param  storage storage implementation shared pointer
+    /// \param  fetcher fetcher implementation rvalue ref
+    /// \param  logger  logger
     SplitSynchronizer(storage_ptr_t storage, Fetcher&& fetcher, Logger logger) :
         fetcher_{std::move(fetcher)},
         storage_{std::move(storage)},
         logger_{std::move(logger)}
     {}
 
+    /// @name Defaulted/Deleted special member functions
+    /// @{
+    SplitSynchronizer() = delete;
+    ~SplitSynchronizer() = default;
+    SplitSynchronizer(const SplitSynchronizer&) = delete;
+    SplitSynchronizer(SplitSynchronizer&&) noexcept = default;
+    SplitSynchronizer& operator=(const SplitSynchronizer&) noexcept = delete;
+    SplitSynchronizer& operator=(SplitSynchronizer&&) noexcept = default;
+    /// @}
+
+    /// \brief  Synchronizer factory method
+    ///
+    /// \param  runtime const reference to a split Runtime
+    /// \param  storage shared pointer to a split storage
+    ///
+    /// \return 
     static pointer_t build(const runtime::Runtime<>& runtime, storage_ptr_t storage);
 
+    /// \brief  Schedule a split update.
+    ///
+    /// This method will schedule an I/O transfer that will issue a request to fetch the latest split changes.
+    /// The method will return immediately.
+    /// Once a result (or an error) is returned the split storage will be updated and if any was supplied,
+    /// a callback will be invoked indicating whether the operation succeeded or not.
+    /// 
+    /// \tparam Callable                Type of the function passed
+    /// \param  target_change_number    Change number we're shooting for
+    /// \param  after                   Actual callback to invoke after the operation is done
     template<typename Callable = decltype(detail::no_op)>
     void run(int64_t target_change_number = -1, Callable after = detail::no_op);
 
+    private:
+
+    /// \brief  Handles either a SplitChangesDTO payload or an error
+    ///
+    /// \tparam Callable    Type of original callback (passed when calling `run`, and forwarded here)
+    /// \param  changes_e   Expected object that contains either a SplitChangesDTO or an error exaplining its abscense
+    /// \param  after
     template<typename Callable>
     void handle(FetcherCbArg&& changes_e, Callable after);
 
-    private:
     Fetcher fetcher_;
     storage_ptr_t storage_;
     Logger logger_;

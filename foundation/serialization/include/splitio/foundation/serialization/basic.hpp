@@ -142,8 +142,8 @@ class ArrayMapper
         auto as_array{ref.array_its()};
         if (!as_array.has_result()) return no_result_t{error_t::DeserializationError};
 
-        auto& begin{as_array.result().first};
-        auto& end{as_array.result().second};
+        auto begin{as_array.result().first};
+        auto end{as_array.result().second};
         return_t to_ret;
         for (; begin != end; ++begin) {
             auto parsed{InnerMapper::from_reference(*begin)};
@@ -189,8 +189,8 @@ class AssociativeArrayMapper
         auto as_obj{ref.object_its()};
         if (!as_obj.has_result()) return no_result_t{error_t::DeserializationError};
 
-        auto& begin{as_obj.result().first};
-        auto& end{as_obj.result().second};
+        auto begin{as_obj.result().first};
+        auto end{as_obj.result().second};
         return_t to_ret;
         for (; begin != end; ++begin) {
             auto key{(*begin).key()};

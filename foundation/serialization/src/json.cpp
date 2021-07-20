@@ -34,9 +34,9 @@ detail::Reference Document::root()
 // Iterator
 
 detail::Iterator::Iterator(it_t it, Type t, bool valid) :
-    valid_{valid},
     it_{std::move(it)},
-    type_{t}
+    type_{t},
+    valid_{valid}
 {}
 
 detail::Iterator& detail::Iterator::operator++()

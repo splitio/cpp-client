@@ -18,6 +18,10 @@ namespace components {
 namespace synchronizer {
 namespace tasks {
 
+/// \brief  Task classes provide an insterface to (un)schedule periodic syncrhonization of a specific function
+///
+/// \tparam EventLoop
+/// \tparam SplitSync
 template<
     typename EventLoop = foundation::mpspp::EventLoop,
     typename SplitSync = SplitSynchronizer<>
@@ -34,6 +38,12 @@ class SplitRefreshPeriodicTask
     using logger_t = foundation::logging::Logger;
     using duration_t = std::chrono::steady_clock::duration;
 
+    /// \brief  Constructor
+    ///
+    /// \param  logger      Logger instance wrapper
+    /// \param  loop        Shared pointer to an event loop
+    /// \param  split_sync  Shared pointer to a split syncrhonizer
+    /// \param  period      How often to execute the task
     SplitRefreshPeriodicTask(logger_t logger, loop_ptr_t loop, split_sync_ptr_t split_sync, duration_t period) :
         logger_{std::move(logger)},
         loop_{std::move(loop)},
@@ -42,16 +52,25 @@ class SplitRefreshPeriodicTask
         awaiter_{true}
     {}
 
+    /// \brief  Non-default destructor.
+    ///
+    /// When a task instance is destroyed the task is forcefully stopped, and awaited for completion.
     ~SplitRefreshPeriodicTask()
     {
+        stop();
         awaiter_.wait();
     }
+
+    /// @name Defaulted/Deleted special member functions
+    /// @{
     SplitRefreshPeriodicTask() = delete;
     SplitRefreshPeriodicTask(const SplitRefreshPeriodicTask&) = delete;
     SplitRefreshPeriodicTask(SplitRefreshPeriodicTask&&) noexcept = default;
     SplitRefreshPeriodicTask& operator=(const SplitRefreshPeriodicTask&) = delete;
     SplitRefreshPeriodicTask& operator=(SplitRefreshPeriodicTask&&) noexcept = default;
+    /// @}
 
+    /// \brief  Start scheduling the task
     void start()
     {
         std::lock_guard<std::mutex> lk{start_stop_mtx_};
@@ -73,6 +92,7 @@ class SplitRefreshPeriodicTask
         active_ = true;
     }
 
+    /// \brief  Stop scheduling the task
     void stop()
     {
         std::lock_guard<std::mutex> lk{start_stop_mtx_};
@@ -87,6 +107,7 @@ class SplitRefreshPeriodicTask
         active_ = false;
     }
 
+    private:
     bool active_{};
     std::mutex start_stop_mtx_;
     logger_t logger_;

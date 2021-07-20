@@ -19,6 +19,7 @@ using foundation::http::Headers;
 using splitio::foundation::mpspp_curl::Session;
 using DefaultHttpClient = splitio::foundation::http::BasicHttpClient<Session::Pointer>;
 
+/// \brief   Struct describing split service URLs
 struct SplitApiUrls
 {
     std::string sdk;
@@ -26,11 +27,20 @@ struct SplitApiUrls
     std::string auth;
     std::string streaming;
 
+    /// \brief  Construct a SplitApiUrls struct with default values
+    ///
+    /// \return Default URLs of the split public servers    
     static SplitApiUrls default_values();
 };
 
 namespace detail {
 
+/// \brief   Setup Initial global headers that will go with all REST calls
+///
+/// \param   apikey     apikey associated to the org/env
+/// \param   metadata   sdk & machine associated metadata that will be bundled in headers
+///
+/// \return  Headers container with apikey & metadata
 Headers build_global_headers(const std::string& apikey, void* metadata);
 
 }; // namespace detail
@@ -39,6 +49,13 @@ namespace urlpaths {
 const std::string SplitChanges{"/api/splitChanges"};
 }; // namespace urlpaths
 
+/// \brief  ApiClient in charge of building and submitting requests to our BE's server endpoints
+/// 
+/// This class is agnostic to DTOs and domain-specific matters.
+/// It's sole responsibility is to build the appropriate request for a known endpoint,
+/// schedule it in the underlying http client implementation, and return a valid request id.
+///
+/// \tparam HttpClient http client interface & wrapper that accepts requests and callbacks
 template<class HttpClient = DefaultHttpClient>
 class SplitApiClient
 {
@@ -47,6 +64,11 @@ class SplitApiClient
     using callback_t = foundation::http::Callback;
     using callback_arg_t = foundation::http::CallbackArg;
     
+    /// \brief   Main constructor
+    ///
+    /// \param   http_client    http_client instance (will take ownership)
+    /// \param   apikey         user-supplied api-key
+    /// \param   urls           service urls
     explicit SplitApiClient(
             HttpClient http_client, 
             std::string apikey, 
@@ -57,12 +79,20 @@ class SplitApiClient
         client_{std::move(http_client)}
     {}
 
+    /// @name Special member functions
+    /// @{
     SplitApiClient() = delete;
     SplitApiClient(const SplitApiClient&) = delete;
     SplitApiClient(SplitApiClient&&) noexcept = default;
     SplitApiClient& operator=(const SplitApiClient&) = delete;
     SplitApiClient& operator=(SplitApiClient&&) = delete;
+    /// @}
 
+    /// \brief   Schedule a call to synchronize splits
+    ///
+    /// \param   callback       Function to invoke with a response or error
+    /// \param   change_number  Change number used as a starting point (since qs param)
+    /// \param   extra_headers  Extra headers used on top of the general ones
     foundation::http::Request::Id split_changes(callback_t callback, int64_t change_number = -1, const Headers& extra_headers = Headers{})
     {
         auto b{Request::Builder{}

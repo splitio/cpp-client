@@ -77,7 +77,7 @@ class Response
     /// \param status_line  ResponseStatusLine object
     /// \param body         String encoded body of the response
     /// \param headers      Response headers
-    Response(Request::Id id, ResponseStatusLine status_line, std::string body, Headers headers);
+    Response(Request::Id request_id, ResponseStatusLine status_line, std::string body, Headers headers);
 
     /// \name Special functions
     /// \{

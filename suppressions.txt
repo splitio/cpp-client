@@ -31,3 +31,13 @@ accessMoved:*any.hpp:128
 
 // non-const ref-qualified method cannot be const. cppcheck is drunk
 functionConst:*expected.hpp:73
+
+// This needs to be moved while a mutex is held. There might be some way to call an intermediate function that
+// allows us to do it in the initializer list, but cannot spend time on it right now :)
+uninitMemberVar:*reqtracker.hpp:32
+useInitializationList:*reqtracker.hpp:32
+uninitMemberVar:*tguard.hpp:97
+useInitializationList:*tguard.hpp:97
+
+// std::chrono::steady_clock::duration is a scalar type, pass by const reference shouldn't be a performance win.
+passedByValue:*split_task.hpp:37

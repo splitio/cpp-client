@@ -36,7 +36,7 @@ class Awaiter
         }
     }
 
-    bool is_ready()
+    bool is_ready() const
     {
         std::lock_guard<std::mutex> lk{mtx_};
         return ready_;
@@ -50,7 +50,7 @@ class Awaiter
 
     private:
     bool ready_;
-    std::mutex mtx_;
+    mutable std::mutex mtx_;
     std::condition_variable var_;
 };
 

@@ -119,6 +119,8 @@ struct MockFailingSplitFetcher
     template<typename Callable>
     void fetch(Callable callable, int64_t cn, int64_t target_cn = -1) //NOLINT
     {
+        (void)target_cn;
+        (void)cn;
         ++calls_;
         callable(CBAErr{ApiError{ApiError::Type::HttpStatus, 500}});
     }

@@ -90,7 +90,8 @@ class ThreadGuard
     /// \brief   Non-trivial move constructor
     ///
     /// \param   other  instance to move from
-    ThreadGuard(ThreadGuard&& other) noexcept
+    ThreadGuard(ThreadGuard&& other) noexcept :
+        join_guard_{}
     {
         std::lock_guard<std::mutex> l{other.join_guard_};
         guarded_ = std::move(other.guarded_);

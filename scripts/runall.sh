@@ -80,6 +80,10 @@ function generate_cmake_args() {
         CMAKE_COMMAND_LINE="${CMAKE_COMMAND_LINE} -DSPLITIO_ENABLE_DOXYGEN=${DOXYGEN}"
     fi
 
+    if [ ! -z ${BUILD_EXAMPLES+x} ]; then
+        CMAKE_COMMAND_LINE="${CMAKE_COMMAND_LINE} -DSPLITIO_BUILD_EXAMPLES=${BUILD_EXAMPLES}"
+    fi
+
 }
 
 fetch_config_file $1

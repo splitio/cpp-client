@@ -30,7 +30,7 @@ add_subdirectory(components)            # Build internal split-specific componen
 add_subdirectory(optional)              # Pluggable storages, impression listener, etc.
 add_subdirectory(src)                   # Build main project
 
-if (BUILD_EXAMPLES)
+if (SPLITIO_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 

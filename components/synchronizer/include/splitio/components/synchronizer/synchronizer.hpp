@@ -92,6 +92,7 @@ class Synchronizer
     {
         refresh_splits(-1, [this, op](bool success) {
             // TODO(mredolatti): This should call mysegments/segment_changes, and then invoke op with the final result
+            (void)this;
             op(success);
         });
     }

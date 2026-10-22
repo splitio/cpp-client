@@ -1,5 +1,0 @@
-# ninja log v7
-3	1004	1792655628704679427	CMakeFiles/split_sdk.dir/src/version.cpp.o	9a5b78b2443898f2
-1010	1808	1792655629711050790	libsplit_sdk.a	5b0c1eb0c4450d86
-5	2518	1792655628705926337	CMakeFiles/split_tests.dir/tests/version_test.cpp.o	cc28d7ba4432fb4c
-2522	2921	1792655631223149105	split_tests	796665ff7083ba5b

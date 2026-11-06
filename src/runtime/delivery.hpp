@@ -1,0 +1,113 @@
+#ifndef SPLIT_RUNTIME_DELIVERY_HPP_
+#define SPLIT_RUNTIME_DELIVERY_HPP_
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <vector>
+
+#include "runtime/recorder.hpp"
+#include "runtime/senders.hpp"
+#include "runtime/status.hpp"
+#include "runtime/storage.hpp"
+
+namespace split::runtime {
+
+// Periodic delivery of recorded data, ported from `DataSync` in `recorder.rs` (Python
+// `ImpressionSynchronizer`, `EventSynchronizer`, `ImpressionsCountSynchronizer`,
+// `UniqueKeysSynchronizer`, `ClearFilterSynchronizer`, `TelemetrySynchronizer`). All tasks run
+// on one delivery thread, in turn.
+
+// Counts a flush took and has not delivered, reported when `flush_timeout` cuts it short.
+struct Unsent {
+    std::size_t impressions = 0;
+    std::size_t events = 0;
+    std::size_t counts = 0;
+    std::size_t unique_keys = 0;
+    bool init_config = false;
+};
+
+// The server rejected the payload itself (400, 413, 422): resending can never succeed and
+// would block newer data. Other failures (auth, wrong URL, 5xx, network) are retried.
+bool IsPermanent(const ApiError& e);
+
+// Client-side `keys/cs` bodies, `{"keys":[{"k":key,"fs":[features]}]}`, at most `max_bulk_size`
+// features per body. Keys and features are sorted.
+std::vector<core::Json> UniqueKeysCsBulks(const core::UniqueKeysTracker::Keys& cache, std::size_t max_bulk_size);
+
+class DataSync {
+public:
+    DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::shared_ptr<InMemoryStorage> storage,
+             RuntimeConfig config, std::int64_t started_ms);
+
+    // Sends one bulk of impressions. The number handled (sent, or dropped because the server
+    // rejected them permanently), or nullopt when the post failed and the bulk was kept.
+    std::optional<std::size_t> SyncImpressions();
+    std::optional<std::size_t> SyncEvents();
+    // Counts or keys whose post failed are put back for the next run. False on failure.
+    bool SyncCounts();
+    bool SyncUniqueKeys();
+    void SyncStats();
+
+    // Marks the init-config post as due; the delivery thread sends it on its next turn.
+    void StartConfig();
+
+    // Runs every periodic task until a stop is requested. Full queues trigger an early flush.
+    void RunPeriodic(const StopSignal& stop);
+
+    // Flush on stop: impressions, events, counts, unique keys, then the init config if still
+    // due, each retried with backoff (100 ms up to 1 s) until `deadline`. A 401 or 403 stops the
+    // retries of that flush: the key is refused, so another attempt within the same few seconds
+    // cannot succeed. The data stays queued. Usage statistics go
+    // last so they include the drops counted during the flush. Returns true when everything was
+    // delivered.
+    bool FlushAll(std::chrono::steady_clock::time_point deadline);
+
+    // Sends everything queued now: impressions and events until their queues are empty, then
+    // counts and unique keys, one attempt each. What fails stays queued for the periodic task.
+    // Usage statistics, the session length and the init config are not part of it. Returns true
+    // when every kind was delivered (or consent keeps it queued). Safe to call while the
+    // delivery thread runs: a batch that thread has in flight is waited for, so a true result
+    // means everything queued before the call was delivered. `deadline` bounds the draining
+    // loops; a wait for another thread's post is bounded by that post's own HTTP timeouts.
+    bool FlushNow(std::chrono::steady_clock::time_point deadline);
+
+    Unsent unsent() const;
+
+private:
+    // Remembers that the service refused the SDK key (401 or 403), so FlushAll stops retrying.
+    void NoteFailure(const ApiError& e);
+    // Up to 3 attempts, 500 ms then 1 s apart. The error is logged only when all fail.
+    bool PostConfigWithRetry(std::chrono::steady_clock::time_point deadline);
+    // Sends bulks until the queue is empty. False when a post failed.
+    template <typename F>
+    static bool Drain(F&& sync);
+
+    // One lock per kind of data, held from taking a batch off its queue until the post for it has
+    // finished. Without it, a `FlushNow` that runs while the delivery thread holds the only batch
+    // finds the queue empty and reports "delivered" while that batch is still in flight. With it,
+    // the second caller waits for the first and then sees what is really left.
+    std::mutex impressions_send_mutex_;
+    std::mutex events_send_mutex_;
+    std::mutex counts_send_mutex_;
+    std::mutex unique_keys_send_mutex_;
+
+    std::shared_ptr<Recorder> recorder_;
+    Senders senders_;
+    std::shared_ptr<InMemoryStorage> storage_;
+    RuntimeConfig config_;
+    std::int64_t started_ms_;
+    mutable std::mutex mutex_;
+    Unsent unsent_;
+    bool config_due_ = false;
+    bool config_sent_ = false;
+    std::atomic<bool> key_refused_{false};
+};
+
+}  // namespace split::runtime
+
+#endif

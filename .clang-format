@@ -1,0 +1,14 @@
+# Formatting is mechanical: run `tools/format.sh` and never argue about style in review.
+# Google style with 4-space indent and a 120-column limit, tuned so that it changes as
+# little of the existing code as possible.
+BasedOnStyle: Google
+IndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -4
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+DerivePointerAlignment: false
+PointerAlignment: Left
+IncludeBlocks: Preserve

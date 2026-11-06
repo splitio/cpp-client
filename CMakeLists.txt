@@ -107,9 +107,11 @@ add_library(split_sdk
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
+    src/sdk/client.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
-    src/sdk/inner.cpp)
+    src/sdk/inner.cpp
+    src/sdk/split.cpp)
 add_library(split::sdk ALIAS split_sdk)
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_HIREDIS_TARGET)
@@ -168,6 +170,7 @@ add_executable(split_tests
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
+    tests/sdk_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)

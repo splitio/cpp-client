@@ -5,13 +5,13 @@
 // The first byte picks the mode: with bit 0 clear the rest is written to the file as it is (this
 // exercises the early rejections); with bit 0 set the rest is read as JSON and its version, fingerprint and
 // time are patched so it passes the validity checks and the stored definitions are parsed too.
+#include <unistd.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 #include "core/json.hpp"

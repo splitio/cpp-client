@@ -86,8 +86,12 @@ add_library(split_sdk
     src/core/unicode.cpp
     src/core/unicode_tables.cpp
     src/core/validation.cpp
+    src/runtime/api.cpp
     src/runtime/cache.cpp
+    src/runtime/config.cpp
+    src/runtime/http.cpp
     src/runtime/net.cpp
+    src/runtime/status.cpp
     src/runtime/storage.cpp
     src/runtime/telemetry.cpp)
 add_library(split::sdk ALIAS split_sdk)

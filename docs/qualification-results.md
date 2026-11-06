@@ -1,0 +1,322 @@
+# Qualification results
+
+> **Note on type names (12 November 2026).** This file is a historical log and is not rewritten. The runs below
+> were made before the Dart-style API and refer to `ClientSideFactory` (and, for the server side, to
+> `split::SplitFactory`). Those types were replaced by `split::client_side::SplitFactory` and
+> `split::server_side::SplitFactory`; the runs themselves were not repeated under the new names. See the README for
+> the current API.
+
+A running log of the runs that qualify the SDK for production. Each entry says what ran, on what, and
+what it does not show. See `docs/device-check-results.md` for the device-profile build and size runs.
+
+All runs: Docker on an arm64 host (native, not emulated), Debug build, warnings as errors,
+`tools/docker-check.sh`, Redis off. Debug build unless the row says Release. The first two rows ran without the shared conformance suite mounted,
+so they cover the unit and mock-service tests only. Rows marked "with conformance" mount the suite
+at `../rust-client/conformance` inside the container, which registers the `split_conformance` ctest target.
+
+| Date | Compiler / OS | Standard | Sanitizer | Result |
+| --- | --- | --- | --- | --- |
+| 3 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan | First run: tests passed, **LeakSanitizer reported a leak** in the Configs parser. Fixed in `5dc8706`; second run clean. |
+| 3 Nov 2026 | Clang 18.1.3, Ubuntu 24.04 | C++17 | ASan + UBSan | 3 of 3 ctest targets pass, no sanitizer report. |
+| 3 Nov 2026 | Clang, Ubuntu 24.04 | C++17 | TSan | Clean (run earlier the same day). |
+| 3 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan, with conformance | 4 of 4 ctest targets pass, including `split_conformance`. |
+| 3 Nov 2026 | GCC 13.3, Ubuntu 24.04 | C++17 | ASan + UBSan, with conformance | 4 of 4 ctest targets pass. `split_conformance` took 110 s here against 1.7 s on GCC 11 and `split_tests` 252 s against 67 s; the slowdown is unexplained (not a failure, host load is the likely cause). |
+| 3 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan, with conformance and `host_safety_test` | 4 of 4 ctest targets pass. |
+| 3 Nov 2026 | Clang, Ubuntu 24.04 | C++17 | TSan, with conformance and `host_safety_test` | 3 of 3 ctest targets pass, no race reported. |
+| 3 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release** (optimized, `NDEBUG`), warnings as errors | 3 of 3 ctest targets pass, including `split_conformance`. |
+| 3 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | TSan | **Not usable**: 258 reports, all traced to or consistent with the GCC 11 TSan false positive below. |
+| 3 Nov 2026 | GCC 12.3, Ubuntu 22.04 | C++20 | TSan, with conformance | First run: one race, in the test harness (`runtime_delivery_test.cpp` wrote `delay_ms` without the lock). Fixed in the test; second run: 3 of 3 pass, no report. |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan + LeakSanitizer, `split_tests` run directly (no conformance mounted) | 271 tests, 0 failed, 6 skipped (external fixtures). Includes the fork tests; the multi-threaded fork stress test is skipped under ASan (finding below). |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release** | The fork tests (`split_tests fork_`), 100 consecutive runs, each about 80 forks including the stress test: 0 failures. |
+| 4 Nov 2026 | Apple clang 17, macOS arm64 (not Docker), Debug, default standard | default | None | Full ctest, 3 of 3 pass, including the fork tests. |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release**, `ctest -j4` run repeatedly, before the `Flush` fix | **Failed in 2 of the first 3 runs**: `user_consent_declined_records_nothing_but_the_listener_still_sees_impressions` (finding below). |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release**, `ctest -j4` run 10 times, after the fix | 10 of 10 pass, including conformance. The test above 150 times on its own: 0 failures. |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan + LSan, with conformance, after the fix | 4 of 4 ctest targets pass, no sanitizer report. |
+| 4 Nov 2026 | Clang 18, Ubuntu 24.04 | C++17 | ASan + UBSan, no conformance mounted, after the `Flush` fix | 3 of 3 ctest targets pass, no sanitizer report. |
+| 4 Nov 2026 | GCC 13.3, Ubuntu 24.04 | C++17 | None (Debug), no conformance mounted, after the `Flush` fix | 2 of 2 ctest targets pass. |
+| 5 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release**, and ASan + UBSan + LSan, after the device polling default and first-sync cap change | `split_tests` run directly: 281 tests, 0 failed, 6 skipped, in both builds. Release `split_conformance`: 310,777 passed, 0 failed. Not repeated on Clang, GCC 13, TSan or macOS. |
+| 5 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | None, **Release**, and ASan + UBSan + LSan, after adding `TryCreate` | `split_tests` run directly: 285 tests, 0 failed, 6 skipped, in both builds. Release `split_conformance`: 310,777 passed, 0 failed. The public headers also compile with `-fno-exceptions` (C++17 and C++20, `-Wall -Wextra -Werror`), and a `-fno-exceptions` program linked against the library gets a bad key back as a value. Not repeated on Clang, GCC 13, TSan or macOS. |
+| 5 Nov 2026 | GCC 13.3, Ubuntu 24.04 | C++17 | None (plain), after `TryCreate`, the polling default and the `Client` host-safety tests | 3 of 3 ctest targets pass, including conformance. |
+| 5 Nov 2026 | Clang 18, Ubuntu 24.04 | C++17 | ASan + UBSan, same tree | 4 of 4 ctest targets pass, including conformance. |
+| 5 Nov 2026 | Clang 18, Ubuntu 24.04 | C++17 | TSan, same tree | 3 of 3 ctest targets pass, including conformance, no race reported. A first attempt in a container with Docker's default seccomp profile crashed at start-up ("personality(ADDR_NO_RANDOMIZE) failed"); that is TSan being unable to disable address randomization there, not an SDK result. The pass is from a container with `seccomp=unconfined`. |
+| 5 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | Packaging check (install and `find_package`) | Static, shared and the three shared-library isolation tests pass. Not run: OpenFeature variants, macOS, Windows. |
+| 4 Nov 2026 | Clang 18, Ubuntu 24.04 | C++17 | TSan, first run with the fork tests | **Failed**: four fork tests died with "ThreadSanitizer: starting new threads after multi-threaded fork is not supported" (finding below). |
+| 4 Nov 2026 | Clang 18, Ubuntu 24.04 | C++17 | TSan, `die_after_fork=0`, fork stress test skipped, with conformance, outage tests and the `Flush` fix | 3 of 3 ctest targets pass, no race reported. |
+| 4 Nov 2026 | GCC 11.4, Ubuntu 22.04 | C++20 | ASan + UBSan + LSan, with conformance and the outage tests | 4 of 4 ctest targets pass, no sanitizer report. |
+| 4 Nov 2026 | Apple clang 17, macOS arm64 (not Docker), Debug | default | None | Full ctest, 3 of 3 pass, including the outage tests. |
+
+## Finding: Flush() could report "delivered" while a batch was still being sent
+
+The Release flake above was a real SDK bug, not a test race. The delivery thread takes a batch off the impressions
+queue and then posts it. `Flush()` ran `SyncImpressions` on the caller's thread; when the delivery thread already held
+the only batch, the queue looked empty, `Flush()` returned true at once, and the post had not finished. A host that
+calls `Flush()` just before powering a device off could lose that batch while being told it was sent. Events, counts
+and unique keys had the same gap. It showed up when granting consent woke the delivery thread at the same moment
+a test called `Flush()`.
+
+Reproduced deterministically by `flush_waits_for_a_send_the_delivery_thread_already_has_in_flight`, which holds the
+impressions post open at the mock server and checks that `Flush()` does not return until it is released. It failed
+3 of 3 runs before the fix. The fix is one send lock per kind of data in `DataSync`, held from taking a batch until its
+post ends, so a concurrent `Flush()` waits and then sees what is really left. A `Flush()` can now wait for another
+thread's post, bounded by that post's own HTTP timeouts rather than by the flush deadline. `Destroy()` was not affected,
+because it joins the delivery thread before its final flush.
+
+## Finding: ThreadSanitizer does not support the fork tests
+
+The fork tests were added after the last TSan run, so the first TSan run with them on Linux Clang failed four of them. Two
+causes, both in TSan and not in the SDK:
+
+- TSan kills a process that starts a thread after a fork of a multi-threaded process. The fork tests create a new
+  factory in the child, which is the supported way to use the SDK after `fork()`. `CMakeLists.txt` now sets
+  `TSAN_OPTIONS=die_after_fork=0` for the tests under TSan, and the single-threaded fork tests pass.
+- `fork_while_threads_use_the_sdk` forks while other threads run. The child then died inside the TSan runtime (a SEGV
+  with no SDK frame, "nested bug in the same thread", exit status 66). The test is skipped under TSan, as it already is
+  under ASan, and runs without a sanitizer (100 consecutive runs, 0 failures).
+
+So TSan covers the fork guard only for the single-threaded case. The multi-threaded fork case rests on the Release
+runs, not on a race detector.
+
+## Outage tests
+
+`tests/runtime_outage_test.cpp` drives a client-side factory against a mock service that can fail, hang or send damaged
+data. It covers: an outage after ready (the SDK keeps the flags it has, keeps trying, and picks up a new version when
+the service returns); a service that never answers (`BlockUntilReady` times out, evaluation returns control within 200 ms,
+`Destroy()` returns within 4 s); a response that is not JSON, is cut off, is empty or has the wrong shape (the SDK never
+becomes ready or crashes, and recovers on the next attempt; after ready it keeps its flags); and a service that flips
+between healthy and failing. It found no SDK defect, but showed how long a device can stay not ready after a failed
+first sync (open question 3 in `docs/open-questions.md`).
+
+## Finding: AddressSanitizer's allocator is not fork-safe
+
+The fork stress test (`fork_while_threads_use_the_sdk`: other threads evaluate and create factories while the
+test forks 40 times) hung intermittently in the child under ASan, on macOS and on Linux GCC 11. A gdb backtrace of
+the hung Linux child showed its sync thread inside `__sanitizer::StaticSpinMutex::LockSlow` in the allocator,
+while the main thread waited to join it. No SDK frame held anything. The lock was held by a parent thread at the
+moment of `fork()`; that thread does not exist in the child. glibc's `malloc` registers fork handlers, and the
+same test passed 100 consecutive runs without a sanitizer. So the test is skipped under ASan (documented in the
+test); the single-threaded fork test still runs under every sanitizer. TSan with this test was not run (GCC 11's
+TSan is unusable, see below).
+
+## Finding: the ASan fork test hangs on GCC 11, not because of test order
+
+Found 6 November 2026 while adding the attribute-rules tests. With the new file `tests/core_attribute_rules_test.cpp`
+placed early in the `split_tests` list, the Linux ASan build (GCC 11) hung 5 times out of 5 in
+`fork_inherited_factory_returns_control_and_child_factory_works`; with the file last it passed. The test order only
+changed the odds. The real cause is the one in the finding above: GCC 11's libsanitizer does not make its allocator and
+stack-depot locks fork-safe, so when a parent thread (the SDK's sync thread) holds one at the moment of `fork()`, the
+child spins on it forever (`__sanitizer::StaticSpinMutex::LockSlow` in the atfork child handler, seen with gdb). It
+shows in about 0.5 to 1% of runs (Harness run XbOTlVbWTpikpeW51qGqew). The test is therefore skipped under ASan on GCC
+older than 12 (reported as `skip`); it still runs under ASan on GCC 13 and Clang, and everywhere without ASan. The
+file order in `CMakeLists.txt` no longer matters for this.
+
+## Finding: GCC 11 leaks braced-list elements when a later element throws
+
+`Json x = {{"a", f()}, {"b", g()}}` leaks the already-built elements if `g()` throws, on GCC 11.
+Found by the first ASan run in `core/configs.cpp` (matcher data and partitions). Rule for new code:
+call anything that can throw before the braced list, then put the results in it.
+
+## Finding: GCC 11's ThreadSanitizer reports false races on timed condition-variable waits
+
+On GCC 11.4 (Ubuntu 22.04) TSan gave 258 reports: "double lock of a mutex" inside `condition_variable::wait`, and
+data races where both sides hold the same mutex (for example `Health::SetReady` against `WaitReady`). The
+likely cause is that GCC 11's `libtsan` does not intercept `pthread_cond_clockwait`, which libstdc++ uses for
+`WaitFor` and `WaitUntil`, so TSan misses the unlock and relock. This is a diagnosis from the evidence, not
+confirmed against the GCC bug tracker: the same tests on GCC 12.3 (same OS, same C++20) report none of them, and
+Clang TSan was already clean. So TSan results for this SDK come from GCC 12 and Clang, not from GCC 11. The
+product code itself, built with GCC 11, is covered by the ASan, UBSan and Release runs above.
+
+## Memory footprint (first measurement)
+
+`tools/footprint/run.sh` runs a `ClientSideFactory` against a fake service on localhost that serves N synthetic flags,
+waits for ready, evaluates every flag five times, and reads resident memory from `/proc/self/status`. Run on
+4 Nov 2026: GCC 11.4, Ubuntu 22.04, arm64 native Docker, device profile (`SPLIT_DEVICE_PROFILE=ON`), `MinSizeRel`,
+C++20, streaming off, no disk cache, default queue sizes. The flags are about 1.4 kB of JSON each (a ten-key whitelist,
+a segment rollout, a default rule, a configuration string).
+
+| Flags | JSON served | Resident, before the SDK | Resident, ready | Peak | Resident, after 5 rounds of evaluations | Threads |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | 133 kB | 8.1 MB | 13.0 MB | 13.0 MB | 13.1 MB | 5 |
+| 1,000 | 1.3 MB | 8.1 MB | 29.7 MB | 30.8 MB | 31.4 MB | 5 |
+| 5,000 | 6.6 MB | 8.1 MB | 104.4 MB | 110.9 MB | 116.7 MB | 5 |
+
+What this shows:
+
+- Memory grows linearly with the flag count, at about 20 kB per flag at its peak. **That figure is mostly memory the
+  allocator keeps after parsing, not what the SDK holds; see "Where the memory goes" below.**
+- Evaluating adds memory because impressions are queued (about 12 MB after 25,000 evaluations at 5,000 flags).
+  The queue is bounded by `Config` (10,000 impressions by default), so this stops growing.
+- Memory is not given back to the system after `Destroy()` (glibc keeps the heap), so a process that creates and
+  destroys factories will not shrink.
+- The SDK uses five threads once running and one after `Destroy()`.
+
+### Where the memory goes (5 November 2026)
+
+`tools/footprint/probe.cpp` now also prints glibc's live bytes and the resident size after `malloc_trim(0)`. Same
+machine, build and fake service as above.
+
+| Flags | Resident, ready | Live heap, ready | Resident after `malloc_trim` | Peak |
+| --- | --- | --- | --- | --- |
+| 1,000 | 29.7 MB | 3.8 MB | 14.8 MB | 30.8 MB |
+| 5,000 | 104.4 MB | 17.7 MB | 29.2 MB | 110.8 MB |
+
+- **What the SDK holds once synced is small:** about 3.5 kB per flag live (about 2.6 times the flag's JSON), or about
+  4.2 kB per flag resident once the allocator hands freed memory back. At 5,000 flags that is 17.7 MB live.
+- **The rest is a peak while the first sync parses the response, and glibc keeps it afterwards.** Parsing the 7.0 MB
+  response into a JSON tree on its own costs about 47 MB (6.7 times the text; measured separately with
+  `nlohmann::json::parse`), on top of the body held in memory. The remaining part of the roughly 100 MB peak was not
+  broken down.
+- **Resident stays high after the sync** (104 MB at 5,000 flags) until `malloc_trim` runs; the SDK does not call it.
+- **Under a memory limit the peak is what matters.** The probe ran in a container with a cgroup limit, the fake
+  service in another container so its memory does not count (exit 137 is the kernel's OOM kill):
+
+  | Flags | Limit | Result |
+  | --- | --- | --- |
+  | 5,000 | 128 MB | completes |
+  | 5,000 | 96 MB | **killed** |
+  | 5,000 | 64 MB | **killed** |
+  | 1,000 | 48 MB | completes |
+  | 1,000 | 32 MB | completes (peak 30.7 MB) |
+  | 1,000 | 24 MB | **killed** |
+
+  A kill is SIGKILL: the SDK cannot catch it and the host application dies with it. On Linux an allocation that does
+  not fit usually ends this way, not as `std::bad_alloc`, so "behaviour when allocation fails" is mostly this case. The
+  steady state would fit in a smaller limit; the first sync is what does not. Tracked as question 4 in
+  `docs/open-questions.md`.
+- The default `Config::device_max_response_bytes` is 8 MB, so a 5,000-flag response of 7.0 MB is close to the cap. What
+  a larger response does was not tested here.
+
+Caveats: synthetic flags, glibc on arm64 only, one response (the fake service does not page), and Docker's
+`OOMKilled` flag is sticky between runs, so the exit code was used.
+
+What it does not show: the flags are synthetic, so real flags may cost more or less; the host process's own memory is
+not included beyond the 8 MB baseline; there was no memory limit, so behaviour at a limit (what happens when an
+allocation fails) is untested; and nothing ran on a device or under RDK/EntOS libraries.
+
+## Live service check (staging, 5 November 2026)
+
+`tools/live_check` is a small program that links the SDK like an application and talks to the real staging service
+(`*.split-stage.io`) with a client-side key read from a protected file. Run on macOS arm64 (Apple clang, Release,
+device profile), so it says nothing about Linux, a device or GCC. The staging environment had 19 flags.
+
+| Check | Result |
+| --- | --- |
+| Ready (flags and memberships) | About 1.4 to 2.0 s from a cold start. |
+| Same 19 flags, one device key, against the official JavaScript browser SDK (`@splitsoftware/splitio-browserjs`) | 19 of 19 treatments identical. |
+| 30 device keys x 19 flags (570 evaluations) against the same JavaScript SDK | 570 of 570 identical. The percentage rollouts and the three-way split came out mixed across keys (for example `rsdk_rollout` on for 10 of 30), so bucketing agrees. |
+| Streaming connects | The SDK reached streaming mode about 3 s after ready and stayed there. |
+| Flag change over streaming | Killing and restoring `experiment-pendulum` in Staging-onboarding: the SDK fired `kSdkUpdate` for the flag and the treatment changed `on` to `off` and back to `on`, each seen within the few seconds between the change and my next look; the treatment changed 0.1 to 0.2 s after the update event (the watcher checks every 200 ms). End-to-end latency from the change was not measured. |
+| Flag change over polling (streaming off, 5 s period) | Same kill and restore: both changes were seen. |
+| Membership change over streaming | Adding the device key to segment `rsdk_beta_users`: `kSdkUpdate` for the segment, and `rsdk_segment` changed `off` to `on` within about 10 s. The removal was not watched long enough to see the SDK react (the service itself took 10 to 20 s to drop the key from `/memberships`). |
+| Segment rule, positive side | Keys `seg-1` and `seg-2` (members) evaluate `on` with label "in segment rsdk_beta_users" on both SDKs; non-members `off`. |
+| `Track` plus `Flush` | Both returned success. The event and impressions have **not** been confirmed in the staging UI yet. |
+| Wrong SDK key | The service answered 400 (flags) and 401 (events). The SDK never became ready, evaluated to `control`, nothing threw, and it returned within the limit. |
+| Service unreachable | `BlockUntilReady` threw `kTimeout`, evaluation answered `control` in under 200 ms, nothing else threw. |
+| Empty SDK key or device key | `TryCreate` returned an error value. |
+
+The first comparison used keys with no attributes, so the flags that depend on attributes, semver, a whitelist or a
+rule-based segment (`rsdk_attr`, `rsdk_attr_misc`, `rsdk_semver`, `rsdk_whitelist`, `rsdk_rbs`) were "off" for every
+key. A second comparison read those flags' rules from the service and chose inputs that should and should not match
+(`live_check rules`: 28 attribute cases and a whitelist check, run for two device keys, against the same JavaScript SDK):
+
+| Rule | Cases | Result |
+| --- | --- | --- |
+| Whitelist (device key `mayank` on, another key off) | 2 | Identical, and as expected. |
+| Attribute in a list (`plan`), text compare | 4 | Identical, including `Premium` (case-sensitive, off). |
+| Number (`age >= 18`) | 5 | Identical (before 6 Nov: 4, the decimal value differed). |
+| Boolean (`paying`), including the text `"true"` | 3 | Identical. |
+| Date (`signup >= 2026-01-01`) | 2 | Identical (before 6 Nov: 1, the millisecond value differed). |
+| Set (`roles` contains any of admin, ops) | 3 | Identical. |
+| Semver (`app_version >= 2.1.0`), incl. `2.10.0`, `3.0.0-beta`, `2.1.0-rc1`, `not-a-version` | 6 | Identical. |
+| Rule-based segment (`country` in FR, DE) | 5 | Identical, including lower case `fr` (off). |
+
+The first run found two differences from the browser SDK. The matcher engine had followed the server SDKs: a
+decimal attribute never matched a numeric rule, and a date attribute was read as seconds. On 6 November 2026 the
+client-side SDK was changed to follow the browser SDK (see `docs/client-side-parity.md`, "Attribute rules"). The
+server-side SDK is unchanged. Rerun on macOS against staging after the change: all 28 cases and the whitelist check are
+identical to the JavaScript SDK, with no differences.
+
+### Attribute rules for the client-side SDK (6 November 2026)
+
+| Check | Result |
+| --- | --- |
+| New unit tests (`tests/core_attribute_rules_test.cpp`, 8 tests) | 5 failed before the change (browser rules); all pass after. The server-rule tests passed before and after. |
+| Flavor test and device end-to-end test (`runtime_flavor_test`, `runtime_device_test`) | Pass. The device test evaluates decimal and millisecond date attributes through a real `ClientSideFactory` against the mock service. |
+| macOS Debug, full suite | 288 tests, 0 failed. `split_conformance` passed (the server rules are unchanged). |
+| Linux Release (GCC 11.4), ctest | 3 of 3 passed, including conformance. |
+| Linux ASan + UBSan + LSan (GCC 11.4) | `split_tests` 302 tests, 0 failed, 6 skipped, with the new test file listed last. See the finding "the ASan fork test hangs on GCC 11, not because of test order". |
+| Live `rules` against staging (macOS) | 28 cases and the whitelist check, all identical to the JavaScript SDK. |
+
+Not run after this change: TSan, the Linux live run, and the persistent-cache path against a real cache file (the
+cache is parsed with the same options as the network path, which the code shows but no test exercises).
+
+Impressions were off for the JavaScript run, so nothing compares impression contents.
+
+Changes I made to the staging data (project `onboarding`, environment `Staging-onboarding`, through the `harness-qa0`
+tools), all reverted: I killed and restored the flag `experiment-pendulum` four times, and added and removed the key
+`cpp-live-check-1` in the segment `rsdk_beta_users` twice. The segment holds its original members (`seg-1`, `seg-2`)
+and the flag is not killed.
+
+A mistake worth recording: my first streaming timing runs showed no updates, and I almost concluded the service does
+not push to client-side streams. The cause was my test harness: background processes started from the same shell
+call were killed when the call returned. A raw capture of the stream, kept alive properly, showed the service sends
+`SPLIT_KILL`, `SPLIT_UPDATE` and membership messages, and the SDK handles them.
+
+Two things seen in the logs, fixed afterwards (6 November 2026):
+
+- Destroying the factory while the streaming auth request was in flight logged two ERROR lines ("Exception raised
+  while authenticating", "error performing sse auth request"). That was the SDK aborting its own request. It is now
+  quiet. Test: `runtime_delivery_test` (destroy during auth logs no error). The test failed before the fix.
+- With a rejected key, the flush on destroy retried the 401 about five times in four seconds. A 401 or 403 now stops
+  the retry loop for the rest of that flush. Test: `runtime_delivery_test` (rejected key is posted once, not
+  retried; it was eight posts before the fix).
+- Verification: macOS Debug full suite (278 tests) passed. Linux Release and ASan builds (GCC, `split-fork-dbg`)
+  passed with conformance. Not rerun: TSan.
+
+### Linux live run (6 November 2026)
+
+Same `live_check` program, built with GCC 11.4 in the device profile (MinSizeRel, Ubuntu 22.04 container on an arm64
+host, so not a device), run against staging with the fixes above. The key was copied in for the run and deleted.
+
+| Mode | Result |
+|---|---|
+| `discover` | Ready in 1.6 s, 19 flags, evaluations as on macOS. |
+| `rules` | (Before the attribute-rules change.) Same two differences from the browser SDK as on macOS (decimal attribute, date attribute); everything else matched. Not rerun on Linux after the change. |
+| `track` | Ready, event queued, streaming up, `Flush` delivered everything. |
+| `negative` | Empty keys give error values; a bad key never becomes ready and returns within 20 s; an unreachable service gives `control` instantly and the wait times out with `kTimeout`. With the rejected key the impressions post was sent once (it was about five times before the fix). |
+
+Two small things seen in this run, not fixed:
+
+- On destroy, the last request (usage stats) can be cut off by the flush deadline and logs
+  "Error posting runtime stats: ... Callback aborted" at ERROR. It is the same kind of noise as the auth line fixed
+  above. Staging answered each request in 1 to 2 seconds, so a destroy took about five seconds, which is the whole
+  `flush_timeout`.
+- With a rejected key the destroy warning says "timed out" although the flush stopped early because of the 401.
+  The wording is misleading, the behaviour is right.
+
+## Not covered yet
+
+- x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
+- The Redis build.
+- Soak runs over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
+- Fuzzing the parsers. Behaviour when memory runs out is an OOM kill, see the memory section.
+
+## Host safety tests
+
+`tests/host_safety_test.cpp` checks that the application is never hurt by the SDK (localhost mode, no network):
+hostile keys, flag names, attributes and properties (empty, NUL bytes, invalid UTF-8, 1 MB strings, NaN and
+infinity, 20,000-name lists) never throw out of any evaluation or track call; every public method is safe after
+`Destroy()`; a throwing impression listener, event handler and logger do not escape or stop the SDK; `Destroy()`
+returns within 5 s while eight threads evaluate, and when eight threads call it at once.
+
+The same checks run against `client_side::SplitFactory` and its client (loopback mock service): hostile input to every treatment and
+track call (never throws, and the client still evaluates correctly afterwards), every method after `Destroy()`,
+throwing impression listener, event handler and logger, `Destroy()` within 5 s while eight threads evaluate, track and
+flush, and a service that refuses every connection (evaluation returns control, `IsReady()` stays false,
+`WaitUntilReady` returns false, only `BlockUntilReady` throws, `Destroy()` returns promptly).
+
+Not covered by these tests: a server that hangs mid-response (covered separately in `tests/runtime_outage_test.cpp`),
+`std::bad_alloc` (see the memory section: on Linux this is usually an OOM kill), and the constructors and
+`BlockUntilReady`, which throw `SdkError` by design (`TryCreate` is the non-throwing way to create).
+
+The macOS AddressSanitizer binary hangs inside ASan's own startup on this host (before any SDK code runs), so
+sanitizer results come from the Linux containers only.

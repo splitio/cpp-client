@@ -4,6 +4,8 @@ out/
 cmake-build-*/
 .cache/
 compile_commands.json
+/core
+core.[0-9]*
 
 .DS_Store
 *.user

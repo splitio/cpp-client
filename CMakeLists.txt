@@ -149,6 +149,7 @@ split_configure_target(split_sdk)
 if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
+include(cmake/shared-isolation.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
@@ -239,6 +240,14 @@ else()
     message(WARNING "Conformance suite not found at ${SPLIT_CONFORMANCE_DIR}; the conformance test is not registered. "
                     "Set SPLIT_CONFORMANCE_DIR to rust-client/conformance.")
 endif()
+if(SPLIT_SANITIZER STREQUAL "address" OR SPLIT_SANITIZER STREQUAL "undefined")
+    add_executable(split_ubsan_failure_probe tests/ubsan_failure_probe.cpp)
+    split_configure_target(split_ubsan_failure_probe)
+    add_test(NAME split_ubsan_failure COMMAND ${CMAKE_COMMAND}
+        -DPROBE=$<TARGET_FILE:split_ubsan_failure_probe>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/expect-ubsan-failure.cmake)
+    list(APPEND SPLIT_TESTS split_ubsan_failure)
+endif()
 # ThreadSanitizer kills a process that starts a thread after a multi-threaded fork, but creating a
 # new factory in the child is the supported way to use the SDK after fork() (README, "Forking"), and
 # the fork tests check exactly that. Let them run; TSan's reports in such a child are less reliable.
@@ -262,12 +271,97 @@ endif()  # SPLIT_BUILD_TESTS
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
+set(SPLIT_PACKAGE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
+get_target_property(SPLIT_SDK_TYPE split_sdk TYPE)
+if(SPLIT_SDK_TYPE STREQUAL "SHARED_LIBRARY")
+    set(SPLIT_SDK_SHARED TRUE)
+else()
+    set(SPLIT_SDK_SHARED FALSE)
+endif()
+
 install(TARGETS split_sdk
     EXPORT split-sdk-targets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+# The fetched static dependencies go in a directory of their own so they cannot shadow a system copy.
+if(NOT SPLIT_SDK_SHARED AND SPLIT_BUNDLED_TARGETS)
+    install(TARGETS ${SPLIT_BUNDLED_TARGETS}
+        EXPORT split-sdk-targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk)
+endif()
+
+# A header whose implementation is not built is not installed.
+set(SPLIT_HEADER_EXCLUDES "")
+if(NOT SPLIT_CONFIGS)
+    list(APPEND SPLIT_HEADER_EXCLUDES PATTERN configs.hpp EXCLUDE)
+endif()
+
+# The OpenFeature provider is the optional package component "openfeature" (split::openfeature).
+# It can only be installed when Abseil is an installed package or installs itself.
+set(SPLIT_INSTALL_OPENFEATURE FALSE)
+option(SPLIT_REQUIRE_OPENFEATURE_INSTALL "Fail configuration unless the OpenFeature provider is built and installable" OFF)
+if(SPLIT_OPENFEATURE)
+    if(absl_FOUND OR ABSL_ENABLE_INSTALL)
+        set(SPLIT_INSTALL_OPENFEATURE TRUE)
+    else()
+        message(STATUS "split: the OpenFeature provider is not installed: Abseil was fetched without install rules")
+    endif()
+endif()
+if(SPLIT_REQUIRE_OPENFEATURE_INSTALL AND NOT SPLIT_INSTALL_OPENFEATURE)
+    message(FATAL_ERROR "SPLIT_REQUIRE_OPENFEATURE_INSTALL is ON, but the OpenFeature provider cannot be installed. "
+                        "Set SPLIT_OPENFEATURE=ON and provide an installed Abseil (find_package(absl CONFIG)).")
+endif()
+if(SPLIT_INSTALL_OPENFEATURE)
+    set_target_properties(split_openfeature PROPERTIES EXPORT_NAME openfeature)
+    set_target_properties(openfeature_cpp PROPERTIES EXPORT_NAME openfeature_cpp_sdk)
+    target_include_directories(split_openfeature PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    target_include_directories(openfeature_cpp SYSTEM PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    install(TARGETS split_openfeature
+        EXPORT split-sdk-openfeature-targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS openfeature_cpp
+        EXPORT split-sdk-openfeature-targets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk)
+    install(DIRECTORY ${openfeature_cpp_sdk_SOURCE_DIR}/openfeature/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/openfeature
+        FILES_MATCHING PATTERN "*.h")
+    install(EXPORT split-sdk-openfeature-targets
+        FILE split-sdk-openfeature-targets.cmake
+        NAMESPACE split::
+        DESTINATION ${SPLIT_PACKAGE_DIR})
+    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} ${SPLIT_HEADER_EXCLUDES})
+    split_bundled_notice(openfeature-cpp-sdk 0.1.4 ${openfeature_cpp_sdk_SOURCE_DIR}/LICENSE)
+    split_system_notice(Abseil "${absl_VERSION}, installed copy, linked by split::openfeature")
+else()
+    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN openfeature.hpp EXCLUDE
+            ${SPLIT_HEADER_EXCLUDES})
+endif()
+
+# The SDK's approved licence is separate from its third-party notices.
+install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk)
+
+# Third-party notices, in share/doc/split-sdk/third-party. This is not the SDK's own licence.
+set(SPLIT_NOTICE_DIR ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/third-party)
+get_property(SPLIT_NOTICE_NAMES GLOBAL PROPERTY SPLIT_NOTICE_NAMES)
+get_property(_split_notice_lines GLOBAL PROPERTY SPLIT_NOTICE_LINES)
+foreach(name IN LISTS SPLIT_NOTICE_NAMES)
+    get_property(_split_files GLOBAL PROPERTY SPLIT_NOTICE_FILES_${name})
+    foreach(file IN LISTS _split_files)
+        if(NOT EXISTS ${file})
+            message(FATAL_ERROR "split: licence file ${file} of ${name} not found")
+        endif()
+    endforeach()
+    install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name})
+endforeach()
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt
+    "Third-party software in this build of the Harness FME C++ SDK.\n"
+    "Bundled components ship their upstream licence files unchanged in the directory named after them.\n"
+    "Components used from the system are listed only; their notices come with the copy you install.\n\n"
+    "${_split_notice_lines}")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR})
 install(EXPORT split-sdk-targets
     FILE split-sdk-targets.cmake
     NAMESPACE split::
@@ -285,3 +379,25 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config.cmake
     ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config-version.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
+
+# Installs into SPLIT_PACKAGE_TEST_PREFIX and builds examples/offline against it with find_package.
+set(SPLIT_PACKAGE_TEST_PREFIX "" CACHE PATH
+    "Install prefix for the split_package test; empty leaves the test unregistered")
+if(SPLIT_PACKAGE_TEST_PREFIX)
+    string(REPLACE ";" "$<SEMICOLON>" _split_prefix_path "${CMAKE_PREFIX_PATH}")
+    string(REPLACE ";" "," _split_notice_names "${SPLIT_NOTICE_NAMES}")
+    add_test(NAME split_package COMMAND ${CMAKE_COMMAND}
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DPREFIX=${SPLIT_PACKAGE_TEST_PREFIX}
+        -DSAMPLE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/examples/offline
+        -DWORK_DIR=${CMAKE_BINARY_DIR}/package-test
+        -DCONFIG=$<CONFIG>
+        "-DGENERATOR=${CMAKE_GENERATOR}"
+        -DOPENFEATURE=${SPLIT_INSTALL_OPENFEATURE}
+        -DPROJECT_LICENSE=${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/LICENSE
+        -DPROJECT_LICENSE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
+        "-DNOTICES=${_split_notice_names}"
+        -DNOTICE_DIR=${SPLIT_NOTICE_DIR}
+        "-DEXTRA_PREFIX_PATH=${_split_prefix_path}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package-test.cmake)
+endif()

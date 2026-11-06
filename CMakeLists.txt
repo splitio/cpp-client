@@ -67,8 +67,10 @@ include(cmake/dependencies.cmake)
 
 add_library(split_sdk
     src/version.cpp
+    src/core/fallback.cpp
     src/core/hash.cpp
     src/core/int128.cpp
+    src/core/json.cpp
     src/core/pycompat.cpp
     src/core/regex.cpp
     src/core/semver.cpp
@@ -103,6 +105,7 @@ if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
     tests/main.cpp
     tests/version_test.cpp
+    tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
     tests/core_pycompat_test.cpp
     tests/core_regex_test.cpp

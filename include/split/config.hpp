@@ -1,0 +1,173 @@
+#ifndef SPLIT_CONFIG_HPP_
+#define SPLIT_CONFIG_HPP_
+
+#include <chrono>
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "split/storage.hpp"
+#include "split/types.hpp"
+
+namespace split {
+
+// Factory configuration. Defaults follow the Python SDK's `client/config.py`. Build one with
+// `Config{}` and change the fields you need.
+
+// How much of the impression stream is sent to Harness. kOptimized skips repeats of the same
+// key, flag and treatment within the current hour and sends their counts. kDebug sends every
+// impression. kNone sends no impressions, only counts and unique keys.
+enum class ImpressionsMode { kOptimized, kDebug, kNone };
+
+// A treatment, and optionally its configuration, to serve in place of control.
+struct FallbackTreatment {
+    std::string treatment;
+    std::optional<std::string> config;
+};
+
+// Treatments returned instead of control, globally or per flag (`fallbackTreatments`).
+struct FallbackTreatments {
+    std::optional<FallbackTreatment> global;
+    std::map<std::string, FallbackTreatment> by_flag;
+};
+
+// Split service URLs. `FromSplitProxy` points every service at one Split Proxy.
+struct ServiceUrls {
+    std::string sdk = "https://sdk.split.io/api";
+    std::string events = "https://events.split.io/api";
+    std::string auth = "https://auth.split.io/api";
+    std::string telemetry = "https://telemetry.split.io/api";
+    std::string streaming = "https://streaming.split.io";
+
+    static ServiceUrls FromSplitProxy(const std::string& base);
+};
+
+// HTTP proxy (`proxyUrl`). Without one, libcurl honours HTTP_PROXY, HTTPS_PROXY and NO_PROXY.
+// The URL must start with http:// or https://; otherwise the factory constructor throws
+// SdkError (kStart) instead of ignoring the proxy.
+struct ProxyConfig {
+    std::string url;
+    std::optional<std::pair<std::string, std::string>> basic_auth;
+    // Called for every request; returns a bearer token. Takes precedence over basic auth.
+    std::function<std::string()> bearer_token;
+};
+
+// Custom TLS trust, client certificate and public-key pinning for every HTTPS request.
+struct TlsConfig {
+    // Trusted CA certificates (PEM). Replaces libcurl's default bundle. Needs libcurl 7.77.
+    std::optional<std::string> ca_pem;
+    // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
+    std::optional<std::string> client_identity_pem;
+    // Public-key pins by host, each in libcurl syntax `sha256//<base64 SHA-256 of the SPKI>`.
+    // A host matches exactly, or `*.example.com` matches one subdomain label. A connection to a
+    // pinned host that presents a key matching no pin fails. Keep a spare pin for rotation. Not
+    // every libcurl TLS backend supports pinning; an unsupported one fails the request with a
+    // configuration error instead of silently skipping the pin.
+    std::map<std::string, std::vector<std::string>> pinned_public_keys;
+};
+
+struct Config {
+    using Millis = std::chrono::milliseconds;
+
+    // HTTP connect and read timeout (`connectionTimeout`). Left at the default, requests get
+    // 5 s, as the Rust SDK does for cold connections.
+    Millis connection_timeout{1500};
+    // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
+    bool streaming_enabled = true;
+    // Flag polling period (`featuresRefreshRate`). Also the localhost refresh period. Unset picks
+    // 30 s for a ServerSideFactory and for localhost, and 60 s for a ClientSideFactory.
+    std::optional<Millis> features_refresh_rate;
+    // Segment polling period (`segmentsRefreshRate`); for a ClientSideFactory, the membership
+    // polling period. Unset picks the same defaults as `features_refresh_rate`.
+    std::optional<Millis> segments_refresh_rate;
+    // Usage statistics period (`metricsRefreshRate`, minimum 60 s).
+    Millis metrics_refresh_rate{3'600'000};
+    // Impressions delivery period. Unset picks 60 s in Debug mode and 300 s otherwise; the
+    // minimums are 1 s and 60 s.
+    std::optional<Millis> impressions_refresh_rate;
+    std::size_t impressions_bulk_size = 5000;
+    // Impressions kept for delivery, and for the impression listener, before new ones are
+    // dropped. 0 is invalid: it is logged and replaced by the default.
+    std::size_t impressions_queue_size = 10000;
+    // Events delivery period (`eventsPushRate`).
+    Millis events_push_rate{10'000};
+    // When non-zero and shorter than events_push_rate, the first events push happens after this
+    // long, so events from a short-lived session are not left waiting for a full period
+    // (`eventsFirstPushWindow`; Harness client SDKs use 10 s).
+    Millis events_first_push_window{0};
+    std::size_t events_bulk_size = 5000;
+    // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and
+    // replaced by the default.
+    std::size_t events_queue_size = 10000;
+    bool labels_enabled = true;
+    // When false, machine name and IP are neither sent nor put in impressions (`IPAddressesEnabled`).
+    bool ip_addresses_enabled = true;
+    ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
+    ImpressionListener impression_listener;
+    std::optional<std::string> machine_name;
+    std::optional<std::string> machine_ip;
+    // Only synchronize flags in these sets (`flagSetsFilter`).
+    std::optional<std::vector<std::string>> flag_sets_filter;
+    FallbackTreatments fallback_treatments;
+    ServiceUrls urls;
+    std::optional<ProxyConfig> proxy;
+    TlsConfig tls;
+    // Extra request headers. Headers the SDK sets itself are never overridden.
+    std::function<std::map<std::string, std::string>()> header_hook;
+    // When false, the SDK synchronizes once and never polls.
+    bool sync_enabled = true;
+    // Retry the initial synchronization in the background until it succeeds.
+    bool retry_enabled = true;
+    // How long `destroy` may spend flushing impressions, events and telemetry.
+    Millis flush_timeout{5000};
+    // Localhost definitions file (`splitFile`, `~/.split`) and segment directory
+    // (`segmentDirectory`, `~`). Empty means the defaults.
+    std::string split_file;
+    std::string segment_directory;
+    // Re-read localhost JSON definitions periodically (`localhostRefreshEnabled`).
+    bool localhost_refresh_enabled = false;
+    // Consumer mode over Redis, filled by the Split Synchronizer. Not used with the localhost key.
+    std::optional<RedisConfig> redis;
+    // Consumer mode over a user-supplied store (storageType: pluggable), with an optional key
+    // prefix (storagePrefix). Set either this or redis.
+    std::shared_ptr<StorageWrapper> storage_wrapper;
+    std::optional<std::string> storage_prefix;
+    // Cache Redis flag and traffic type reads (redisLocalCacheEnabled, redisLocalCacheTTL).
+    bool redis_local_cache_enabled = true;
+    Millis redis_local_cache_ttl{5000};
+    // Receives the SDK's log lines. Unset writes warnings and errors to stderr.
+    Logger logger;
+    // The options below apply to a ClientSideFactory only; a ServerSideFactory ignores them.
+    // Client-side mode: keep the synchronized definitions on disk so the next start can evaluate
+    // at once, from data that may be stale, while synchronization runs (the kSdkReadyFromCache
+    // event).
+    struct DeviceCacheConfig {
+        // Directory for the cache file. Created when missing. Must be private to the
+        // application: the file holds the targeting rules (never the SDK key, device key,
+        // impressions or events), and is written with owner-only permissions.
+        std::string directory;
+        // Cached data older than this is ignored. Default 10 days; values below 1 day count
+        // as 1 day (as in the Harness mobile SDKs).
+        std::chrono::hours expiration{240};
+        // Discard the cache at start, at most once per 24 hours.
+        bool clear_on_init = false;
+        // Prefix of the file name, to keep several factories in one directory apart.
+        std::string prefix;
+    };
+    std::optional<DeviceCacheConfig> device_cache;
+    // Initial consent for sending impressions and events. Standalone and device modes only; it
+    // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
+    // later with Factory::SetUserConsent.
+    UserConsent user_consent = UserConsent::kGranted;
+    // ClientSideFactory only: largest accepted HTTP response body, in bytes. 0 is invalid.
+    std::size_t device_max_response_bytes = 8 * 1024 * 1024;
+};
+
+}  // namespace split
+
+#endif

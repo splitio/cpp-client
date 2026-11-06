@@ -89,11 +89,13 @@ add_library(split_sdk
     src/runtime/api.cpp
     src/runtime/cache.cpp
     src/runtime/config.cpp
+    src/runtime/consumer.cpp
     src/runtime/delivery.cpp
     src/runtime/flavor.cpp
     src/runtime/http.cpp
     src/runtime/localhost.cpp
     src/runtime/net.cpp
+    src/runtime/pluggable.cpp
     src/runtime/push.cpp
     src/runtime/recorder.cpp
     src/runtime/runtime.cpp

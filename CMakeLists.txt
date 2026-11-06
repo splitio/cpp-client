@@ -85,7 +85,11 @@ add_library(split_sdk
     src/core/semver.cpp
     src/core/unicode.cpp
     src/core/unicode_tables.cpp
-    src/core/validation.cpp)
+    src/core/validation.cpp
+    src/runtime/cache.cpp
+    src/runtime/net.cpp
+    src/runtime/storage.cpp
+    src/runtime/telemetry.cpp)
 add_library(split::sdk ALIAS split_sdk)
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 

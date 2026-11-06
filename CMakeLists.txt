@@ -107,7 +107,9 @@ add_library(split_sdk
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
-    src/sdk/dispatcher.cpp)
+    src/sdk/config.cpp
+    src/sdk/dispatcher.cpp
+    src/sdk/inner.cpp)
 add_library(split::sdk ALIAS split_sdk)
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_HIREDIS_TARGET)

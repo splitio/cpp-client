@@ -68,6 +68,28 @@ SPLIT_TEST(localhost_malformed_files_raise_parse_error) {
     CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [unterminated\n"); }));
 }
 
+// Found by fuzzing: invalid UTF-8 in a YAML file made nlohmann's dump() throw a type_error, which is not a
+// ParseError and so escaped the parser.
+SPLIT_TEST(localhost_yaml_invalid_utf8_is_a_parse_error_or_replaced) {
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f:\n    config: \xff\n"); }));
+    bool escaped = false;
+    try {
+        const auto flags = split::core::ParseYamlDefinitions("- f:\n    treatment: on\n    config: [\xff]\n");
+        CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    } catch (...) {
+        escaped = true;
+    }
+    CHECK(!escaped);
+}
+
+// Found by fuzzing: a stray closer inside a flow sequence used to loop forever, growing the list until
+// the process ran out of memory.
+SPLIT_TEST(localhost_yaml_stray_closer_in_flow_sequence_is_rejected) {
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [}\n"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [\"a\", }\n"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("[a, b }]\n"); }));
+}
+
 SPLIT_TEST(localhost_store_segment_updates) {
     LocalhostStore store;
     CHECK(!store.SegmentChangeNumber("beta"));

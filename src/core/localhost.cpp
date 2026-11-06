@@ -492,9 +492,13 @@ private:
                 ++pos_;
                 return out;
             }
+            const std::size_t item_start = pos_;
             out.push_back(FlowValue());
             SkipFlowSpace();
             if (pos_ < text_.size() && text_[pos_] == ',') ++pos_;
+            // A stray `}` ends a plain scalar without being consumed; without this check the loop would
+            // never move and the list would grow until memory ran out.
+            if (pos_ == item_start) Fail("unexpected character in a flow sequence");
         }
     }
 
@@ -650,7 +654,8 @@ std::vector<Json> ParseYamlDefinitions(std::string_view text) {
             const auto treatment_node = data.find("treatment");
             const auto treatment = treatment_node == data.end() ? std::nullopt : YamlScalar(*treatment_node);
             if (!treatment) {
-                throw ParseError("no treatment for [" + entries[i].name + "] keys " + data.dump());
+                throw ParseError("no treatment for [" + entries[i].name + "] keys " +
+                                 data.dump(-1, ' ', false, Json::error_handler_t::replace));
             }
             const auto keys = data.find("keys");
             if (keys != data.end() && !keys->is_null()) {
@@ -673,7 +678,7 @@ std::vector<Json> ParseYamlDefinitions(std::string_view text) {
                 else if (config->is_null())
                     configs[*treatment] = nullptr;
                 else
-                    configs[*treatment] = YamlToJsonText(*config).dump();
+                    configs[*treatment] = YamlToJsonText(*config).dump(-1, ' ', false, Json::error_handler_t::replace);
             }
         }
         for (auto& c : all_keys) whitelist.push_back(std::move(c));

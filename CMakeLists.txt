@@ -71,6 +71,7 @@ add_library(split_sdk
     src/core/evaluator.cpp
     src/core/fallback.cpp
     src/core/hash.cpp
+    src/core/input.cpp
     src/core/int128.cpp
     src/core/json.cpp
     src/core/matcher.cpp
@@ -79,7 +80,8 @@ add_library(split_sdk
     src/core/regex.cpp
     src/core/semver.cpp
     src/core/unicode.cpp
-    src/core/unicode_tables.cpp)
+    src/core/unicode_tables.cpp
+    src/core/validation.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
 # "cpp_mt-<version>" from it (see include/split/version.hpp).
@@ -120,6 +122,7 @@ add_executable(split_tests
     tests/core_pycompat_test.cpp
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
+    tests/core_validation_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)

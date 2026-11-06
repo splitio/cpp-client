@@ -1,0 +1,220 @@
+#include "core/evaluator.hpp"
+
+#include <algorithm>
+
+#include "core/hash.hpp"
+#include "core/labels.hpp"
+
+namespace split::core {
+
+namespace {
+
+// Internal failure that turns into the "exception" label, like an exception in Python.
+struct Fault {};
+
+const std::string& ControlString() {
+    static const std::string control(labels::kControl);
+    return control;
+}
+
+bool Contains(const std::vector<std::string>& list, const std::string& value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+}
+
+}  // namespace
+
+struct LocalEvaluator::Ctx {
+    const EvaluationData& data;
+    std::string_view key;
+    std::string_view bucketing;
+    const Json* attrs;
+    std::uint32_t depth;
+};
+
+const std::string& TreatmentForPartitions(std::string_view key, std::int64_t seed,
+                                          const std::vector<Partition>& partitions, HashAlgorithm algo) {
+    if (partitions.empty()) return ControlString();
+    if (partitions.size() == 1 && partitions[0].size == 100.0) return partitions[0].treatment;
+    const double b = static_cast<double>(Bucket(key, seed, algo));
+    double covered = 0.0;
+    for (const auto& p : partitions) {
+        covered += p.size;
+        if (covered >= b) return p.treatment;
+    }
+    return ControlString();
+}
+
+EvaluationResult Evaluator::ControlResult(std::string_view flag, std::optional<std::string> label,
+                                          EvaluationError error) const {
+    auto [treatment, config, resolved] = fallback().Resolve(flag, label);
+    EvaluationResult r;
+    r.treatment = std::move(treatment);
+    r.config = std::move(config);
+    r.label = std::move(resolved);
+    r.error = error;
+    return r;
+}
+
+EvaluationResult LocalEvaluator::Evaluate(const EvaluationData& data, std::string_view key,
+                                          std::optional<std::string_view> bucketing_key, std::string_view flag,
+                                          const Json* attributes) const noexcept {
+    try {
+        try {
+            return Eval(data, key, bucketing_key, flag, attributes, 0);
+        } catch (...) {
+            return ControlResult(flag, std::string(labels::kException), EvaluationError::kException);
+        }
+    } catch (...) {
+        EvaluationResult r;
+        r.treatment = labels::kControl;
+        r.label = labels::kException;
+        r.error = EvaluationError::kException;
+        return r;
+    }
+}
+
+EvaluationResult LocalEvaluator::Eval(const EvaluationData& data, std::string_view key,
+                                      std::optional<std::string_view> bucketing, std::string_view name,
+                                      const Json* attrs, std::uint32_t depth) const {
+    if (depth > kMaxDepth) throw Fault{};
+    const Flag* flag = data.flag(name);
+    if (flag == nullptr) {
+        return ControlResult(name, std::string(labels::kSplitNotFound), EvaluationError::kFlagNotFound);
+    }
+    std::optional<std::string> label = std::string();
+    const std::string* treatment = &ControlString();
+    if (flag->killed) {
+        label = labels::kKilled;
+        treatment = &flag->default_treatment;
+    } else {
+        for (const auto& pre : flag->prerequisites) {
+            const auto r = Eval(data, key, bucketing, pre.flag, attrs, depth + 1);
+            if (!Contains(pre.treatments, r.treatment)) {
+                label = labels::kPrerequisitesNotMet;
+                treatment = &flag->default_treatment;
+                break;
+            }
+        }
+        if (*treatment == labels::kControl) {
+            auto [t, l] = TreatmentForFlag(data, *flag, key, bucketing, attrs, depth);
+            treatment = t;
+            label = std::move(l);
+        }
+    }
+    EvaluationResult result;
+    result.treatment = *treatment;
+    result.label = std::move(label);
+    result.change_number = flag->change_number;
+    result.impressions_disabled = flag->impressions_disabled;
+    if (result.treatment == labels::kControl) {
+        auto [t, c, l] = fallback().Resolve(name, result.label);
+        result.treatment = std::move(t);
+        result.config = std::move(c);
+        result.label = std::move(l);
+    } else if (const auto* cfg = flag->ConfigFor(result.treatment)) {
+        result.config = *cfg;
+    }
+    return result;
+}
+
+std::pair<const std::string*, std::optional<std::string>> LocalEvaluator::TreatmentForFlag(
+    const EvaluationData& data, const Flag& flag, std::string_view key, std::optional<std::string_view> bucketing,
+    const Json* attrs, std::uint32_t depth) const {
+    const std::string_view b = bucketing.value_or(key);
+    const Ctx ctx{data, key, b, attrs, depth};
+    bool rollout = false;
+    for (const auto& condition : flag.conditions) {
+        if (!rollout && condition.condition_type == ConditionType::kRollout) {
+            if (flag.traffic_allocation < 100.0) {
+                if (!flag.traffic_allocation_seed) throw Fault{};
+                if (static_cast<double>(Bucket(b, *flag.traffic_allocation_seed, flag.algo)) >
+                    flag.traffic_allocation) {
+                    return {&flag.default_treatment, std::string(labels::kNotInSplit)};
+                }
+            }
+            rollout = true;
+        }
+        if (ConditionMatches(ctx, condition)) {
+            return {&TreatmentForPartitions(b, flag.seed, condition.partitions, flag.algo), condition.label};
+        }
+    }
+    return {&flag.default_treatment, std::string(labels::kNoConditionMatched)};
+}
+
+bool LocalEvaluator::ConditionMatches(const Ctx& ctx, const Condition& condition) const {
+    for (const auto& m : condition.matchers) {
+        if (!MatcherMatches(ctx, m)) return false;
+    }
+    return true;
+}
+
+bool LocalEvaluator::MatcherMatches(const Ctx& ctx, const Matcher& m) const {
+    std::optional<MatchValue> input;
+    if (!m.attribute) {
+        input = MatchValue::OfKey(ctx.key);
+    } else if (ctx.attrs != nullptr && ctx.attrs->is_object()) {
+        const auto it = ctx.attrs->find(*m.attribute);
+        if (it != ctx.attrs->end() && !it->is_null()) input = MatchValue::OfAttribute(*it);
+    }
+    bool matched = false;
+    if (std::holds_alternative<kind::AllKeys>(m.kind)) {
+        matched = true;
+    } else if (const auto* s = std::get_if<kind::InSegment>(&m.kind)) {
+        matched = input.has_value() && ctx.data.SegmentContains(s->segment, ctx.key);
+    } else if (const auto* s = std::get_if<kind::InLargeSegment>(&m.kind)) {
+        const bool contains_key = ctx.data.LargeSegmentContains(s->segment, ctx.key);
+        matched = input.has_value() && contains_key;
+    } else if (const auto* d = std::get_if<kind::Dependency>(&m.kind)) {
+        const auto r = Eval(ctx.data, ctx.key, ctx.bucketing, d->flag, ctx.attrs, ctx.depth + 1);
+        matched = Contains(d->treatments, r.treatment);
+    } else if (const auto* rbs = std::get_if<kind::InRuleBasedSegment>(&m.kind)) {
+        matched = in_rule_based_segment(ctx, rbs->segment, ctx.depth + 1);
+    } else if (input) {
+        const auto r = MatchInput(m.kind, *input);
+        if (!r) throw Fault{};
+        matched = *r;
+    }
+    return m.negate != matched;
+}
+
+// Python RuleBasedSegmentMatcher._match. A missing definition is an internal error there.
+bool LocalEvaluator::in_rule_based_segment(const Ctx& ctx, const std::string& name, std::uint32_t depth) const {
+    if (depth > kMaxDepth) throw Fault{};
+    const RuleBasedSegment* segment = ctx.data.rule_based_segment(name);
+    if (segment == nullptr) throw Fault{};
+    if (segment->excluded_keys.count(std::string(ctx.key)) > 0) return false;
+    if (ExcludedBySegments(ctx, segment->excluded_segments, depth)) return false;
+    return AnyConditionMatches(ctx, segment->conditions, depth);
+}
+
+bool LocalEvaluator::AnyConditionMatches(const Ctx& ctx, const std::vector<Condition>& conditions,
+                                         std::uint32_t depth) const {
+    const Ctx inner{ctx.data, ctx.key, ctx.bucketing, ctx.attrs, depth};
+    for (const auto& c : conditions) {
+        if (ConditionMatches(inner, c)) return true;
+    }
+    return false;
+}
+
+// Python RuleBasedSegmentMatcher._match_dep_rb_segments, including its early false when the
+// key is excluded from a nested rule-based segment.
+bool LocalEvaluator::ExcludedBySegments(const Ctx& ctx, const std::vector<ExcludedSegment>& excluded,
+                                        std::uint32_t depth) const {
+    if (depth > kMaxDepth) throw Fault{};
+    for (const auto& segment : excluded) {
+        if (segment.kind == ExcludedSegmentType::kStandard) {
+            if (ctx.data.SegmentContains(segment.name, ctx.key)) return true;
+            continue;
+        }
+        const RuleBasedSegment* nested = ctx.data.rule_based_segment(segment.name);
+        if (nested == nullptr) throw Fault{};
+        if (nested->excluded_keys.count(std::string(ctx.key)) > 0) return false;
+        if (ExcludedBySegments(ctx, nested->excluded_segments, depth + 1) ||
+            AnyConditionMatches(ctx, nested->conditions, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace split::core

@@ -69,6 +69,7 @@ add_library(split_sdk
     src/version.cpp
     src/core/client.cpp
     src/core/evaluator.cpp
+    src/core/events.cpp
     src/core/fallback.cpp
     src/core/hash.cpp
     src/core/impressions.cpp
@@ -78,6 +79,7 @@ add_library(split_sdk
     src/core/localhost.cpp
     src/core/matcher.cpp
     src/core/model.cpp
+    src/core/push.cpp
     src/core/pycompat.cpp
     src/core/regex.cpp
     src/core/semver.cpp
@@ -119,6 +121,7 @@ add_executable(split_tests
     tests/core_impressions_test.cpp
     tests/core_localhost_test.cpp
     tests/core_pycompat_test.cpp
+    tests/core_push_test.cpp
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp

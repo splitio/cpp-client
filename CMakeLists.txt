@@ -164,11 +164,13 @@ add_executable(split_tests
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
+    tests/host_safety_test.cpp
     tests/mock_server.cpp
     tests/runtime_consumer_test.cpp
     tests/runtime_delivery_test.cpp
     tests/runtime_device_test.cpp
     tests/runtime_device_push_test.cpp
+    tests/runtime_outage_test.cpp
     tests/runtime_http_test.cpp
     tests/runtime_push_test.cpp
     tests/runtime_flavor_test.cpp

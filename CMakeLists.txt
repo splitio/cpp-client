@@ -164,6 +164,8 @@ add_executable(split_tests
     tests/mock_server.cpp
     tests/runtime_consumer_test.cpp
     tests/runtime_delivery_test.cpp
+    tests/runtime_device_test.cpp
+    tests/runtime_device_push_test.cpp
     tests/runtime_http_test.cpp
     tests/runtime_push_test.cpp
     tests/runtime_flavor_test.cpp

@@ -27,7 +27,7 @@ docker run --rm --security-opt seccomp=unconfined --platform "linux/$(docker ver
         -DSPLIT_SANITIZER=address -DSPLIT_BUILD_TESTS=OFF >/dev/null
     cmake --build /build
     status=0
-    for target in api_parsers push definitions matchers; do
+    for target in api_parsers push definitions matchers evaluator cache; do
         mkdir -p /out/corpus/\$target /out/findings/\$target
         echo \"=== fuzz_\$target for $SECONDS_PER_TARGET s\"
         /build/fuzz_\$target -max_total_time=$SECONDS_PER_TARGET -timeout=10 -rss_limit_mb=2048 \

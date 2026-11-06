@@ -86,7 +86,11 @@ add_library(split_sdk
     src/core/semver.cpp
     src/core/unicode.cpp
     src/core/unicode_tables.cpp
-    src/core/validation.cpp)
+    src/core/validation.cpp
+    src/runtime/cache.cpp
+    src/runtime/net.cpp
+    src/runtime/storage.cpp
+    src/runtime/telemetry.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
 # "cpp_mt-<version>" from it (see include/split/version.hpp).

@@ -11,7 +11,7 @@ if(NOT SPLIT_FUZZ)
     return()
 endif()
 
-foreach(target IN ITEMS api_parsers push definitions matchers evaluator cache)
+foreach(target IN ITEMS api_parsers push definitions matchers evaluator cache http)
     add_executable(fuzz_${target} tests/fuzz/fuzz_${target}.cpp)
     target_include_directories(fuzz_${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_link_libraries(fuzz_${target} PRIVATE split_sdk)

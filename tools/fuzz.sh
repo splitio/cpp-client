@@ -3,7 +3,7 @@
 # time, starting from the seed corpus in tests/fuzz/corpus. The repository is mounted read-only; the
 # findings (crash-*, timeout-*, oom-*) and the grown corpus are written to OUT_DIR on the host.
 #
-#   tools/fuzz.sh [SECONDS_PER_TARGET [OUT_DIR [IMAGE]]]
+#   [TARGETS="http cache"] tools/fuzz.sh [SECONDS_PER_TARGET [OUT_DIR [IMAGE]]]
 #
 # Defaults: 300 seconds, $HOME/.cache/split-fuzz, ubuntu:24.04. Exits 1 when any target found something.
 set -euo pipefail
@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
 SECONDS_PER_TARGET="${1:-300}"
 OUT="${2:-$HOME/.cache/split-fuzz}"
 IMAGE="${3:-ubuntu:24.04}"
+TARGETS="${TARGETS:-api_parsers push definitions matchers evaluator cache http}"
 mkdir -p "$OUT"
 
 docker run --rm --security-opt seccomp=unconfined --platform "linux/$(docker version --format '{{.Server.Arch}}')" \
@@ -27,7 +28,7 @@ docker run --rm --security-opt seccomp=unconfined --platform "linux/$(docker ver
         -DSPLIT_SANITIZER=address -DSPLIT_BUILD_TESTS=OFF >/dev/null
     cmake --build /build
     status=0
-    for target in api_parsers push definitions matchers evaluator cache; do
+    for target in $TARGETS; do
         mkdir -p /out/corpus/\$target /out/findings/\$target
         echo \"=== fuzz_\$target for $SECONDS_PER_TARGET s\"
         /build/fuzz_\$target -max_total_time=$SECONDS_PER_TARGET -timeout=10 -rss_limit_mb=2048 \

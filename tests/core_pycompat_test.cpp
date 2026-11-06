@@ -28,7 +28,17 @@ SPLIT_TEST(pycompat_parse_int_like_python) {
     CHECK(!ParseInt("1__0"));
     CHECK(!ParseInt("1.5"));
     CHECK(!ParseInt("0x10"));
-    CHECK(!ParseInt("\xd9\xa3"));
+    // Python's int() takes any Unicode decimal digit (category Nd): Arabic-Indic, Devanagari,
+    // fullwidth, mathematical bold. Found by differential testing against the Python SDK.
+    CHECK(ParsesTo("\xd9\xa3", 3));
+    CHECK(ParsesTo("\xd9\xa1\xd9\xa2\xd9\xa3", 123));
+    CHECK(ParsesTo("-\xe0\xa5\xa7_\xe0\xa5\xa8", -12));
+    CHECK(ParsesTo("\xef\xbc\x91\xef\xbc\x92", 12));
+    CHECK(ParsesTo("1\xd9\xa2", 12));
+    CHECK(ParsesTo("\xf0\x9d\x9f\x8e\xf0\x9d\x9f\x97", 9));
+    // Superscript two is numeric to isnumeric() but not a decimal digit, so int() rejects it.
+    CHECK(!ParseInt("\xc2\xb2"));
+    CHECK(!ParseInt("\xe2\x85\xa0"));
     // U+2003 EM SPACE and U+001F are Python whitespace.
     CHECK(
         ParsesTo("\xe2\x80\x83"

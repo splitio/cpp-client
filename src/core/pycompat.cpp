@@ -48,10 +48,12 @@ std::optional<std::pair<bool, std::string>> ParseIntDigits(std::string_view text
     }
     std::string digits;
     digits.reserve(body.size());
-    for (char c : body) {
-        if (c >= '0' && c <= '9') {
-            digits.push_back(c);
-        } else if (c != '_') {
+    for (std::size_t i = 0; i < body.size();) {
+        const char32_t cp = NextCodePoint(body, i);
+        const int digit = DecimalDigitValue(cp);
+        if (digit >= 0) {
+            digits.push_back(static_cast<char>('0' + digit));
+        } else if (cp != U'_') {
             return std::nullopt;
         }
     }

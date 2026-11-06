@@ -315,7 +315,7 @@ The usage-stats "Callback aborted" ERROR on destroy (see above) appears on Linux
 
 ## Fuzzing (6 November 2026)
 
-`tests/fuzz/` has four libFuzzer targets for everything that parses bytes from outside the process. They use
+`tests/fuzz/` has six libFuzzer targets for everything that parses bytes from outside the process. They use
 libFuzzer from Clang, so there is no new dependency. `tools/fuzz.sh [SECONDS [OUT_DIR]]` builds them with Clang
 and AddressSanitizer + UBSan in a container and runs each, starting from the seed corpus in `tests/fuzz/corpus`.
 See `cmake/fuzz.cmake` for the manual commands.
@@ -326,6 +326,8 @@ See `cmake/fuzz.cmake` for the manual commands.
 | `fuzz_push` | SSE events, base64, gzip and zlib payloads, bitmaps, key lists |
 | `fuzz_definitions` | Flag and rule-based-segment definitions, localhost JSON, YAML, legacy and segment files |
 | `fuzz_matchers` | Regular expressions and semantic versions (also checks that `Compare` is antisymmetric) |
+| `fuzz_evaluator` | Random flag and rule-based-segment definitions evaluated for random keys and attributes under both attribute-rule sets; `Evaluate` must not throw or hang and must answer the same twice |
+| `fuzz_cache` | A damaged, truncated or hostile persistent cache file (raw, and patched so it passes the validity checks), including parsing the flags it holds |
 
 First run, 600 s per target: `fuzz_api_parsers` 6.3 million runs, `fuzz_push` 9.3 million and `fuzz_matchers` 14.6
 million, no findings. `fuzz_definitions` found two bugs, both in the localhost YAML reader, both fixed with a
@@ -345,16 +347,66 @@ fail silently (caught, so no crash) and none of the attributes survived a restar
 After the fixes, a second run of 300 s per target (2.7 million, 4.1 million, 2.2 million and 7.3 million runs) found
 nothing.
 
+Third run, all six targets, 600 s each, on the tree with the fixes: `fuzz_api_parsers` 6.2 million runs, `fuzz_push`
+12.1 million, `fuzz_definitions` 1.4 million, `fuzz_matchers` 20.8 million, `fuzz_evaluator` 12.2 million and
+`fuzz_cache` 6.2 million. No findings. The three inputs behind the fixes above are kept as regression seeds
+(`tests/fuzz/corpus/definitions/regress_*`).
+
 This is minutes of fuzzing from a small corpus on one machine. It finds shallow bugs, not deep ones, and does not
-cover the evaluator or the HTTP layer. Run it longer (for example `tools/fuzz.sh 3600`) before a release, and keep
-the grown corpus.
+cover the HTTP layer (see "Hostile responses" below for tests of that). Run it longer (for example
+`tools/fuzz.sh 3600`) before a release, and keep the grown corpus.
+
+## Hostile responses (6 November 2026)
+
+`tests/runtime_outage_test.cpp` already covered a service that fails, hangs, truncates, sends text, nothing, or the
+wrong JSON shape. Added, each against a real `ClientSideFactory` and the loopback mock service: an endless
+redirect (302 to the same address), a body announced as gzip that is not gzip, a 1 MB header value, a body ten
+times the response size limit (80 MB against the 8 MB default), and a body that arrives one byte every 20 ms.
+For the first four the SDK never becomes ready from the bad answer, keeps the flags it already has, and recovers
+when the service does. For the slow drip, evaluation returns `control` in under 200 ms and `Destroy()` returns
+within 4 s. All passed on the first run, so these are regression tests, not bug finds.
+
+## Static analysis (6 November 2026)
+
+`tools/analyze.sh` runs clang-tidy 18 (bugprone, clang-analyzer, performance, a few cert checks) and cppcheck over
+`src/` and `include/` in a container. It reports; it is not a gate yet. Result: 93 clang-tidy notes and 7 cppcheck
+notes in project code, none a defect on reading:
+
+- 56 `performance-enum-size` (enums could use a smaller type) and 8 `performance-inefficient-vector-operation`
+  (missing `reserve`), 4 `performance-unnecessary-value-param`: style and speed, not correctness.
+- 14 `bugprone-empty-catch`: deliberate, the SDK must not throw into the host; worth a comment at each.
+- `cert-err33-c` on `snprintf` results (output sizes are fixed), `cert-err34-c` on an `atoi` of text produced by
+  `to_chars`, `bugprone-assignment-in-if-condition` in the Redis redirect loop, and cppcheck `accessMoved` in the
+  dispatcher (the handlers are cleared after being moved out on purpose).
+
+## Coverage (6 November 2026)
+
+`tools/coverage.sh` builds with GCC `--coverage` in a container, runs the unit tests and the conformance suite
+(all 3 ctest targets pass), and reports per file with gcovr (`$HOME/.cache/split-coverage`). This build has the
+Redis mode on, unlike the device profile, so the Redis files count against the totals.
+
+| | Covered |
+|---|---|
+| Lines (`src/`, without the generated Unicode tables) | 88.7% (8,760 of 9,880) |
+| Functions | 95.8% (1,310 of 1,367) |
+| Branches | 50.1% (11,130 of 22,237) |
+
+The branch figure is low mostly because every `try`, allocation and exception path counts as a branch; read it as
+a pointer to files, not as a score. Files below 80% of lines: `runtime/localhost.cpp` 63% (localhost file
+reading and watching), `runtime/pluggable.cpp` 68%, `runtime/consumer.cpp` 73% and `runtime/redis.cpp` 77% (both
+Redis modes, which need a Redis server and are not part of the device profile), `runtime/configs.cpp` 73% (the
+beta Configs client), `core/json.cpp` 73%, `core/unicode.cpp` 74%, `sdk/try_create.hpp` 51% and `runtime/fork.cpp`
+40% (the fork tests do not run under this build). The client-side device path (`runtime/api`, `cache`, `sync`,
+`push`, `delivery`, `recorder`, `core/evaluator`, `matcher`, `push`) is between 88% and 99%.
+
+Not done: raising coverage of the files above, and measuring it for the device profile alone.
 
 ## Not covered yet
 
 - x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
 - The Redis build.
 - Soak runs of many hours, outage or reconnect behaviour over time, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
-- Fuzzing the evaluator and the HTTP layer, and fuzzing for hours. Behaviour when memory runs out is an OOM kill, see the memory section.
+- Fuzzing the HTTP layer itself (only scripted hostile responses), the Redis modes, and fuzzing for hours. Behaviour when memory runs out is an OOM kill, see the memory section.
 
 ## Host safety tests
 

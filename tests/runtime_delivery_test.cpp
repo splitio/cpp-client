@@ -1,0 +1,535 @@
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "check.hpp"
+#include "mock_server.hpp"
+#include "runtime/delivery.hpp"
+#include "runtime/flavor.hpp"
+#include "runtime/runtime.hpp"
+
+using namespace split::runtime;
+using split::core::DecoratedImpression;
+using split::core::Event;
+using split::core::ImpressionsMode;
+using split::core::Json;
+using split::core::Method;
+using split_test::MockServer;
+using split_test::Request;
+using split_test::Response;
+using Clock = std::chrono::steady_clock;
+
+namespace {
+
+// Answers splitChanges with an empty page and every POST with 200, unless a rule says otherwise:
+// the first `times` POSTs to `path` get `status`; `delay_ms` applies to every POST.
+struct Harness {
+    struct Rule {
+        int status = 200;
+        int times = 0;
+    };
+    std::mutex mutex;
+    std::map<std::string, Rule> rules;
+    int delay_ms = 0;
+    std::vector<std::pair<LogLevel, std::string>> logs;
+    MockServer server;
+
+    Harness() : server([this](const Request& r) { return Answer(r); }) {}
+
+    Response Answer(const Request& r) {
+        if (r.method == "GET") return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = rules.find(r.path);
+        if (it != rules.end() && it->second.times > 0) {
+            --it->second.times;
+            return {it->second.status, "", delay_ms};
+        }
+        return {200, "", delay_ms};
+    }
+
+    // The mock server's threads read `delay_ms` under `mutex`, so the test must write it under it too.
+    void SetDelay(int ms) {
+        std::lock_guard<std::mutex> lock(mutex);
+        delay_ms = ms;
+    }
+
+    void Fail(const std::string& path, int status, int times) {
+        std::lock_guard<std::mutex> lock(mutex);
+        rules[path] = Rule{status, times};
+    }
+
+    RuntimeConfig config() {
+        RuntimeConfig c("sdk-key-for-tests-1234");
+        c.urls = ServiceUrls::FromSplitProxy(server.Url());
+        c.streaming_enabled = false;
+        c.impressions_mode = ImpressionsMode::kDebug;
+        c.features_refresh_rate = Millis(3'600'000);
+        c.segments_refresh_rate = Millis(3'600'000);
+        c.impressions_refresh_rate = Millis(3'600'000);
+        c.events_push_rate = Millis(3'600'000);
+        c.metrics_refresh_rate = Millis(3'600'000);
+        c.flush_timeout = Millis(5000);
+        c.logger = Logger([this](LogLevel level, const std::string& m) {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (level == LogLevel::kError || level == LogLevel::kWarning) logs.emplace_back(level, m);
+        });
+        return c;
+    }
+
+    std::vector<Request> Posts(const std::string& path) const {
+        std::vector<Request> out;
+        for (auto& r : server.requests()) {
+            if (r.method == "POST" && r.path == path) out.push_back(std::move(r));
+        }
+        return out;
+    }
+
+    std::vector<std::string> Lines(const std::string& containing) {
+        std::lock_guard<std::mutex> lock(mutex);
+        std::vector<std::string> out;
+        for (const auto& [level, m] : logs) {
+            if (m.find(containing) != std::string::npos) out.push_back(m);
+        }
+        return out;
+    }
+
+    template <typename F>
+    bool WaitFor(F&& done, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000)) {
+        const auto deadline = Clock::now() + timeout;
+        while (!done()) {
+            if (Clock::now() > deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return true;
+    }
+};
+
+DecoratedImpression MakeImpression(const std::string& key) {
+    split::core::Impression i;
+    i.key_name = key;
+    i.feature = "f1";
+    i.treatment = "on";
+    i.label = "rule";
+    i.change_number = 7;
+    i.time = 1000;
+    return DecoratedImpression{i, false};
+}
+
+Event MakeEvent(const std::string& key) {
+    Event e;
+    e.key = key;
+    e.traffic_type_name = "user";
+    e.event_type_id = "click";
+    e.timestamp = 5;
+    e.size = 1024;
+    return e;
+}
+
+std::unique_ptr<Runtime> Start(const RuntimeConfig& c) {
+    auto rt = std::make_unique<Runtime>(c);
+    rt->Start();
+    CHECK(rt->BlockUntilReady(Millis(5000)));
+    return rt;
+}
+
+Millis Stop(Runtime& rt) {
+    const auto started = Clock::now();
+    rt.stop();
+    return std::chrono::duration_cast<Millis>(Clock::now() - started);
+}
+
+Json Body(const Request& r) { return Json::parse(r.body); }
+
+const auto kTreatment = Operation::Eval(Method::kTreatment);
+
+}  // namespace
+
+SPLIT_TEST(delivery_destroy_flushes_everything_in_python_format) {
+    Harness h;
+    auto rt = Start(h.config());
+    rt->recorder()->RecordTreatment(kTreatment, 2, {MakeImpression("k1"), MakeImpression("k2")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("k1"), 1));
+    CHECK(rt->stop());
+
+    const auto imps = h.Posts("/api/testImpressions/bulk");
+    CHECK_EQ(imps.size(), static_cast<std::size_t>(1));
+    if (imps.empty()) return;
+    CHECK_EQ(imps[0].header("splitsdkimpressionsmode"), std::string("DEBUG"));
+    const auto row = [](const char* k) {
+        return Json{{"k", k}, {"t", "on"}, {"m", 1000}, {"c", 7}, {"r", "rule"}, {"b", nullptr}, {"pt", nullptr}};
+    };
+    CHECK(Body(imps[0]) == Json::array({Json{{"f", "f1"}, {"i", Json::array({row("k1"), row("k2")})}}}));
+    const auto events = h.Posts("/api/events/bulk");
+    CHECK(!events.empty() && Body(events[0]) == Json::parse(R"([{"key":"k1","trafficTypeName":"user",
+        "eventTypeId":"click","value":null,"timestamp":5,"properties":null}])"));
+    CHECK(h.Posts("/api/testImpressions/count").empty());  // debug mode sends no counts, as in Python
+    const auto init = h.Posts("/api/v1/metrics/config");
+    CHECK_EQ(init.size(), static_cast<std::size_t>(1));
+    CHECK(!init.empty() && Body(init[0])["iM"] == 1);
+    const auto usage = h.Posts("/api/v1/metrics/usage");
+    CHECK(!usage.empty());
+    if (usage.empty()) return;
+    const Json stats = Body(usage.back());
+    CHECK(stats["iQ"] == 2);
+    CHECK(stats["eQ"] == 1);
+    int nonzero = 0;
+    for (const auto& v : stats["mL"]["t"]) nonzero += v != 0 ? 1 : 0;
+    CHECK_EQ(nonzero, 1);
+    CHECK(stats["sL"].get<std::int64_t>() > 0);
+}
+
+SPLIT_TEST(delivery_full_queue_flushes_early_and_failed_bulk_is_retried) {
+    Harness h;
+    h.Fail("/api/events/bulk", 500, 1);
+    RuntimeConfig c = h.config();
+    c.events_queue_size = 2;
+    auto rt = Start(c);
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("a"), 1));
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("b"), 1));
+    CHECK(h.WaitFor([&] { return !h.Posts("/api/events/bulk").empty(); }, std::chrono::milliseconds(3000)));
+    CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(1));
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("c"), 1));
+    const auto telemetry = rt->telemetry();
+    Stop(*rt);
+    const auto all = h.Posts("/api/events/bulk");
+    std::vector<std::string> keys;
+    for (const auto& e : Body(all.back())) keys.push_back(e["key"]);
+    CHECK(keys == (std::vector<std::string>{"a", "b", "c"}));  // failed bulk resent first, nothing lost
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+}
+
+SPLIT_TEST(delivery_flush_on_destroy_is_bounded_by_timeout) {
+    Harness h;
+    h.SetDelay(10'000);
+    RuntimeConfig c = h.config();
+    c.flush_timeout = Millis(300);
+    c.read_timeout = Millis(30'000);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e2"), 1));
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e3"), 1));
+    const Millis took = Stop(*rt);
+    CHECK(took < Millis(3000));
+    const auto lines = h.Lines("timed out");
+    CHECK_EQ(lines.size(), static_cast<std::size_t>(1));
+    // The warning counts the bulks that were in flight.
+    CHECK(!lines.empty() && lines[0].find("2 impressions, 3 events") != std::string::npos);
+}
+
+SPLIT_TEST(delivery_destroy_retries_every_failed_post_until_delivered) {
+    Harness h;
+    for (const char* p : {"/api/testImpressions/bulk", "/api/events/bulk", "/api/testImpressions/count"})
+        h.Fail(p, 503, 2);
+    RuntimeConfig c = h.config();
+    c.impressions_mode = ImpressionsMode::kOptimized;
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    const auto recorder = rt->recorder();
+    CHECK(rt->stop());
+    const auto imps = h.Posts("/api/testImpressions/bulk");
+    CHECK_EQ(imps.size(), static_cast<std::size_t>(3));
+    CHECK(imps.size() == 3 && Body(imps[0]) == Body(imps[2]));
+    const auto events = h.Posts("/api/events/bulk");
+    CHECK(events.size() == 3 && Body(events[2])[0]["key"] == "e1");
+    const auto counts = h.Posts("/api/testImpressions/count");
+    CHECK(counts.size() == 3 && Body(counts[0]) == Body(counts[2]));
+    CHECK(recorder->Pending() == std::make_pair(std::size_t{0}, std::size_t{0}));
+    CHECK_EQ(recorder->telemetry().counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+}
+
+SPLIT_TEST(delivery_failed_unique_keys_are_kept_for_the_next_post) {
+    Harness h;
+    h.Fail("/api/v1/keys/ss", 500, 1);
+    RuntimeConfig c = h.config();
+    c.impressions_mode = ImpressionsMode::kNone;
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    Stop(*rt);
+    const auto keys = h.Posts("/api/v1/keys/ss");
+    CHECK_EQ(keys.size(), static_cast<std::size_t>(2));
+    CHECK(keys.size() == 2 && Body(keys[1]) == Json::parse(R"({"keys":[{"f":"f1","ks":["k1","k2"]}]})"));
+}
+
+SPLIT_TEST(delivery_permanently_rejected_bulk_is_dropped_without_blocking_newer_data) {
+    Harness h;
+    h.Fail("/api/events/bulk", 400, 1);
+    RuntimeConfig c = h.config();
+    c.events_bulk_size = 1;
+    auto rt = Start(c);
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("bad"), 1));
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("good"), 1));
+    const auto telemetry = rt->telemetry();
+    const Millis took = Stop(*rt);
+    std::vector<std::string> keys;
+    for (const auto& r : h.Posts("/api/events/bulk")) keys.push_back(Body(r)[0]["key"]);
+    CHECK(keys == (std::vector<std::string>{"bad", "good"}));
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(1));
+    CHECK(took < Millis(2000));
+}
+
+SPLIT_TEST(delivery_destroy_posts_kinds_concurrently) {
+    Harness h;
+    RuntimeConfig c = h.config();
+    c.impressions_mode = ImpressionsMode::kOptimized;
+    auto rt = Start(c);
+    // Let the init config go out first, then slow every post down.
+    CHECK(h.WaitFor([&] { return !h.Posts("/api/v1/metrics/config").empty(); }));
+    h.SetDelay(400);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    const Millis took = Stop(*rt);
+    CHECK_EQ(h.Posts("/api/testImpressions/bulk").size(), static_cast<std::size_t>(1));
+    CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(1));
+    CHECK_EQ(h.Posts("/api/testImpressions/count").size(), static_cast<std::size_t>(1));
+    CHECK_EQ(h.Posts("/api/v1/metrics/usage").size(), static_cast<std::size_t>(1));
+    CHECK(took < Millis(1600));  // sequential would be about 1600 ms
+}
+
+SPLIT_TEST(delivery_init_config_retried_without_an_error_line) {
+    Harness h;
+    h.Fail("/api/v1/metrics/config", 503, 1);
+    auto rt = Start(h.config());
+    CHECK(h.WaitFor([&] { return h.Posts("/api/v1/metrics/config").size() >= 2; }));
+    CHECK(h.Lines("init config").empty());
+    Stop(*rt);
+    CHECK_EQ(h.Posts("/api/v1/metrics/config").size(), static_cast<std::size_t>(2));
+}
+
+SPLIT_TEST(delivery_init_config_logs_one_error_when_every_attempt_fails) {
+    Harness h;
+    h.Fail("/api/v1/metrics/config", 503, 5);
+    auto rt = Start(h.config());
+    CHECK(h.WaitFor([&] { return h.Posts("/api/v1/metrics/config").size() >= 3; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK_EQ(h.Posts("/api/v1/metrics/config").size(), static_cast<std::size_t>(3));
+    const auto lines = h.Lines("Error posting init config");
+    CHECK(lines.size() == 1 && lines[0].find("503") != std::string::npos);
+    Stop(*rt);
+    CHECK_EQ(h.Posts("/api/v1/metrics/config").size(), static_cast<std::size_t>(3));
+}
+
+SPLIT_TEST(delivery_sync_disabled_syncs_once_and_never_polls) {
+    Harness h;
+    RuntimeConfig c = h.config();
+    c.sync_enabled = false;
+    c.features_refresh_rate = Millis(20);
+    c.segments_refresh_rate = Millis(20);
+    auto rt = Start(c);
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    std::size_t gets = 0;
+    for (const auto& r : h.server.requests()) gets += r.method == "GET" ? 1 : 0;
+    CHECK_EQ(gets, static_cast<std::size_t>(1));
+    CHECK(rt->status().mode == SyncMode::kIdle);
+    Stop(*rt);
+}
+
+SPLIT_TEST(delivery_failed_initial_sync_does_not_report_ready) {
+    for (const auto status : {401, 414, 500}) {
+        MockServer server([status](const Request&) { return Response{status, ""}; });
+        RuntimeConfig c("sdk-key-for-tests-1234");
+        c.urls = ServiceUrls::FromSplitProxy(server.Url());
+        c.retry_enabled = false;
+        c.streaming_enabled = false;
+        Runtime runtime(c);
+        std::atomic<bool> notified{false};
+        runtime.OnReady([&] { notified = true; });
+        runtime.Start();
+        CHECK(!runtime.BlockUntilReady(Millis(100)));
+        CHECK(!runtime.IsReady());
+        CHECK(!notified.load());
+        runtime.stop();
+        for (const auto& request : server.requests()) CHECK(request.path.find("metrics/config") == std::string::npos);
+    }
+}
+
+SPLIT_TEST(delivery_failed_initial_sync_recovers_through_polling) {
+    std::atomic<int> failures{1};
+    MockServer server([&](const Request& r) {
+        if (r.method != "GET") return Response{200, ""};
+        if (failures > 0) {
+            --failures;
+            return Response{500, ""};
+        }
+        return Response{200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+    });
+    RuntimeConfig c("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.retry_enabled = false;
+    c.streaming_enabled = false;
+    c.features_refresh_rate = Millis(50);
+    c.segments_refresh_rate = Millis(3'600'000);
+    c.flush_timeout = Millis(500);
+    Runtime runtime(c);
+    std::atomic<int> notified{0};
+    runtime.OnReady([&] { ++notified; });
+    runtime.Start();
+    CHECK(runtime.BlockUntilReady(Millis(5000)));
+    const auto ready_at = server.Requests("splitChanges").size();
+    CHECK(ready_at >= 2u);
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    while (server.Requests("splitChanges").size() < ready_at + 2 && Clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    CHECK(server.Requests("splitChanges").size() >= ready_at + 2);
+    CHECK_EQ(notified.load(), 1);
+    CHECK(runtime.status().mode == SyncMode::kPolling);
+    runtime.stop();
+    CHECK_EQ(server.Requests("metrics/config").size(), 1u);
+}
+
+SPLIT_TEST(delivery_uri_too_long_stops_synchronization_with_an_error) {
+    MockServer server([](const Request& r) { return Response{r.method == "GET" ? 414 : 200, ""}; });
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    RuntimeConfig c("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.urls.streaming = server.Url();
+    c.features_refresh_rate = Millis(20);
+    c.segments_refresh_rate = Millis(20);
+    c.logger = Logger([&](LogLevel level, const std::string& m) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (level == LogLevel::kError) errors.push_back(m);
+    });
+    Runtime runtime(c);
+    runtime.Start();
+    CHECK(!runtime.BlockUntilReady(Millis(300)));
+    CHECK_EQ(server.Requests("splitChanges").size(), 1u);
+    CHECK(server.Requests("v2/auth").empty());
+    CHECK(runtime.status().mode == SyncMode::kIdle);
+    runtime.stop();
+    // The one request's error as each layer reports it, then the final stop.
+    const std::vector<std::string> expected{
+        "Error fetching feature flags; the amount of flag sets provided are too big, causing uri length error.",
+        "Exception caught: the amount of flag sets provided are big causing uri length error.",
+        "Failed syncing feature flags due to long URI", "URI too long exception caught, aborting retries",
+        "Stopping synchronization: the configured flag sets make the feature flags request URI too long (HTTP 414). "
+        "The SDK will not become ready; configure fewer or shorter flag sets."};
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK(errors == expected);
+    if (errors != expected) {
+        for (const auto& m : errors) std::fprintf(stderr, "  error log: %s\n", m.c_str());
+    }
+}
+
+SPLIT_TEST(delivery_stop_before_start_and_twice_is_safe) {
+    Harness h;
+    Runtime never(h.config());
+    CHECK(never.stop());
+    auto rt = Start(h.config());
+    CHECK(rt->stop());
+    CHECK(rt->stop());
+    CHECK(!rt->IsRunning());
+}
+
+SPLIT_TEST(delivery_device_unique_keys_use_client_side_endpoint_and_survive_a_failure) {
+    Harness h;
+    h.Fail("/api/v1/keys/cs", 503, 1);
+    RuntimeConfig c = h.config();
+    c.flavor = split::runtime::MakeClientSideFlavor("device-1");
+    c.impressions_mode = ImpressionsMode::kNone;
+    auto telemetry = std::make_shared<TelemetryStorage>();
+    auto recorder = std::make_shared<Recorder>(c, telemetry);
+    const HttpClient http(c);
+    DataSync data(recorder, Senders(http, *telemetry, c, SdkMetadata::FromConfig(c)),
+                  std::make_shared<InMemoryStorage>(), c, NowMs());
+    auto one = MakeImpression("device-1");
+    auto two = MakeImpression("device-1");
+    two.impression.feature = "f0";
+    recorder->RecordTreatment(kTreatment, 1, {one, two, MakeImpression("someone-else")});
+    CHECK(!data.SyncUniqueKeys());
+    CHECK(data.SyncUniqueKeys());
+    CHECK(h.Posts("/api/v1/keys/ss").empty());
+    const auto posts = h.Posts("/api/v1/keys/cs");
+    CHECK_EQ(posts.size(), static_cast<std::size_t>(2));
+    const Json expected = Json::parse(R"({"keys":[{"k":"device-1","fs":["f0","f1"]}]})");
+    for (const auto& p : posts) CHECK(Body(p) == expected);
+    CHECK(data.SyncCounts());
+    const auto counts = h.Posts("/api/testImpressions/count");
+    CHECK(!counts.empty() && Body(counts.back())["pf"].size() == 2);
+}
+
+SPLIT_TEST(delivery_device_events_are_retried_and_foreign_keys_are_not_sent) {
+    Harness h;
+    h.Fail("/api/events/bulk", 500, 1);
+    RuntimeConfig c = h.config();
+    c.flavor = split::runtime::MakeClientSideFlavor("device-1");
+    auto telemetry = std::make_shared<TelemetryStorage>();
+    auto recorder = std::make_shared<Recorder>(c, telemetry);
+    const HttpClient http(c);
+    DataSync data(recorder, Senders(http, *telemetry, c, SdkMetadata::FromConfig(c)),
+                  std::make_shared<InMemoryStorage>(), c, NowMs());
+    auto big = MakeEvent("device-1");
+    big.size = kMaxEventsBytes / 2 - 1;
+    CHECK(recorder->RecordEvent(big, 1));
+    CHECK(!recorder->RecordEvent(MakeEvent("intruder"), 1));
+    CHECK(!data.SyncEvents());
+    CHECK_EQ(recorder->Pending().second, static_cast<std::size_t>(1));
+    CHECK(recorder->RecordEvent(big, 1));
+    CHECK(data.SyncEvents() == std::optional<std::size_t>(2));
+    const auto all = h.Posts("/api/events/bulk");
+    CHECK_EQ(all.size(), static_cast<std::size_t>(2));
+    for (const auto& e : Body(all.back())) CHECK(e["key"] == "device-1");
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+}
+
+SPLIT_TEST(delivery_destroy_does_not_retry_when_the_key_is_refused) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 401, 100);
+    h.Fail("/api/events/bulk", 403, 100);
+    auto rt = Start(h.config());
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    const auto recorder = rt->recorder();
+    const auto started = Clock::now();
+    CHECK(!rt->stop());
+    // Retrying a refused key until the 5 s flush timeout cannot succeed, so each kind is posted once.
+    CHECK(Clock::now() - started < std::chrono::milliseconds(2500));
+    CHECK_EQ(h.Posts("/api/testImpressions/bulk").size(), static_cast<std::size_t>(1));
+    CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(1));
+    // The data is kept, not dropped.
+    CHECK(recorder->Pending() == std::make_pair(std::size_t{2}, std::size_t{1}));
+    CHECK_EQ(recorder->telemetry().counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+}
+
+SPLIT_TEST(delivery_destroy_during_streaming_authentication_logs_no_error) {
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    MockServer server([](const Request& r) -> Response {
+        if (r.path.find("/v2/auth") != std::string::npos) return {200, "{}", 10'000};
+        return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+    });
+    RuntimeConfig c("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.streaming_enabled = true;
+    c.read_timeout = Millis(30'000);
+    c.logger = Logger([&](LogLevel level, const std::string& m) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (level == LogLevel::kError) errors.push_back(m);
+    });
+    auto rt = Start(c);
+    const auto asked = [&] {
+        for (const auto& r : server.requests()) {
+            if (r.path.find("/v2/auth") != std::string::npos) return true;
+        }
+        return false;
+    };
+    const auto deadline = Clock::now() + std::chrono::milliseconds(5000);
+    while (!asked() && Clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(asked());
+    const auto started = Clock::now();
+    rt->stop();
+    CHECK(Clock::now() - started < std::chrono::milliseconds(4000));
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& e : errors) std::fprintf(stderr, "unexpected error line: %s\n", e.c_str());
+    CHECK(errors.empty());
+}

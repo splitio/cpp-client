@@ -67,8 +67,11 @@ include(cmake/dependencies.cmake)
 
 add_library(split_sdk
     src/version.cpp
+    src/core/hash.cpp
     src/core/int128.cpp
     src/core/pycompat.cpp
+    src/core/regex.cpp
+    src/core/semver.cpp
     src/core/unicode.cpp
     src/core/unicode_tables.cpp)
 add_library(split::sdk ALIAS split_sdk)
@@ -100,7 +103,10 @@ if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
     tests/main.cpp
     tests/version_test.cpp
-    tests/core_pycompat_test.cpp)
+    tests/core_hash_test.cpp
+    tests/core_pycompat_test.cpp
+    tests/core_regex_test.cpp
+    tests/core_semver_test.cpp)
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)

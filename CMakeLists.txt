@@ -64,6 +64,7 @@ function(split_configure_target target)
 endfunction()
 
 include(cmake/dependencies.cmake)
+include(cmake/redis.cmake)
 
 add_library(split_sdk
     src/version.cpp
@@ -107,6 +108,16 @@ add_library(split_sdk
     src/runtime/telemetry.cpp)
 add_library(split::sdk ALIAS split_sdk)
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
+if(SPLIT_HIREDIS_TARGET)
+    target_sources(split_sdk PRIVATE src/runtime/redis.cpp)
+    target_compile_definitions(split_sdk PRIVATE SPLIT_WITH_REDIS)
+    # hiredis_ssl first: in a static link it needs symbols from hiredis.
+    if(SPLIT_HIREDIS_SSL_TARGET)
+        target_compile_definitions(split_sdk PRIVATE SPLIT_REDIS_TLS)
+        target_link_libraries(split_sdk PRIVATE ${SPLIT_HIREDIS_SSL_TARGET})
+    endif()
+    target_link_libraries(split_sdk PRIVATE ${SPLIT_HIREDIS_TARGET})
+endif()
 
 target_include_directories(split_sdk
     PUBLIC

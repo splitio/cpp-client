@@ -75,6 +75,7 @@ add_library(split_sdk
     src/core/input.cpp
     src/core/int128.cpp
     src/core/json.cpp
+    src/core/localhost.cpp
     src/core/matcher.cpp
     src/core/model.cpp
     src/core/pycompat.cpp
@@ -116,6 +117,7 @@ add_executable(split_tests
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
     tests/core_impressions_test.cpp
+    tests/core_localhost_test.cpp
     tests/core_pycompat_test.cpp
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp

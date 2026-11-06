@@ -47,6 +47,14 @@ if(SPLIT_SANITIZER)
         message(FATAL_ERROR "Unknown SPLIT_SANITIZER '${SPLIT_SANITIZER}'. Use address, undefined, or thread.")
     endif()
 endif()
+option(SPLIT_FUZZ "Build the libFuzzer targets in tests/fuzz (Clang with SPLIT_SANITIZER=address; see cmake/fuzz.cmake)" OFF)
+if(SPLIT_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT SPLIT_SANITIZER STREQUAL "address")
+        message(FATAL_ERROR "SPLIT_FUZZ needs Clang and -DSPLIT_SANITIZER=address")
+    endif()
+    # Coverage instrumentation for the SDK itself; the fuzz targets add the engine when they link.
+    list(APPEND SPLIT_SANITIZER_FLAGS "-fsanitize=fuzzer-no-link")
+endif()
 
 function(split_configure_target target)
     if(MSVC)
@@ -160,6 +168,7 @@ if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
 include(cmake/shared-isolation.cmake)
+include(cmake/fuzz.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests

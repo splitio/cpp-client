@@ -246,7 +246,7 @@ identical to the JavaScript SDK, with no differences.
 | Linux ASan + UBSan + LSan (GCC 11.4) | `split_tests` 302 tests, 0 failed, 6 skipped, with the new test file listed last. See the finding "the ASan fork test hangs on GCC 11, not because of test order". |
 | Live `rules` against staging (macOS) | 28 cases and the whitelist check, all identical to the JavaScript SDK. |
 
-Not run after this change: TSan, the Linux live run, and the persistent-cache path against a real cache file (the
+Not run at the time: TSan and the Linux live run (both done later, see "Linux live run after the attribute-rules change"), and the persistent-cache path against a real cache file (the
 cache is parsed with the same options as the network path, which the code shows but no test exercises).
 
 Impressions were off for the JavaScript run, so nothing compares impression contents.
@@ -280,7 +280,7 @@ host, so not a device), run against staging with the fixes above. The key was co
 | Mode | Result |
 |---|---|
 | `discover` | Ready in 1.6 s, 19 flags, evaluations as on macOS. |
-| `rules` | (Before the attribute-rules change.) Same two differences from the browser SDK as on macOS (decimal attribute, date attribute); everything else matched. Not rerun on Linux after the change. |
+| `rules` | (Before the attribute-rules change.) Same two differences from the browser SDK as on macOS (decimal attribute, date attribute); everything else matched. Rerun on Linux after the change: see the next section. |
 | `track` | Ready, event queued, streaming up, `Flush` delivered everything. |
 | `negative` | Empty keys give error values; a bad key never becomes ready and returns within 20 s; an unreachable service gives `control` instantly and the wait times out with `kTimeout`. With the rejected key the impressions post was sent once (it was about five times before the fix). |
 
@@ -293,12 +293,68 @@ Two small things seen in this run, not fixed:
 - With a rejected key the destroy warning says "timed out" although the flush stopped early because of the 401.
   The wording is misleading, the behaviour is right.
 
+### Linux live run after the attribute-rules change, and a one-hour soak (6 November 2026)
+
+Same program and container as above (GCC 11.4, device profile, Release, arm64 host), built from the tree with the
+attribute-rules change, against staging. The key file was mounted read-only and never copied into the container.
+
+| Mode | Result |
+|---|---|
+| `rules` | Ready in 3.6 s. All 28 cases and the whitelist check gave the expected treatment and label; no `MISMATCH` line. This includes the decimal and the millisecond-date attributes that differed before the change. |
+| `track` | Ready, event queued, streaming up, `Flush` delivered everything. |
+| `negative` | Same results as before: empty keys give error values, a bad key never becomes ready and returns within 20 s, an unreachable service gives `control` instantly and the wait times out. |
+| `soak` 3600 s (evaluating every flag about every 50 ms, streaming) | At the last reading I captured (53 minutes in): 1.2 million evaluations, 18.5 MB resident (18.2 MB after the first minutes), 9 threads, still on streaming. No growth in memory or threads. The container removed itself at the end, so the final readings were not kept. |
+
+The soak was one hour, one device key, a healthy network. It does not cover outages, reconnect storms or hours of
+flag changes.
+
+Clang 18 ThreadSanitizer (`tools/docker-check.sh ubuntu:24.04 17 thread clang`, C++17) on the same tree: 2 of 2 ctest
+targets passed.
+
+The usage-stats "Callback aborted" ERROR on destroy (see above) appears on Linux too and is still not fixed.
+
+## Fuzzing (6 November 2026)
+
+`tests/fuzz/` has four libFuzzer targets for everything that parses bytes from outside the process. They use
+libFuzzer from Clang, so there is no new dependency. `tools/fuzz.sh [SECONDS [OUT_DIR]]` builds them with Clang
+and AddressSanitizer + UBSan in a container and runs each, starting from the seed corpus in `tests/fuzz/corpus`.
+See `cmake/fuzz.cmake` for the manual commands.
+
+| Target | Covers |
+|---|---|
+| `fuzz_api_parsers` | Flag, segment and membership response bodies |
+| `fuzz_push` | SSE events, base64, gzip and zlib payloads, bitmaps, key lists |
+| `fuzz_definitions` | Flag and rule-based-segment definitions, localhost JSON, YAML, legacy and segment files |
+| `fuzz_matchers` | Regular expressions and semantic versions (also checks that `Compare` is antisymmetric) |
+
+First run, 600 s per target: `fuzz_api_parsers` 6.3 million runs, `fuzz_push` 9.3 million and `fuzz_matchers` 14.6
+million, no findings. `fuzz_definitions` found two bugs, both in the localhost YAML reader, both fixed with a
+test that failed first:
+
+- A stray `}` inside a `[...]` list made the reader loop without moving, growing the list until the process ran out
+  of memory (a 109-byte input). It now throws `ParseError`. Test: `core_localhost_test`
+  (stray closer in a flow sequence).
+- Invalid UTF-8 in a YAML file made nlohmann's `dump()` throw a `type_error`, which is not a `ParseError` and so
+  escaped the parser. The two `dump()` calls now replace invalid bytes, as the other call sites do. Test:
+  `core_localhost_test` (invalid UTF-8).
+
+The same family of bug was in the persistent attribute store: one attribute with invalid UTF-8 made the whole save
+fail silently (caught, so no crash) and none of the attributes survived a restart. Fixed the same way. Test:
+`runtime_device_push_test` (attribute with invalid UTF-8); it failed before the fix.
+
+After the fixes, a second run of 300 s per target (2.7 million, 4.1 million, 2.2 million and 7.3 million runs) found
+nothing.
+
+This is minutes of fuzzing from a small corpus on one machine. It finds shallow bugs, not deep ones, and does not
+cover the evaluator or the HTTP layer. Run it longer (for example `tools/fuzz.sh 3600`) before a release, and keep
+the grown corpus.
+
 ## Not covered yet
 
 - x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
 - The Redis build.
-- Soak runs over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
-- Fuzzing the parsers. Behaviour when memory runs out is an OOM kill, see the memory section.
+- Soak runs of many hours, outage or reconnect behaviour over time, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
+- Fuzzing the evaluator and the HTTP layer, and fuzzing for hours. Behaviour when memory runs out is an OOM kill, see the memory section.
 
 ## Host safety tests
 

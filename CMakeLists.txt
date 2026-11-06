@@ -164,6 +164,7 @@ add_executable(split_tests
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
+    tests/fork_test.cpp
     tests/host_safety_test.cpp
     tests/mock_server.cpp
     tests/runtime_consumer_test.cpp
@@ -237,6 +238,12 @@ elseif(SPLIT_REQUIRE_CONFORMANCE)
 else()
     message(WARNING "Conformance suite not found at ${SPLIT_CONFORMANCE_DIR}; the conformance test is not registered. "
                     "Set SPLIT_CONFORMANCE_DIR to rust-client/conformance.")
+endif()
+# ThreadSanitizer kills a process that starts a thread after a multi-threaded fork, but creating a
+# new factory in the child is the supported way to use the SDK after fork() (README, "Forking"), and
+# the fork tests check exactly that. Let them run; TSan's reports in such a child are less reliable.
+if(SPLIT_SANITIZER STREQUAL "thread")
+    set_tests_properties(${SPLIT_TESTS} PROPERTIES ENVIRONMENT "TSAN_OPTIONS=die_after_fork=0")
 endif()
 # Apple's ASan rejects detect_leaks and aborts before main. Linux keeps the
 # default, so the Linux CI run is the leak check.

@@ -221,12 +221,37 @@ target_link_libraries(split_conformance PRIVATE split_sdk)
 split_configure_target(split_conformance)
 endif()  # SPLIT_BUILD_TESTS
 
+include(cmake/openfeature.cmake)
+if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
+    add_executable(split_openfeature_tests tests/main.cpp tests/junit.cpp tests/openfeature_test.cpp tests/mock_server.cpp)
+    target_include_directories(split_openfeature_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(split_openfeature_tests PRIVATE split_openfeature Threads::Threads)
+    if(WIN32)
+        target_link_libraries(split_openfeature_tests PRIVATE ws2_32)
+    endif()
+    split_configure_target(split_openfeature_tests)
+endif()
+
 if(SPLIT_BUILD_TESTS)
 enable_testing()
 add_test(NAME split_tests COMMAND split_tests)
+add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
+    -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+    -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/source-policy-test
+    -DUPSTREAM_SOURCE=${openfeature_cpp_sdk_SOURCE_DIR}
+    "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/openfeature-source-test.cmake)
 set(SPLIT_TESTS split_tests)
-if(IS_DIRECTORY "${SPLIT_CONFORMANCE_DIR}/cases")
-    add_test(NAME split_conformance COMMAND split_conformance "${SPLIT_CONFORMANCE_DIR}")
+if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
+    add_test(NAME split_openfeature_tests COMMAND split_openfeature_tests)
+    list(APPEND SPLIT_TESTS split_openfeature_tests)
+endif()
+include(cmake/conformance.cmake)
+split_find_conformance_suite()
+include(cmake/dart-fixtures.cmake)
+split_register_dart_fixtures()
+if(SPLIT_CONFORMANCE_FOUND)
+    add_test(NAME split_conformance COMMAND split_conformance "${SPLIT_CONFORMANCE_FOUND}")
     list(APPEND SPLIT_TESTS split_conformance)
 endif()
 # Apple's ASan rejects detect_leaks and aborts before main. Linux keeps the

@@ -2,6 +2,6 @@
 
 namespace split {
 
-const char* version() noexcept { return "0.0.0"; }
+const char* Version() noexcept { return "0.0.0"; }
 
 }  // namespace split

@@ -93,6 +93,7 @@ add_library(split_sdk
     src/runtime/consumer.cpp
     src/runtime/delivery.cpp
     src/runtime/flavor.cpp
+    src/runtime/fork.cpp
     src/runtime/http.cpp
     src/runtime/localhost.cpp
     src/runtime/net.cpp
@@ -105,7 +106,8 @@ add_library(split_sdk
     src/runtime/status.cpp
     src/runtime/storage.cpp
     src/runtime/sync.cpp
-    src/runtime/telemetry.cpp)
+    src/runtime/telemetry.cpp
+    src/sdk/dispatcher.cpp)
 add_library(split::sdk ALIAS split_sdk)
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_HIREDIS_TARGET)

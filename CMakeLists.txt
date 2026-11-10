@@ -192,6 +192,7 @@ add_executable(split_tests
     tests/fork_test.cpp
     tests/host_safety_test.cpp
     tests/mock_server.cpp
+    tests/runtime_configs_test.cpp
     tests/runtime_consumer_test.cpp
     tests/runtime_delivery_test.cpp
     tests/runtime_device_test.cpp
@@ -209,11 +210,13 @@ add_executable(split_tests
     tests/runtime_push_test.cpp
     tests/runtime_rates_test.cpp
     tests/runtime_flavor_test.cpp
+    tests/runtime_localhost_test.cpp
     tests/runtime_recorder_test.cpp
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
     tests/sdk_test.cpp
+    tests/sdk_try_create_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)

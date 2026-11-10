@@ -57,7 +57,7 @@ SPLIT_TEST(json_dumps_escapes_strings_like_python) {
 }
 
 SPLIT_TEST(json_fields_follow_serde_rules) {
-    const Json object{{"s", "x"}, {"i", 5}, {"f", 1.5}, {"b", true}, {"n", nullptr}, {"o", Json::object()},
+    const Json object{{"s", "x"},          {"i", 5}, {"f", 1.5}, {"b", true}, {"n", nullptr}, {"o", Json::object()},
                       {"a", Json::array()}};
     CHECK_EQ(field::Required(object, "s").get<std::string>(), std::string("x"));
     CHECK(Throws([&] { field::Required(object, "missing"); }));

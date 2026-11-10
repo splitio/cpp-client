@@ -443,8 +443,30 @@ with a test that failed before the fix:
   therefore its value, and a numeric character `int()` cannot read (`²`, a CJK numeral) makes the version invalid.
   C++ rejected every non-ASCII numeric part and treated CJK numerals as text.
 
-Not generated yet: dependency cycles, invalid regexes (the Python SDK fails while loading the flag), NaN and
-infinity attribute values (not valid JSON), and large-segment matchers.
+### Wider generator, later on 10 November 2026
+
+The generator now also produces dependency and rule-based-segment cycles, regular-expression edge cases (invalid
+patterns are checked per definition), NaN and infinite attribute values (carried as `$float` markers), very large
+segments and whitelists, long strings, and a robustness pass for definitions the Python SDK itself fails on (the C++
+SDK must only survive those). The runner treats two load failures as the same outcome. Partitions now vary: one,
+two or three partitions, a single partition smaller than the whole range or of size zero, and sizes that do not add
+up to 100.
+
+| Run (seeds) | Cases recorded | Passed | Failed |
+|---|---|---|---|
+| First wide run | not kept | 355,181 | 24 |
+| After the fixes, seeds 1 to 8000 | 472,176 | 473,311 | 0 |
+| Varied partitions, seeds 30000 to 30199 | 8,003 | 8,040 | 0 |
+| Varied partitions, seeds 40000 to 42999 | 118,613 | 119,063 | 0 |
+
+(The runner counts a few extra pass lines per definition, so "passed" can be slightly above "recorded".) The 24 failures
+of the first wide run led to the fix for `\uXXXX` and `\UXXXXXXXX` escapes in `MATCHES_STRING` patterns, which Python, JavaScript
+and Rust accept and PCRE2 does not; they are rewritten to `\x{...}` (commit `4e4856b`, test `core_regex_test`).
+
+Kept out of the comparison on purpose, because they are known dialect differences and not bugs: regular expressions
+that behave differently in PCRE2 and Python's `re`, matches that exceed the PCRE2 limits (match steps 100,000, depth
+10,000, heap 20 MiB), and strings longer than the long-string limit. The generator's `--dialect-differences` option
+produces them for inspection.
 
 ## Fuzzing the HTTP layer (10 November 2026)
 
@@ -458,6 +480,107 @@ invariant of the target itself (it required a scrubbed log line to hold no part 
 which the mask's own last four characters can re-form); the check was narrowed to a key inside an ordinary log
 line. That explanation was not reproduced directly.
 
+## Longer fuzz runs (10 November 2026)
+
+One hour per target, in a container (Clang, AddressSanitizer + UBSan, libFuzzer), several targets at a time
+(`JOBS`, see `tools/fuzz.sh`); logs and findings are kept under `~/.cache/split-fuzz-long*/` on the machine that ran them.
+
+| Target | Runs in one hour | Findings |
+|---|---|---|
+| `fuzz_api_parsers` | 51.3 million | none |
+| `fuzz_push` | 91.1 million | none |
+| `fuzz_matchers` | 116.3 million, and again 91.2 million after the fixes below | none (see the note on slow units) |
+| `fuzz_evaluator` | 46.5 million | none |
+| `fuzz_cache` | 12.4 million | none |
+| `fuzz_http` | 7.7 million | none |
+| `fuzz_definitions` | stopped by a finding, then 5.6 million on the fixed tree | one crash, fixed (below) |
+
+The definitions target found **undefined behaviour** within the hour: a change number written as a float outside the
+64-bit range (`{"ff":{"1d":[],"t":2222222222222222222222222}}`) was cast to `int64`. ARM saturates; x86-64 gives
+`INT64_MIN`; the C++ standard leaves it undefined. `TruncateToInt64` (`src/core/pycompat.cpp`) now saturates and
+returns 0 for NaN, and the localhost reader and the Configs reader use it. Tests: `core_pycompat_test`,
+`core_localhost_test`. The input is kept as `tests/fuzz/corpus/definitions/regress_float_change_number_out_of_range`.
+This is the kind of bug that would have shown only on a x86-64 device.
+
+Slow units: the second run reported one "slow unit" artifact in each of `fuzz_matchers` and `fuzz_definitions`, both
+"186 s" and both at the same minute. Two unrelated targets being slow for the same 186 s points at the host (the
+container or the machine stalled while other jobs were running), not at the inputs. Confirmed afterwards: run on their own in the same build, the two inputs take 17 ms and 21 ms. Both artifacts were host stalls, not slow inputs.
+
+What this does not show: fuzzing for hours finds shallow bugs in a small corpus; there is no coverage-guided run of the
+TLS layer, the Redis modes or a full SDK instance on a real device.
+
+## Mutation testing (10 November 2026)
+
+`tools/mutation/mutate.py` changes one source file one small way at a time (flip a comparison, swap `&&` and `||`, move
+a constant by one, remove a statement) in a private copy of the repository, then runs the tests that belong to that
+file (and the conformance suite for the core files). A mutant that no test notices "survived", and points at a
+behaviour nothing checks. A sample of up to 50 mutants per file was run.
+
+| Step | Mutants | Killed | Kill rate |
+|---|---|---|---|
+| First run, 15 core files (`configs.cpp` and `events.cpp` were mapped to the wrong tests and are left out), valid mutants only | 674 | 474 | 70% |
+| After the tests below, the same files | 675 | 548 | 81% |
+
+Of the mutants that were in both runs (537), the survivors fell from 178 to 81. Per-file results after the new tests
+include `fallback.cpp` 97%, `json.cpp` 97%, `semver.cpp` 96%, `int128.cpp` 94%, `matcher.cpp` 93%, `input.cpp` 93%,
+`events.cpp` 93% (62% before), `hash.cpp` 86%. The weakest files left are `localhost.cpp` (53%, the YAML reader,
+which the fuzzers and the differential runs cover but unit tests only partly), `model.cpp` (55%, mostly removed
+validation calls; not triaged one by one) and `regex.cpp` (67%). Runtime files: `consumer.cpp` 52%,
+`pluggable.cpp` 87%, `storage.cpp` 61%, `telemetry.cpp` 48%, `recorder.cpp` 43% with the wider test mapping
+(26% with `runtime_recorder_test` alone), `fork.cpp` 14% (only 7 mutants, mapped to `fork_test.cpp` alone; not
+investigated further). The samples differ between the first and second run, so file-by-file comparison is
+approximate.
+
+Many survivors are equivalent mutants (a `reserve()` size, a nesting depth that only matters beyond a limit, a bound
+that PCRE2 enforces anyway) and are not worth a test. Real gaps found and closed with tests:
+
+- `events.cpp` (the SDK_READY, SDK_UPDATE, timeout and from-cache rules) had no direct test: `core_events_test`.
+- Boundaries of the numeric rules (`<=` equality), set rules (empty sets, non-string members), the boolean rule
+  (whitespace, case, numeric expected value), and the matcher wire checks: `core_attribute_rules_test`.
+- Nested rule-based segments with excluded keys, and single partitions that do not cover the range:
+  `core_evaluator_test`.
+- Murmur3 (32 and 128 bit) and the legacy hash at every tail length and over block boundaries, with the expected
+  values taken from the Python SDK's own functions: `core_hash_test`.
+- `Int128` against the compiler's 128-bit integer over several hundred values (decimal round trip, comparison, floor to a
+  multiple, float conversion, 64-bit limits): `core_int128_test`. No bug was found.
+- Impression time truncation before 1970, the Bloom filter, unique-key separators and restore limits, LRU bounds:
+  `core_impressions_test`.
+- Python `repr` of strings, lists and maps, and JSON conversion: `core_input_test`.
+- Fallback treatment name characters and length limits and warning order: `core_fallback_test`.
+- Limits of event types, flag sets and properties, semver pre-release order, float formatting, JSON escaping,
+  regular-expression back-reference limit: the matching files.
+
+**A real difference found while triaging:** Python's `repr()` of a string escapes every non-printable code point
+(`\xad`, `\u200b`, `\u2028`, ...). `ReprStr` escapes only control characters and U+007F to U+00A0. It matters only
+when an attribute that is a list or object is turned into text for a string matcher and holds such characters. Not
+fixed; a Unicode "printable" table is needed. See `docs/risk-strategy.md`, risk 2.
+
+What mutation testing does not show: it measures whether the tests notice a change, not whether the code is right,
+and it ran on a sample.
+
+## Tests added in this round (10 November 2026)
+
+- `tests/runtime_consumer_edge_test.cpp` (consumer mode: retry once and uncertain writes, local cache TTL and size,
+  prefetch, flush timeout on destroy, ready callback), the pluggable adapter checks, and the fork generation and
+  abandon-after-fork checks in `tests/fork_test.cpp`.
+- The unit tests listed under mutation testing above.
+
+## Live service re-check (10 November 2026)
+
+On the final tree (macOS arm64, Release, device profile, staging service, a device key of the form `parity-user-7`;
+the SDK key is read from a file outside the repository and never printed):
+
+| Mode | Result |
+|---|---|
+| `rules` (the attribute, semver, boolean, set, date and whitelist rules against the staging flags) | Ready in about 4 s, 30 result lines, 0 mismatches against the expected treatments, exit 0 |
+| `track` | Ready in about 2.4 s; `Flush` delivered everything; streaming came up and periodic fetching stopped |
+| `negative` | 7 of 7 pass: empty key and empty device key are error values, a bad key evaluates to `control` and never becomes ready, an unreachable service gives `control` at once and `kTimeout` from the wait, and `Destroy` returns within the limit |
+
+Not repeated: the Linux live run and the one-hour soak (the earlier results above stand), the comparison against the
+JavaScript browser SDK, and checking the dashboard for the tracked event and impressions. The log line at destroy
+("Flushing queued data on destroy timed out; 1 impressions ... were not sent") appears in the `negative` run with
+the service unreachable; its wording and level are one of the open decisions in `docs/risk-strategy.md`, risk 4.
+
 ## Verification of the changes above (10 November 2026)
 
 | Build | Result |
@@ -470,12 +593,26 @@ line. That explanation was not reproduced directly.
 The GCC 11 build caught a compile error the macOS build did not (an ambiguous `Service({...})` brace
 initializer in the new Configs runtime test); it was fixed before the runs above.
 
+### After the fuzz, differential, mutation and new unit tests (10 November 2026, later)
+
+| Build | Result |
+|---|---|
+| macOS arm64, full unit suite (394 tests) and conformance | pass |
+| Linux GCC 11.4, C++20, AddressSanitizer and UBSan (`tools/docker-check.sh`, conformance not mounted) | pass (3 of 3) |
+| Linux Clang 18, C++17, ThreadSanitizer | pass (2 of 2) |
+| `tools/format.sh --check`, `tools/check-code-quality.sh` | pass |
+
+The first GCC 11 attempt failed to compile `core_int128_test.cpp`: `-Wpedantic` rejects the compiler's `__int128` as a
+type name. The test now declares it with `__extension__`. As with the earlier case, the macOS build did not catch it.
+
 ## Not covered yet
 
 - x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
 - The Redis build.
 - Soak runs of many hours, outage or reconnect behaviour over time, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
-- Fuzzing the Redis modes, and fuzzing for hours (each target has had minutes). Behaviour when memory runs out is an OOM kill, see the memory section.
+- Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
+- Python `repr()` of non-printable code points above U+00A0 (found by mutation testing, not fixed).
+- Mutation survivors left in `localhost.cpp`, `model.cpp`, the consumer and recorder runtime files (see the mutation section).
 
 ## Host safety tests
 

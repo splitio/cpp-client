@@ -29,14 +29,56 @@ NUMBERS = [0, 1, -1, 5, 10, 11, 18, 21, 100, 1.5, 10.0, -5.5, 2 ** 31, 2 ** 53, 
 TREATMENTS = ['on', 'off', 'v1', 'v2', 'red', 'blue']
 REGEXES = ['^[a-z]+-[0-9]{2,3}$', 'a+', '^$', '.*', '(a|b)+c', '^\\d+$', 'mid', '(?i)premium', '^.{3}$',
            '\\bzz\\b']
+# Patterns where Python's `re` and PCRE2 may differ: both accept them (the result must agree), or one rejects
+# them (the flag must then be rejected by both). Which is which is decided by Python, per pattern.
+EDGE_REGEXES = ['(a)\\1', '(?P<n>a)', '\\Z', '\\A', '(?=a)a', '(?<!a)b', '\\w+', '\\W', '\\d{2,}', '[[:alpha:]]', '(?i)x',
+                '(?s).', '(?m)^b', '(?x) a b', '^\\s*$', '[^a-z]', '\\u00e9', '\\x61', '\\x{61}', '\u00e9', '\u0130', '(?i)\u00df',
+                '(?i)i', '\\d', '\\s', '\\bname\\b', 'a++', 'a*+', '(?>a+)b', '(?#c)a', '.', '^.$', '$', '\\$', '[\\w-]+',
+                '[a-\\d]', '\\1', '(a)(?(1)b|c)', '(?i:A)b', '(?-i:A)', '\\N', '\\R', '\\X', '\\p{L}', '\\h', '\\Qa\\E',
+                '[', '(', '*a', 'a{2,1}', '\\', '(?<=a+)b', '(?<n>a)', '(?P<n>a)(?P<n>b)', '[z-a]', 'a**', '(?P=n)',
+                '[[.a.]]', '(?', '\\g1', '\\k<n>', '(?|a|b)', '(*FAIL)', '\\K', '\\G', '(a|b)*+c', '(a+)+$']
+
+
+INCLUDE_DIALECT_DIFFERENCES = False
+
+
+def regex_pool(rng):
+    pool = REGEXES if rng.random() < 0.5 else EDGE_REGEXES
+    if INCLUDE_DIALECT_DIFFERENCES:
+        return pool + list(DIALECT_DIFFERENCES)
+    return [p for p in pool if p not in DIALECT_DIFFERENCES]
 
 
 def pick_str(rng):
     return rng.choice(STRINGS)
 
 
+# Patterns on which the two SDKs disagree about whether the pattern is valid at all (never about what a valid
+# one matches: no value difference has been found). They are not generated unless --dialect-differences is
+# given, so a run stays clean; docs/qualification-results.md lists them.
+DIALECT_DIFFERENCES = {
+    '[[.a.]]': 'Python reads it as a plain character class; PCRE2 rejects POSIX collating elements',
+    '\\h': 'PCRE2 horizontal space; Python: bad escape',
+    '\\X': 'PCRE2 grapheme cluster; Python: bad escape',
+    '\\R': 'PCRE2 newline sequence; Python: bad escape',
+    '\\K': 'PCRE2 match reset; Python: bad escape',
+    '\\G': 'PCRE2 start-of-match anchor; Python: bad escape',
+    '\\Qa\\E': 'PCRE2 literal quoting; Python: bad escape',
+    '\\N': 'PCRE2 any character except newline; Python needs \\N{name}',
+    '\\x{61}': 'PCRE2 braced hex escape; Python: incomplete escape',
+    '(?|a|b)': 'PCRE2 branch reset group; Python: unknown extension',
+    '(?<n>a)': 'PCRE2 named group; Python only accepts (?P<n>...)',
+    '(*FAIL)': 'PCRE2 backtracking verb; Python: nothing to repeat',
+    '\\p{L}': 'Unicode property class (also Rust and JavaScript); Python re: bad escape',
+}
+
+
+LONG = ['a' * 10000, 'ab' * 5000 + 'c', 'x' * 100000, ' ' * 5000 + '5', '9' * 400, '1.' + '0' * 400 + '1']
+NON_FINITE = [{'$float': 'nan'}, {'$float': 'inf'}, {'$float': '-inf'}]
+
+
 def attribute_value(rng):
-    kind = rng.randrange(11)
+    kind = rng.randrange(14)
     if kind == 0:
         return rng.choice(NUMBERS)
     if kind == 1:
@@ -57,6 +99,12 @@ def attribute_value(rng):
         return {'nested': pick_str(rng)}
     if kind == 9:
         return rng.choice([1700000000000, 1700000000, 1800000000000, 1.7e12])
+    if kind == 11:
+        return rng.choice(NON_FINITE)
+    if kind == 12:
+        return [rng.choice(NON_FINITE), pick_str(rng)]
+    if kind == 13:
+        return rng.choice(LONG)
     return rng.choice(STRINGS + SEMVERS)
 
 
@@ -93,10 +141,12 @@ def matcher(rng, flag_names, rbs_names, segment_names, allow_dependency):
     elif kind in ('WHITELIST', 'STARTS_WITH', 'ENDS_WITH', 'CONTAINS_STRING', 'EQUAL_TO_SET', 'PART_OF_SET',
                   'CONTAINS_ALL_OF_SET', 'CONTAINS_ANY_OF_SET'):
         m['whitelistMatcherData'] = {'whitelist': [pick_str(rng) for _ in range(rng.randrange(1, 4))]}
+        if rng.random() < 0.03:
+            m['whitelistMatcherData']['whitelist'] += ['w%d' % i for i in range(rng.choice([500, 5000]))]
     elif kind == 'IN_LIST_SEMVER':
         m['whitelistMatcherData'] = {'whitelist': [rng.choice(SEMVERS) for _ in range(rng.randrange(1, 4))]}
     elif kind == 'MATCHES_STRING':
-        m['stringMatcherData'] = rng.choice(REGEXES)
+        m['stringMatcherData'] = rng.choice(regex_pool(rng))
     elif kind == 'EQUAL_TO_BOOLEAN':
         m['booleanMatcherData'] = rng.choice([True, False])
     elif kind in ('EQUAL_TO_SEMVER', 'GREATER_THAN_OR_EQUAL_TO_SEMVER', 'LESS_THAN_OR_EQUAL_TO_SEMVER'):
@@ -139,7 +189,7 @@ def make_flag(rng, name, earlier, rbs_names, segment_names):
             'algo': rng.choice([1, 2, 2]), 'configurations': {}, 'sets': [], 'impressionsDisabled': False,
             'prerequisites': [],
             'conditions': [condition(rng, earlier, rbs_names, segment_names, True)
-                           for _ in range(rng.randrange(1, 4))]}
+                           for _ in range(rng.choice([1, 2, 3, 3, 40]) if rng.random() < 0.1 else rng.randrange(1, 4))]}
     if rng.random() < 0.4:
         flag['configurations'] = {'on': '{"a":1}', 'off': None}
     if earlier and rng.random() < 0.2:
@@ -147,37 +197,79 @@ def make_flag(rng, name, earlier, rbs_names, segment_names):
     return flag
 
 
-def make_rbs(rng, name, segment_names):
+def make_rbs(rng, name, segment_names, rbs_names):
     return {'changeNumber': 10, 'name': name, 'status': 'ACTIVE', 'trafficTypeName': 'user',
             'excluded': {'keys': rng.sample(KEYS, rng.randrange(0, 3)),
                          'segments': [{'name': rng.choice(segment_names), 'type': 'standard'}
                                       for _ in range(rng.randrange(0, 2))]},
-            'conditions': [condition(rng, [], [], segment_names, False, rbs=True)
+            'conditions': [condition(rng, [], rbs_names, segment_names, False, rbs=True)
                            for _ in range(rng.randrange(0, 3))]}
 
 
 def make_doc(rng, seed, case_count):
+    """cyclic: flags and rule-based segments may refer to any other (or themselves). big: very large segments."""
+    cyclic = rng.random() < 0.25
+    big = rng.random() < 0.08
     segment_names = ['seg_a', 'seg_b', 'empty']
     segments = {'seg_a': rng.sample(KEYS, 6), 'seg_b': rng.sample(KEYS, 3), 'empty': []}
-    rbs = [make_rbs(rng, 'rbs_%d' % i, segment_names) for i in range(rng.randrange(0, 3))]
+    big_keys = ['u%d' % i for i in range(rng.choice([2000, 20000]))]
+    if big:
+        segment_names.append('seg_big')
+        segments['seg_big'] = big_keys + rng.sample(KEYS, 6)
+    count = rng.randrange(0, 3)
+    rbs_all = ['rbs_%d' % i for i in range(count)]
+    rbs = [make_rbs(rng, name, segment_names, rbs_all if cyclic else []) for name in rbs_all]
     rbs_names = [r['name'] for r in rbs]
-    flags, names = [], []
-    for i in range(rng.randrange(2, 7)):
-        name = 'flag_%d' % i
-        flags.append(make_flag(rng, name, list(names), rbs_names, segment_names))
-        names.append(name)
+    names = ['flag_%d' % i for i in range(rng.randrange(2, 7))]
+    flags = [make_flag(rng, name, names if cyclic else names[:i], rbs_names, segment_names)
+             for i, name in enumerate(names)]
+    keys = KEYS + (big_keys[:50] + ['u1999', 'u0'] if big else [])
     cases = []
     for flag_name in names + ['missing_flag']:
         for j in range(case_count):
             attrs = {a: attribute_value(rng) for a in rng.sample(ATTRS, rng.randrange(0, len(ATTRS) + 1))}
-            case = {'id': '%s-%d' % (flag_name, j), 'key': rng.choice(KEYS), 'bucketingKey': None,
+            case = {'id': '%s-%d' % (flag_name, j), 'key': rng.choice(keys), 'bucketingKey': None,
                     'flag': flag_name, 'attributes': attrs if rng.random() < 0.9 else None,
                     'expected': None}
             if rng.random() < 0.2:
-                case['bucketingKey'] = rng.choice(KEYS)
+                case['bucketingKey'] = rng.choice(keys)
             cases.append(case)
     return {'schemaVersion': 1, 'kind': 'evaluation', 'description': 'random cases, seed %d' % seed, 'flags': flags,
             'ruleBasedSegments': rbs, 'segments': segments, 'cases': cases}
+
+
+def revive(value):
+    """Turns the {"$float": "nan"|"inf"|"-inf"} markers back into floats: JSON has no literal for them."""
+    if isinstance(value, dict):
+        if set(value) == {'$float'}:
+            return float(value['$float'])
+        return {k: revive(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [revive(v) for v in value]
+    return value
+
+
+def rejected_by_python(doc):
+    """Splits out the flags and rule-based segments the Python SDK refuses to load (an invalid regex, for
+    one). Returns (doc without them, [(name, message, one-item doc)])."""
+    from splitio.models import rule_based_segments, splits
+    rejected = []
+    for key, loader in (('flags', splits.from_raw), ('ruleBasedSegments', rule_based_segments.from_raw)):
+        kept = []
+        for item in doc[key]:
+            try:
+                loader(json.loads(json.dumps(item)))
+                kept.append(item)
+            except Exception as exc:  # pylint: disable=broad-except
+                one = {'schemaVersion': 1, 'kind': 'evaluation', 'segments': {}, 'flags': [], 'ruleBasedSegments': [],
+                       'description': 'Python rejects %s %s' % (key, item['name'])}
+                one[key] = [item]
+                one['cases'] = [{'id': 'rejected-%s' % item['name'], 'key': 'k', 'bucketingKey': None,
+                                 'flag': item['name'], 'attributes': None,
+                                 'expected': {'exception': '%s: %s' % (type(exc).__name__, exc)}}]
+                rejected.append(one)
+        doc[key] = kept
+    return doc, rejected
 
 
 def main():
@@ -188,7 +280,11 @@ def main():
     parser.add_argument('--seeds', type=int, default=50)
     parser.add_argument('--first-seed', type=int, default=1)
     parser.add_argument('--cases', type=int, default=8, help='cases per flag')
+    parser.add_argument('--dialect-differences', action='store_true',
+                        help='also generate the regex patterns the SDKs are known to disagree on')
     args = parser.parse_args()
+    global INCLUDE_DIALECT_DIFFERENCES
+    INCLUDE_DIALECT_DIFFERENCES = args.dialect_differences
 
     sys.path.insert(0, args.python_client)
     sys.path.insert(0, os.path.join(args.conformance, 'runners', 'python'))
@@ -202,27 +298,40 @@ def main():
     for stale in os.listdir(out_cases):
         os.remove(os.path.join(out_cases, stale))
 
-    total = skipped = 0
+    def write(name, doc):
+        with open(os.path.join(out_cases, name), 'w', encoding='utf-8') as out:
+            json.dump(doc, out, ensure_ascii=False)
+
+    total = skipped = rejects = 0
     exceptions = []
     for seed in range(args.first_seed, args.first_seed + args.seeds):
         rng = random.Random(seed)
-        doc = make_doc(rng, seed, args.cases)
-        recorded = []
-        for case_id, _, actual in kinds.run_evaluation(json.loads(json.dumps(doc))):
+        doc, rejected = rejected_by_python(make_doc(rng, seed, args.cases))
+        for i, one in enumerate(rejected):
+            write('random_%05d_reject_%d.json' % (seed, i), one)
+        rejects += len(rejected)
+        recorded, crashed = [], []
+        python_doc = revive(json.loads(json.dumps(doc)))
+        for case_id, _, actual in kinds.run_evaluation(python_doc):
             case = next(c for c in doc['cases'] if c['id'] == case_id)
             if 'exception' in actual:
                 exceptions.append({'seed': seed, 'case': case_id, 'python': actual['exception']})
                 skipped += 1
+                crashed.append(case)
                 continue
             case['expected'] = actual
             recorded.append(case)
-        doc['cases'] = recorded
         total += len(recorded)
-        with open(os.path.join(out_cases, 'random_%05d.json' % seed), 'w', encoding='utf-8') as out:
-            json.dump(doc, out, ensure_ascii=False)
+        # Cases Python itself fails on (a dependency cycle overflows its stack) still go to C++: it need not
+        # agree with anything, but it must not crash or hang. They run under robust_*, whose result is ignored.
+        if crashed:
+            write('robust_%05d.json' % seed, dict(doc, cases=crashed))
+        doc['cases'] = recorded
+        write('random_%05d.json' % seed, doc)
     with open(os.path.join(args.out, 'python_exceptions.json'), 'w', encoding='utf-8') as out:
         json.dump(exceptions, out, indent=1, ensure_ascii=False)
-    print('seeds %d, cases %d recorded, %d where the Python SDK raised' % (args.seeds, total, skipped))
+    print('seeds %d, cases %d recorded, %d where the Python SDK raised, %d definitions it rejects'
+          % (args.seeds, total, skipped, rejects))
 
 
 if __name__ == '__main__':

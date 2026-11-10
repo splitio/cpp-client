@@ -1,5 +1,6 @@
 // Executor for the `evaluation` case kind.
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -110,6 +111,28 @@ std::string StringMember(const Json& c, const char* name) {
     return v.is_string() ? v.get<std::string>() : std::string();
 }
 
+// The differential generator cannot write NaN or infinity in JSON, so it writes {"$float": "nan"|"inf"|"-inf"}
+// where an attribute holds one.
+Json ReviveNonFinite(const Json& v) {
+    if (v.is_object() && v.size() == 1 && v.contains("$float") && v["$float"].is_string()) {
+        const std::string kind = v["$float"].get<std::string>();
+        if (kind == "nan") return Json(std::numeric_limits<double>::quiet_NaN());
+        if (kind == "inf") return Json(std::numeric_limits<double>::infinity());
+        if (kind == "-inf") return Json(-std::numeric_limits<double>::infinity());
+    }
+    if (v.is_object()) {
+        Json out = Json::object();
+        for (auto it = v.begin(); it != v.end(); ++it) out[it.key()] = ReviveNonFinite(it.value());
+        return out;
+    }
+    if (v.is_array()) {
+        Json out = Json::array();
+        for (const auto& item : v) out.push_back(ReviveNonFinite(item));
+        return out;
+    }
+    return v;
+}
+
 }  // namespace
 
 std::vector<CaseResult> RunEvaluation(const Json& doc) {
@@ -127,7 +150,7 @@ std::vector<CaseResult> RunEvaluation(const Json& doc) {
             const Json& bk = Member(c, "bucketingKey");
             std::optional<std::string_view> bucketing;
             if (bk.is_string()) bucketing = bk.get_ref<const std::string&>();
-            const Json& attrs = Member(c, "attributes");
+            const Json attrs = ReviveNonFinite(Member(c, "attributes"));
             const auto r = evaluator.Evaluate(data, key, bucketing, flag, attrs.is_object() ? &attrs : nullptr);
             actual = Json{
                 {"treatment", r.treatment}, {"label", OptionalJson(r.label)}, {"config", OptionalJson(r.config)}};

@@ -399,14 +399,83 @@ beta Configs client), `core/json.cpp` 73%, `core/unicode.cpp` 74%, `sdk/try_crea
 40% (the fork tests do not run under this build). The client-side device path (`runtime/api`, `cache`, `sync`,
 `push`, `delivery`, `recorder`, `core/evaluator`, `matcher`, `push`) is between 88% and 99%.
 
-Not done: raising coverage of the files above, and measuring it for the device profile alone.
+### Device profile, after adding tests (10 November 2026)
+
+`DEVICE=1 tools/coverage.sh` builds with `-DSPLIT_DEVICE_PROFILE=ON` (no Redis). All 3 ctest targets pass.
+
+| | Before tests | After tests |
+|---|---|---|
+| Lines | 89.2% (8,395 of 9,408) | 90.8% (8,586 of 9,456) |
+| Functions | 96.2% | 96.9% |
+| Branches | 50.6% | 51.8% |
+
+| File | Before | After |
+|---|---|---|
+| `runtime/localhost.cpp` | 63% | 96% |
+| `runtime/configs.cpp` | 73% | 94% |
+| `core/json.cpp` | 73% | 99% |
+| `core/unicode.cpp` | 78% | 98% |
+| `sdk/try_create.hpp` | 51% | 52% (see below) |
+| `runtime/consumer.cpp`, `runtime/pluggable.cpp` | 72%, 68% | unchanged (Redis and wrapper consumer modes) |
+| `runtime/fork.cpp` | 40% | unchanged (needs a real `fork`, which the coverage build does not exercise) |
+
+`try_create.hpp` is a template, and gcov counts each instantiation separately. The generic template is now tested
+directly for all five outcomes (value, `SdkError` passed on, `bad_alloc`, other exception, non-exception); the
+remaining uncovered lines are in instantiations for the other factories.
+
+New tests: `tests/core_json_unicode_test.cpp`, `tests/runtime_localhost_test.cpp`, `tests/runtime_configs_test.cpp`,
+`tests/sdk_try_create_test.cpp`. They cover behaviour that already worked, so unlike the Unicode fixes they did not
+fail first.
+
+## Differential testing against the Python SDK (10 November 2026)
+
+`tools/differential/run.sh [seeds] [first-seed]` generates random flags, rule-based segments, segments and inputs
+(every matcher type, attribute values of every kind, semver and regex edge cases, prerequisites and dependencies),
+asks the Python SDK what each case evaluates to (through the conformance suite's own Python executor) and runs the
+C++ evaluator over the same cases (`split_conformance`). Any difference is a failed case.
+
+About 520,000 cases (seeds 1 to 300, then 10,000 to 19,999) now match. Two differences were found and fixed, each
+with a test that failed before the fix:
+
+- Python's `int()` reads any Unicode decimal digit (category Nd, for example Arabic-Indic or fullwidth digits). The
+  C++ parser took ASCII digits only, so `"١٢٣"` was not a number where Python reads 123.
+- A semver pre-release part that is `isnumeric()` is read with `int()` in Python. A Unicode decimal digit is
+  therefore its value, and a numeric character `int()` cannot read (`²`, a CJK numeral) makes the version invalid.
+  C++ rejected every non-ASCII numeric part and treated CJK numerals as text.
+
+Not generated yet: dependency cycles, invalid regexes (the Python SDK fails while loading the flag), NaN and
+infinity attribute values (not valid JSON), and large-segment matchers.
+
+## Fuzzing the HTTP layer (10 November 2026)
+
+`tests/fuzz/fuzz_http.cpp` has three entry points: URL building, percent-encoding, certificate pinning and the log
+scrubbers, checked against invariants; the SSE decoder with every event handed to the event parser; and a real
+`HttpClient` (libcurl) talking over loopback to a server that answers with the fuzzer's bytes, as GET, GET by path,
+POST and streamed GET. Redirects the response asks for are rewritten to point back at the loopback server.
+
+A 10-minute run: 3,282,188 inputs, no crash, hang or out-of-memory finding. The first 2-minute run stopped on an
+invariant of the target itself (it required a scrubbed log line to hold no part of a key made of repeated bytes,
+which the mask's own last four characters can re-form); the check was narrowed to a key inside an ordinary log
+line. That explanation was not reproduced directly.
+
+## Verification of the changes above (10 November 2026)
+
+| Build | Result |
+|---|---|
+| macOS arm64, full unit suite and conformance (329 tests) | pass |
+| Linux GCC 11, C++20, AddressSanitizer and UBSan | pass (3 of 3) |
+| Linux Clang 18, C++17, ThreadSanitizer | pass (2 of 2) |
+| Linux GCC 13, C++17, no sanitizer | pass (2 of 2) |
+
+The GCC 11 build caught a compile error the macOS build did not (an ambiguous `Service({...})` brace
+initializer in the new Configs runtime test); it was fixed before the runs above.
 
 ## Not covered yet
 
 - x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
 - The Redis build.
 - Soak runs of many hours, outage or reconnect behaviour over time, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
-- Fuzzing the HTTP layer itself (only scripted hostile responses), the Redis modes, and fuzzing for hours. Behaviour when memory runs out is an OOM kill, see the memory section.
+- Fuzzing the Redis modes, and fuzzing for hours (each target has had minutes). Behaviour when memory runs out is an OOM kill, see the memory section.
 
 ## Host safety tests
 

@@ -95,3 +95,22 @@ SPLIT_TEST(pycompat_strip_and_digits) {
     CHECK_EQ(CmpDigits("12", "13"), -1);
     CHECK_EQ(CmpDigits("5", "5"), 0);
 }
+
+// int(float) truncates toward zero. Python's int has no limit; this one saturates at the int64 range, and
+// the same on every CPU (a plain cast is undefined for a value out of range and differs between ARM and x86).
+SPLIT_TEST(pycompat_float_to_int64_truncates_and_saturates) {
+    const auto max = std::numeric_limits<std::int64_t>::max();
+    const auto min = std::numeric_limits<std::int64_t>::min();
+    CHECK_EQ(TruncateToInt64(0.0), static_cast<std::int64_t>(0));
+    CHECK_EQ(TruncateToInt64(5.9), static_cast<std::int64_t>(5));
+    CHECK_EQ(TruncateToInt64(-5.9), static_cast<std::int64_t>(-5));
+    CHECK_EQ(TruncateToInt64(-0.5), static_cast<std::int64_t>(0));
+    CHECK_EQ(TruncateToInt64(1e18), static_cast<std::int64_t>(1000000000000000000));
+    CHECK_EQ(TruncateToInt64(9.3e18), max);
+    CHECK_EQ(TruncateToInt64(2.2e24), max);
+    CHECK_EQ(TruncateToInt64(-9.3e18), min);
+    CHECK_EQ(TruncateToInt64(-2.2e24), min);
+    CHECK_EQ(TruncateToInt64(std::numeric_limits<double>::infinity()), max);
+    CHECK_EQ(TruncateToInt64(-std::numeric_limits<double>::infinity()), min);
+    CHECK_EQ(TruncateToInt64(std::nan("")), static_cast<std::int64_t>(0));
+}

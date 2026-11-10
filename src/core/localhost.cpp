@@ -8,6 +8,7 @@
 
 #include "core/error.hpp"
 #include "core/input.hpp"
+#include "core/pycompat.hpp"
 #include "core/validation.hpp"
 
 namespace split::core {
@@ -134,7 +135,7 @@ Json ParseText(std::string_view text) {
 std::optional<std::int64_t> AsInt(const Json* v) {
     if (v == nullptr || v->is_null()) return std::nullopt;
     if (v->is_number_integer()) return v->get<std::int64_t>();
-    if (v->is_number_float()) return static_cast<std::int64_t>(v->get<double>());
+    if (v->is_number_float()) return TruncateToInt64(v->get<double>());
     return std::nullopt;
 }
 

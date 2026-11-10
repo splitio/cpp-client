@@ -1,3 +1,4 @@
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -111,4 +112,11 @@ SPLIT_TEST(localhost_static_files_replace_every_flag) {
     split::core::ApplyStatic(store, split::core::ParseLegacyDefinitions("b off\n"));
     CHECK(store.flag("a") == nullptr);
     CHECK(store.flag("b") != nullptr);
+}
+
+// A change number too large for 64 bits is the largest one on every CPU, not whatever a float cast gives.
+SPLIT_TEST(localhost_huge_float_change_numbers_saturate) {
+    const auto segment =
+        split::core::ParseSegmentFile("{\"name\":\"beta\",\"added\":[],\"removed\":[],\"till\":2.2e24}");
+    CHECK_EQ(segment.till, std::numeric_limits<std::int64_t>::max());
 }

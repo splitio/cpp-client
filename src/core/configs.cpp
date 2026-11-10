@@ -7,6 +7,7 @@
 
 #include "core/error.hpp"
 #include "core/matcher.hpp"
+#include "core/pycompat.hpp"
 
 namespace split::core::configs {
 
@@ -49,7 +50,7 @@ std::int64_t IntegerOr(const Json& object, const char* name, std::int64_t fallba
     const Json* value = Member(object, name);
     if (value == nullptr) return fallback;
     if (value->is_number_integer()) return value->get<std::int64_t>();
-    if (value->is_number_float()) return static_cast<std::int64_t>(value->get<double>());
+    if (value->is_number_float()) return TruncateToInt64(value->get<double>());
     return fallback;
 }
 

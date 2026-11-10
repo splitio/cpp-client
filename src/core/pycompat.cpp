@@ -1,6 +1,7 @@
 #include "core/pycompat.hpp"
 
 #include <charconv>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <system_error>
@@ -8,6 +9,15 @@
 #include "core/unicode.hpp"
 
 namespace split::core {
+
+std::int64_t TruncateToInt64(double f) noexcept {
+    if (std::isnan(f)) return 0;
+    // 2^63 is exactly representable; anything at or above it, or below -2^63, is out of range.
+    constexpr double kLimit = 9223372036854775808.0;
+    if (f >= kLimit) return INT64_MAX;
+    if (f < -kLimit) return INT64_MIN;
+    return static_cast<std::int64_t>(f);
+}
 
 bool IsPySpace(char32_t cp) noexcept { return IsWhitespace(cp) || (cp >= 0x1C && cp <= 0x1F); }
 

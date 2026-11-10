@@ -158,3 +158,17 @@ SPLIT_TEST(unicode_classifies_whitespace_and_numbers) {
     CHECK_EQ(DecimalDigitValue(U'a'), -1);
     CHECK_EQ(DecimalDigitValue(0x10FFFF), -1);
 }
+
+SPLIT_TEST(json_dumps_escapes_like_python_with_ensure_ascii) {
+    using split::core::Json;
+    using split::core::JsonDumps;
+    CHECK_EQ(JsonDumps(Json(" ~az09")), std::string("\" ~az09\""));
+    CHECK_EQ(JsonDumps(Json(std::string("\x1f", 1))), std::string("\"\\u001f\""));
+    CHECK_EQ(JsonDumps(Json("\x7f")), std::string("\"\\u007f\""));
+    CHECK_EQ(JsonDumps(Json("\b\f\n\r\t\"\\")), std::string("\"\\b\\f\\n\\r\\t\\\"\\\\\""));
+    CHECK_EQ(JsonDumps(Json("\xc3\xa9")), std::string("\"\\u00e9\""));
+    CHECK_EQ(JsonDumps(Json("\xef\xbf\xbf")), std::string("\"\\uffff\""));
+    // a code point above the BMP is written as a surrogate pair, from U+10000 up
+    CHECK_EQ(JsonDumps(Json("\xf0\x90\x80\x80")), std::string("\"\\ud800\\udc00\""));
+    CHECK_EQ(JsonDumps(Json("\xf0\x9f\x98\x80")), std::string("\"\\ud83d\\ude00\""));
+}

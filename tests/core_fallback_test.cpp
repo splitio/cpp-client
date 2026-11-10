@@ -1,4 +1,5 @@
 #include <string>
+#include <vector>
 
 #include "check.hpp"
 #include "core/fallback.hpp"
@@ -47,4 +48,53 @@ SPLIT_TEST(fallback_treatment_regex) {
     CHECK(!MatchesTreatmentRegex(""));
     CHECK(!MatchesTreatmentRegex("\n"));
     CHECK(!MatchesTreatmentRegex("on\n\n"));
+}
+
+SPLIT_TEST(fallback_treatment_names_follow_the_regex_at_its_edges) {
+    for (const char* ok : {"a", "z", "A", "Z", "0", "9", "0.5", "9z", "a-b_c9", "Z9-", "1.2.3", "abc\n"}) {
+        CHECK(MatchesTreatmentRegex(ok));
+    }
+    for (const char* bad :
+         {"", "\n", "-a", "_a", ".5", "a.b", "a b", "a\n\n", "é", "a:b", "@", "[", "`", "{", "/", ":"}) {
+        CHECK(!MatchesTreatmentRegex(bad));
+    }
+    // first characters just outside each range
+    CHECK(!MatchesTreatmentRegex("@a"));
+    CHECK(!MatchesTreatmentRegex("[a"));
+    CHECK(!MatchesTreatmentRegex("`a"));
+    CHECK(!MatchesTreatmentRegex("{a"));
+    CHECK(!MatchesTreatmentRegex("/1"));
+    CHECK(!MatchesTreatmentRegex(":1"));
+    CHECK(!MatchesTreatmentRegex("a@"));
+    CHECK(!MatchesTreatmentRegex("a["));
+    CHECK(!MatchesTreatmentRegex("a`"));
+    CHECK(!MatchesTreatmentRegex("a{"));
+    CHECK(!MatchesTreatmentRegex("a/"));
+    CHECK(!MatchesTreatmentRegex("a:"));
+}
+
+SPLIT_TEST(fallback_treatment_length_limit_counts_characters_not_bytes) {
+    FallbackTreatmentsConfig cfg;
+    cfg.global = FallbackTreatment{std::string(100, 'a'), std::nullopt};
+    auto [kept, warnings] = cfg.sanitized();
+    CHECK(kept.global.has_value());
+    CHECK(warnings.empty());
+    cfg.global = FallbackTreatment{std::string(101, 'a'), std::nullopt};
+    auto [dropped, more] = cfg.sanitized();
+    CHECK(!dropped.global.has_value());
+    CHECK_EQ(more.size(), static_cast<std::size_t>(2));
+}
+
+SPLIT_TEST(fallback_warnings_for_discarded_flags_come_out_in_name_order) {
+    FallbackTreatmentsConfig cfg;
+    for (const char* name : {"zeta", "alpha", "mid", "beta"})
+        cfg.by_flag.emplace(name, FallbackTreatment{"bad value", std::nullopt});
+    const auto [kept, warnings] = cfg.sanitized();
+    CHECK(kept.by_flag.empty());
+    std::vector<std::string> flags;
+    for (const auto& w : warnings) {
+        const auto at = w.find("feature flag ");
+        if (at != std::string::npos) flags.push_back(w.substr(at + 13, w.find(' ', at + 13) - at - 13));
+    }
+    CHECK(flags == (std::vector<std::string>{"alpha", "beta", "mid", "zeta"}));
 }

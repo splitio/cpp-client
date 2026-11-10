@@ -33,6 +33,11 @@ constexpr std::int64_t kT0 = 1699992000000;  // on an hour boundary
 SPLIT_TEST(impressions_truncate_time_to_hour) {
     CHECK_EQ(split::core::TruncateTime(kT0 + 59 * 60 * 1000), kT0);
     CHECK_EQ(split::core::TruncateTime(kT0 + kHourMs), kT0 + kHourMs);
+    // before 1970 the result stays at or before the input, and an exact hour stays put
+    CHECK_EQ(split::core::TruncateTime(-1), -kHourMs);
+    CHECK_EQ(split::core::TruncateTime(-kHourMs), -kHourMs);
+    CHECK_EQ(split::core::TruncateTime(-kHourMs - 1), -2 * kHourMs);
+    CHECK_EQ(split::core::TruncateTime(0), static_cast<std::int64_t>(0));
 }
 
 SPLIT_TEST(impressions_hash_input_fills_unknown_fields) {
@@ -146,4 +151,72 @@ SPLIT_TEST(impressions_mode_parsing_is_case_insensitive) {
     CHECK(split::core::ParseImpressionsMode("DEBUG") == ImpressionsMode::kDebug);
     CHECK(split::core::ParseImpressionsMode("none") == ImpressionsMode::kNone);
     CHECK(split::core::ParseImpressionsMode("bogus") == ImpressionsMode::kOptimized);
+}
+
+SPLIT_TEST(impressions_lru_stays_at_its_size_and_clears) {
+    LruCache cache(3);
+    for (std::uint64_t k = 1; k <= 10; ++k) CHECK(!cache.TestAndSet(k, static_cast<std::int64_t>(k)));
+    CHECK_EQ(cache.Size(), static_cast<std::size_t>(3));
+    // the three newest are kept, the others were forgotten
+    CHECK(cache.TestAndSet(10, 100) == 10);
+    CHECK(!cache.TestAndSet(1, 1));
+    cache.Clear();
+    CHECK_EQ(cache.Size(), static_cast<std::size_t>(0));
+    CHECK(!cache.TestAndSet(10, 5));
+}
+
+SPLIT_TEST(impressions_bloom_filter_forgets_everything_when_cleared) {
+    split::core::BloomFilter filter(100, 0.01);
+    for (int i = 0; i < 50; ++i) filter.Add("key" + std::to_string(i));
+    filter.Clear();
+    for (int i = 0; i < 50; ++i) CHECK(!filter.Contains("key" + std::to_string(i)));
+}
+
+SPLIT_TEST(impressions_unique_keys_do_not_collide_across_feature_and_key_boundaries) {
+    split::core::UniqueKeysTracker tracker(100);
+    CHECK(tracker.Track("c", "ab"));
+    CHECK(tracker.Track("bc", "a"));
+    CHECK(tracker.Track("", "abc"));
+    CHECK(tracker.Track("abc", ""));
+    CHECK_EQ(tracker.Size(), static_cast<std::size_t>(4));
+}
+
+SPLIT_TEST(impressions_unique_keys_restore_stops_at_the_limit) {
+    split::core::UniqueKeysTracker tracker(100);
+    // nothing is held yet: the first two fit, the third is dropped, and keys already held are not recounted
+    CHECK_EQ(tracker.Restore("f", {"k1", "k2", "k3"}, 2), static_cast<std::size_t>(1));
+    CHECK_EQ(tracker.Size(), static_cast<std::size_t>(2));
+    CHECK_EQ(tracker.Restore("f", {"k1", "k2"}, 2), static_cast<std::size_t>(0));
+    CHECK_EQ(tracker.Size(), static_cast<std::size_t>(2));
+    // a feature whose keys were all dropped leaves nothing behind
+    CHECK_EQ(tracker.Restore("g", {"x"}, 2), static_cast<std::size_t>(1));
+    auto [keys, size] = tracker.PopAll();
+    CHECK_EQ(size, static_cast<std::size_t>(2));
+    CHECK(keys.count("g") == 0);
+    CHECK(keys.count("f") == 1);
+}
+
+SPLIT_TEST(impressions_counter_restore_merges_and_stops_at_the_limit) {
+    Counter c;
+    using split::core::CountPerFeature;
+    const std::vector<CountPerFeature> counts{{"f", kT0, 2}, {"g", kT0, 3}, {"h", kT0, 4}};
+    CHECK_EQ(c.Restore(counts, 2), static_cast<std::size_t>(1));
+    CHECK_EQ(c.Size(), static_cast<std::size_t>(2));
+    // a count for an entry already held is added even at the limit
+    CHECK_EQ(c.Restore({{"f", kT0, 5}}, 2), static_cast<std::size_t>(0));
+    auto popped = c.PopAll();
+    std::int64_t total = 0;
+    for (const auto& p : popped) total += p.count;
+    CHECK_EQ(total, static_cast<std::int64_t>(2 + 3 + 5));
+}
+
+SPLIT_TEST(impressions_manager_keeps_unique_keys_and_counts_for_every_routed_impression) {
+    split::core::ImpressionsManager manager(ImpressionsMode::kOptimized);
+    auto [out, deduped] = manager.Process(
+        {{Make("k1", "a", kT0), true}, {Make("k2", "b", kT0), true}, {Make("k3", "c", kT0), false}}, kT0);
+    CHECK_EQ(out.unique_keys.size(), static_cast<std::size_t>(2));
+    CHECK_EQ(out.to_count.size(), static_cast<std::size_t>(2));
+    CHECK_EQ(out.to_log.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(out.for_listener.size(), static_cast<std::size_t>(3));
+    CHECK_EQ(deduped, static_cast<std::size_t>(2));
 }

@@ -168,7 +168,8 @@ SPLIT_TEST(consumer_prefetch_follows_prerequisites_rule_based_segments_and_their
     auto store = std::make_shared<TestStore>();
     store->values["SPLITIO.split.f0"] = MakeFlag("f0", {MakeMatcher("ALL_KEYS")}).dump();
     store->values["SPLITIO.split.f1"] =
-        MakeFlag("f1", {MakeMatcher("IN_RULE_BASED_SEGMENT", "r1")}, Json::array({Json{{"n", "f0"}, {"ts", {"on"}}}})).dump();
+        MakeFlag("f1", {MakeMatcher("IN_RULE_BASED_SEGMENT", "r1")}, Json::array({Json{{"n", "f0"}, {"ts", {"on"}}}}))
+            .dump();
     store->values["SPLITIO.rbsegment.r1"] =
         MakeRbs("r1", {MakeMatcher("IN_SEGMENT", "seg")}, Json::array({Json{{"name", "r2"}, {"type", "rule-based"}}}))
             .dump();
@@ -298,7 +299,8 @@ SPLIT_TEST(consumer_payloads_match_what_the_synchronizer_reads) {
     bare.key_name = "k";
     bare.feature = "f";
     bare.treatment = "off";
-    CHECK(m.impression(bare).find(R"("b": null, "f": "f", "t": "off", "r": null, "c": null, "m": 0, "properties": null)") !=
+    CHECK(m.impression(bare).find(
+              R"("b": null, "f": "f", "t": "off", "r": null, "c": null, "m": 0, "properties": null)") !=
           std::string::npos);
 
     split::core::Event e;
@@ -363,7 +365,7 @@ SPLIT_TEST(consumer_waits_for_the_store_and_reports_the_failure_until_it_answers
     }));
     CHECK(store->values.at(init_key).find("\"aF\": 3") != std::string::npos);
     consumer.stop();
-    consumer.stop();  // idempotent
+    consumer.stop();   // idempotent
     consumer.Start();  // and a stopped consumer does not start again
     CHECK(consumer.IsReady());
 }
@@ -499,7 +501,7 @@ SPLIT_TEST(consumer_unique_keys_are_kept_for_the_next_flush_when_nothing_was_sto
     auto store = std::make_shared<TestStore>();
     ConsumerRecorder recorder(std::make_shared<PluggableBackend>(store, std::nullopt),
                               Metadata{SdkMetadata{"v", "n", "i"}}, split::core::ImpressionsMode::kNone, {});
-    CHECK(recorder.FlushCounts());     // nothing to write
+    CHECK(recorder.FlushCounts());  // nothing to write
     CHECK(recorder.FlushUniqueKeys());
     split::core::DecoratedImpression d;
     d.impression.key_name = "a";

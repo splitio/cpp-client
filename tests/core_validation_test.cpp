@@ -139,3 +139,40 @@ SPLIT_TEST(validate_factory_and_flag_sets) {
     CHECK(sets == std::vector<std::string>{"web"});
     CHECK_EQ(logs.size(), std::size_t{3});
 }
+
+SPLIT_TEST(validate_limits_are_inclusive_at_their_edges) {
+    Logs logs;
+    // event type: 80 characters, and a digit may start it
+    CHECK(ValidateEventType(logs, Input::string("0" + std::string(79, 'a'))));
+    CHECK(ValidateEventType(logs, Input::string("9")));
+    CHECK(ValidateEventType(logs, Input::string("a.b:c-d_e")));
+    CHECK(!ValidateEventType(logs, Input::string("_a")));
+
+    // flag set: 50 characters, and a digit may start it
+    logs.clear();
+    CHECK(ValidateFlagSets(logs, Input::List({Input::string("0" + std::string(49, 'a'))}), "op").size() == 1);
+    CHECK(ValidateFlagSets(logs, Input::List({Input::string("a" + std::string(50, 'a'))}), "op").empty());
+    CHECK(ValidateFlagSets(logs, Input::List({Input::string("9")}), "op").size() == 1);
+    CHECK(ValidateFlagSets(logs, Input::List({Input::string("_a")}), "op").empty());
+
+    // properties: the size counts 1024 bytes for the event, the names and the text values
+    logs.clear();
+    CHECK(ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(31743, 'x'))}), "track").valid);
+    CHECK(logs.empty());
+    CHECK(!ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(31744, 'x'))}), "track").valid);
+
+    // properties: a warning only above 300 of them
+    logs.clear();
+    std::vector<std::string> names;
+    std::vector<Input> values;
+    for (int i = 0; i < 300; ++i) {
+        names.push_back("p" + std::to_string(i));
+        values.push_back(Input::Integer(Int128::FromI64(i)));
+    }
+    CHECK(ValidateProperties(logs, Input::Map(names, values), "track").valid);
+    CHECK(logs.empty());
+    names.push_back("extra");
+    values.push_back(Input::Null());
+    CHECK(ValidateProperties(logs, Input::Map(names, values), "track").valid);
+    CHECK_EQ(logs.size(), std::size_t{1});
+}

@@ -114,3 +114,45 @@ SPLIT_TEST(pycompat_float_to_int64_truncates_and_saturates) {
     CHECK_EQ(TruncateToInt64(-std::numeric_limits<double>::infinity()), min);
     CHECK_EQ(TruncateToInt64(std::nan("")), static_cast<std::int64_t>(0));
 }
+
+SPLIT_TEST(pycompat_space_and_strip_boundaries) {
+    CHECK(IsPySpace(0x1C));
+    CHECK(IsPySpace(0x1F));
+    CHECK(!IsPySpace(0x1B));
+    CHECK(!IsPySpace(0x20 + 1));
+    CHECK(IsPySpace(0x20));
+    CHECK(IsPySpace(0x85));
+    CHECK_EQ(std::string(PyStrip("abc")), std::string("abc"));
+    CHECK_EQ(std::string(PyStrip("\x1c abc \x1f")), std::string("abc"));
+    CHECK_EQ(std::string(PyStrip("   ")), std::string(""));
+}
+
+SPLIT_TEST(pycompat_int_float_comparison_at_the_far_ends) {
+    const Int128 zero = Int128::FromI64(0);
+    CHECK(CmpIntFloat(zero, 1.7e38) == -1);
+    CHECK(CmpIntFloat(zero, 1.0e39) == -1);
+    CHECK(CmpIntFloat(zero, -1.7e38) == 1);
+    CHECK(CmpIntFloat(zero, -1.0e39) == 1);
+    CHECK(CmpIntFloat(Int128::FromI64(1), 1.5) == -1);
+    CHECK(CmpIntFloat(Int128::FromI64(2), 1.5) == 1);
+    CHECK(CmpIntFloat(Int128::FromI64(1), 1.0) == 0);
+    CHECK(CmpIntFloat(Int128::FromI64(-2), -1.5) == -1);
+    CHECK(!CmpIntFloat(zero, std::nan("")));
+}
+
+SPLIT_TEST(pycompat_float_repr_switches_to_exponent_notation_like_python) {
+    CHECK_EQ(FloatRepr(0.0001), std::string("0.0001"));
+    CHECK_EQ(FloatRepr(0.00001), std::string("1e-05"));
+    CHECK_EQ(FloatRepr(-0.000025), std::string("-2.5e-05"));
+    CHECK_EQ(FloatRepr(123456789012345.0), std::string("123456789012345.0"));
+    CHECK_EQ(FloatRepr(1e15), std::string("1000000000000000.0"));
+    CHECK_EQ(FloatRepr(1e16), std::string("1e+16"));
+    CHECK_EQ(FloatRepr(1.5e300), std::string("1.5e+300"));
+    CHECK_EQ(FloatRepr(5e-324), std::string("5e-324"));
+    CHECK_EQ(FloatRepr(1.0), std::string("1.0"));
+    CHECK_EQ(FloatRepr(-0.5), std::string("-0.5"));
+    CHECK_EQ(TruncateToInt64(9223372036854775808.0), INT64_MAX);
+    CHECK_EQ(TruncateToInt64(-9223372036854775808.0), INT64_MIN);
+    CHECK_EQ(TruncateToInt64(1.9), static_cast<std::int64_t>(1));
+    CHECK_EQ(TruncateToInt64(-1.9), static_cast<std::int64_t>(-1));
+}

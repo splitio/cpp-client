@@ -179,8 +179,11 @@ add_executable(split_tests
     tests/sdk_version_test.cpp
     tests/shared_fixture_test.cpp
     tests/core_evaluator_test.cpp
+    tests/core_events_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
+    tests/core_int128_test.cpp
+    tests/core_input_test.cpp
     tests/core_impressions_test.cpp
     tests/core_json_unicode_test.cpp
     tests/core_localhost_test.cpp

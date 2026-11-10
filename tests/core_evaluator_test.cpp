@@ -270,3 +270,88 @@ SPLIT_TEST(client_uses_whatever_evaluator_it_is_given) {
         client.GetTreatment(Method::kTreatment, Input::string("k"), Input::string("other"), Input::Null());
     CHECK_EQ(unknown.result.treatment, std::string("control"));
 }
+
+namespace {
+
+class SegmentData : public Data {
+public:
+    std::unordered_map<std::string, RuleBasedSegment> segments;
+
+    const RuleBasedSegment* rule_based_segment(std::string_view name) const override {
+        const auto it = segments.find(std::string(name));
+        return it == segments.end() ? nullptr : &it->second;
+    }
+};
+
+Json AllKeysCondition() {
+    return Json::array(
+        {{{"conditionType", "ROLLOUT"},
+          {"matcherGroup",
+           {{"combiner", "AND"}, {"matchers", Json::array({{{"matcherType", "ALL_KEYS"}, {"negate", false}}})}}}}});
+}
+
+RuleBasedSegment MakeSegment(const std::string& name, const Json& excluded) {
+    return RuleBasedSegment::FromJson(Json{{"name", name},
+                                           {"trafficTypeName", "user"},
+                                           {"changeNumber", 1},
+                                           {"status", "ACTIVE"},
+                                           {"conditions", AllKeysCondition()},
+                                           {"excluded", excluded}});
+}
+
+}  // namespace
+
+// A key listed in a nested segment's excluded keys makes the outer segment stop looking at its
+// excluded segments (the reference implementation returns early here); any other key that the
+// nested segment matches is excluded from the outer one.
+SPLIT_TEST(evaluator_nested_rule_based_segment_excluded_keys_end_the_exclusion_check) {
+    SegmentData data;
+    data.segments.emplace("inner",
+                          MakeSegment("inner", Json{{"keys", Json::array({"bad"})}, {"segments", Json::array()}}));
+    data.segments.emplace(
+        "outer", MakeSegment("outer", Json{{"keys", Json::array()},
+                                           {"segments", Json::array({{{"name", "inner"}, {"type", "rule-based"}}})}}));
+    data.Add(Flag::FromJson(Json{
+        {"name", "f"},
+        {"trafficTypeName", "user"},
+        {"seed", 1},
+        {"status", "ACTIVE"},
+        {"killed", false},
+        {"defaultTreatment", "off"},
+        {"changeNumber", 7},
+        {"algo", 2},
+        {"conditions",
+         Json::array({{{"conditionType", "ROLLOUT"},
+                       {"matcherGroup",
+                        {{"combiner", "AND"},
+                         {"matchers", Json::array({{{"matcherType", "IN_RULE_BASED_SEGMENT"},
+                                                    {"negate", false},
+                                                    {"userDefinedSegmentMatcherData", {{"segmentName", "outer"}}}}})}}},
+                       {"partitions", Json::array({{{"treatment", "on"}, {"size", 100}}})},
+                       {"label", "rule"}}})}}));
+    LocalEvaluator evaluator;
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("on"));
+    CHECK_EQ(evaluator.Evaluate(data, "good", std::nullopt, "f", nullptr).treatment, std::string("off"));
+}
+
+// A single partition is only taken for free when it covers everything; a smaller one still has to
+// win the bucket, and a zero-size one never does.
+SPLIT_TEST(evaluator_single_partition_smaller_than_the_whole_does_not_always_win) {
+    Data data;
+    data.Add(Flag::FromJson(Json{
+        {"name", "f"},
+        {"trafficTypeName", "user"},
+        {"seed", 1},
+        {"status", "ACTIVE"},
+        {"killed", false},
+        {"defaultTreatment", "off"},
+        {"changeNumber", 7},
+        {"algo", 2},
+        {"conditions", Json::array({{{"conditionType", "ROLLOUT"},
+                                     {"matcherGroup",
+                                      {{"combiner", "AND"},
+                                       {"matchers", Json::array({{{"matcherType", "ALL_KEYS"}, {"negate", false}}})}}},
+                                     {"partitions", Json::array({{{"treatment", "on"}, {"size", 0}}})},
+                                     {"label", "rule"}}})}}));
+    CHECK_EQ(LocalEvaluator().Evaluate(data, "k", std::nullopt, "f", nullptr).treatment, std::string("control"));
+}

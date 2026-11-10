@@ -11,3 +11,7 @@ core.[0-9]*
 *.user
 .idea/
 .vscode/
+__pycache__/
+
+# A checkout or link of the shared conformance suite (cmake/conformance.cmake)
+/conformance-suite

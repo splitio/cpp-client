@@ -68,12 +68,15 @@ DIALECT_DIFFERENCES = {
     '\\x{61}': 'PCRE2 braced hex escape; Python: incomplete escape',
     '(?|a|b)': 'PCRE2 branch reset group; Python: unknown extension',
     '(?<n>a)': 'PCRE2 named group; Python only accepts (?P<n>...)',
+    '[[:alpha:]]': 'valid in both but means different things: Python reads the set of [ : a l p h, PCRE2 and Rust the ASCII letters',
     '(*FAIL)': 'PCRE2 backtracking verb; Python: nothing to repeat',
     '\\p{L}': 'Unicode property class (also Rust and JavaScript); Python re: bad escape',
 }
 
 
-LONG = ['a' * 10000, 'ab' * 5000 + 'c', 'x' * 100000, ' ' * 5000 + '5', '9' * 400, '1.' + '0' * 400 + '1']
+# Longer than about 10,000 characters, a backtracking match such as (a|b)+c runs past the C++ SDK's depth limit and
+# counts as no match (as in the Rust SDK); Python has no limit. Long values here stay below that.
+LONG = ['a' * 10000, 'ab' * 1000 + 'c', 'x' * 100000, ' ' * 5000 + '5', '9' * 400, '1.' + '0' * 400 + '1']
 NON_FINITE = [{'$float': 'nan'}, {'$float': 'inf'}, {'$float': '-inf'}]
 
 
@@ -164,10 +167,23 @@ def matcher(rng, flag_names, rbs_names, segment_names, allow_dependency):
 
 
 def partitions(rng):
-    if rng.random() < 0.5:
+    """One partition (usually the whole range), two, three, a single partition smaller than the range, a zero-size one,
+    or sizes that do not add up to 100 (the bucket can then fall past the last partition)."""
+    roll = rng.random()
+    if roll < 0.35:
         return [{'treatment': rng.choice(TREATMENTS), 'size': 100}]
-    first = rng.randrange(0, 101)
-    return [{'treatment': 'on', 'size': first}, {'treatment': 'off', 'size': 100 - first}]
+    if roll < 0.6:
+        first = rng.randrange(0, 101)
+        return [{'treatment': 'on', 'size': first}, {'treatment': 'off', 'size': 100 - first}]
+    if roll < 0.8:
+        a = rng.randrange(0, 101)
+        b = rng.randrange(0, 101 - a)
+        return [{'treatment': 'on', 'size': a}, {'treatment': 'off', 'size': b},
+                {'treatment': rng.choice(TREATMENTS), 'size': 100 - a - b}]
+    if roll < 0.9:
+        return [{'treatment': rng.choice(TREATMENTS), 'size': rng.choice([0, 1, 50, 99])}]
+    first = rng.randrange(0, 60)
+    return [{'treatment': 'on', 'size': first}, {'treatment': 'off', 'size': rng.randrange(0, 40)}]
 
 
 def condition(rng, flag_names, rbs_names, segment_names, allow_dependency, rbs=False):

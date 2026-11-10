@@ -110,3 +110,18 @@ SPLIT_TEST(regex_unicode_escapes_are_accepted_as_in_python) {
     CHECK(Rejected(R"(\ud800)"));
     CHECK(Rejected(R"(\U00110000)"));
 }
+
+// A back reference may name group 999 and no higher; the pattern needs that many groups to be valid.
+SPLIT_TEST(regex_back_reference_limit_is_999_groups) {
+    std::string groups;
+    for (int i = 0; i < 1000; ++i) groups += "(a)";
+    const std::string at_limit = groups.substr(0, 999 * 3) + "\\999";
+    CHECK(!Rejected(at_limit.c_str()));
+    CHECK(CompiledRegex(at_limit).IsMatch(std::string(1000, 'a')));
+    const std::string over_limit = groups + "\\1000";
+    CHECK(Rejected(over_limit.c_str()));
+    CHECK(Rejected(R"((a)\k<-1000>)"));
+    CHECK(Rejected(R"((a)\k+1000)"));
+    // an escaped backslash followed by digits is text
+    CHECK(CompiledRegex(R"(\\1234)").IsMatch("\\1234"));
+}

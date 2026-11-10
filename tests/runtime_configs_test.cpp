@@ -27,12 +27,12 @@ Json PlainConfig(const std::string& name = "plain") {
             {"targeting",
              {{"seed", 123},
               {"default", "silver"},
-              {"conditions", Json::array({Json{{"type", "ROLLOUT"},
-                                               {"label", "everyone"},
-                                               {"matchers", Json::array({Json{{"type", "ALL_KEYS"},
-                                                                              {"negate", false},
-                                                                              {"data", Json::object()}}})},
-                                               {"partitions", Json::array({Json{{"variant", "gold"}, {"size", 100}}})}}})}}}};
+              {"conditions",
+               Json::array({Json{
+                   {"type", "ROLLOUT"},
+                   {"label", "everyone"},
+                   {"matchers", Json::array({Json{{"type", "ALL_KEYS"}, {"negate", false}, {"data", Json::object()}}})},
+                   {"partitions", Json::array({Json{{"variant", "gold"}, {"size", 100}}})}}})}}}};
 }
 
 Json SegmentConfig() {
@@ -130,7 +130,8 @@ struct Service {
                 return split_test::Response(200, first ? Page(-1, 10, configs) : Page(10, 10, {}));
             }
             if (r.path == "/testImpressions/bulk") {
-                if (impressions_delay_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(impressions_delay_ms));
+                if (impressions_delay_ms > 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(impressions_delay_ms));
                 return split_test::Response(impressions_status, "");
             }
             return split_test::Response(200);
@@ -156,7 +157,7 @@ struct Service {
 }  // namespace
 
 SPLIT_TEST(configs_runtime_becomes_ready_and_serves_the_configs) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
     CHECK(runtime.WaitReady(5s));
@@ -171,7 +172,7 @@ SPLIT_TEST(configs_runtime_becomes_ready_and_serves_the_configs) {
 }
 
 SPLIT_TEST(configs_runtime_retries_until_the_service_answers) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     service.config_status = 500;
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
@@ -199,7 +200,7 @@ SPLIT_TEST(configs_runtime_reports_a_service_that_is_not_there) {
 SPLIT_TEST(configs_runtime_skips_a_bad_config_and_warns_about_unsupported_rules) {
     Json nameless = PlainConfig();
     nameless["identifier"] = "";
-    Service service({nameless, SegmentConfig(), PlainConfig()});
+    Service service(std::vector<Json>{nameless, SegmentConfig(), PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
     CHECK(runtime.WaitReady(5s));
@@ -211,7 +212,7 @@ SPLIT_TEST(configs_runtime_skips_a_bad_config_and_warns_about_unsupported_rules)
 }
 
 SPLIT_TEST(configs_runtime_sends_queued_impressions_when_flushed) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
     CHECK(runtime.Flush(1s));  // nothing queued
@@ -222,7 +223,7 @@ SPLIT_TEST(configs_runtime_sends_queued_impressions_when_flushed) {
 }
 
 SPLIT_TEST(configs_runtime_sends_in_bulk_sized_batches_from_its_own_thread) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntimeOptions options = MakeOptions(service.Url(), service.Url());
     options.impressions_interval = 20ms;
@@ -235,7 +236,7 @@ SPLIT_TEST(configs_runtime_sends_in_bulk_sized_batches_from_its_own_thread) {
 }
 
 SPLIT_TEST(configs_runtime_drops_impressions_beyond_the_queue_size_and_warns_once) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntimeOptions options = MakeOptions(service.Url(), service.Url());
     options.impressions_queue_size = 2;
@@ -257,7 +258,7 @@ SPLIT_TEST(configs_runtime_drops_impressions_beyond_the_queue_size_and_warns_onc
 }
 
 SPLIT_TEST(configs_runtime_keeps_impressions_the_service_refused_and_sends_them_later) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     service.impressions_status = 500;
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
@@ -272,7 +273,7 @@ SPLIT_TEST(configs_runtime_keeps_impressions_the_service_refused_and_sends_them_
 }
 
 SPLIT_TEST(configs_runtime_requeue_stays_within_the_queue_size) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     service.impressions_status = 500;
     service.impressions_delay_ms = 300;
     auto logs = std::make_shared<Logs>();
@@ -299,7 +300,7 @@ SPLIT_TEST(configs_runtime_requeue_stays_within_the_queue_size) {
 }
 
 SPLIT_TEST(configs_runtime_reports_a_failed_send_and_gives_up_on_stop) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), "http://127.0.0.1:1"));
     CHECK(runtime.WaitReady(5s));
@@ -311,7 +312,7 @@ SPLIT_TEST(configs_runtime_reports_a_failed_send_and_gives_up_on_stop) {
 }
 
 SPLIT_TEST(configs_runtime_flush_with_no_time_left_returns_without_sending) {
-    Service service({PlainConfig()});
+    Service service(std::vector<Json>{PlainConfig()});
     auto logs = std::make_shared<Logs>();
     ConfigsRuntime runtime(MakeConfig(logs), MakeOptions(service.Url(), service.Url()));
     runtime.Record(Imps({"a"}));

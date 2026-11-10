@@ -29,24 +29,25 @@ Json MakeFlag(const std::string& name, const std::string& segment = {}) {
                        {"negate", false},
                        {"userDefinedSegmentMatcherData", {{"segmentName", segment}}}};
     }
-    return Json{{"trafficTypeName", "user"},
-                {"name", name},
-                {"trafficAllocation", 100},
-                {"trafficAllocationSeed", 1},
-                {"seed", 1},
-                {"status", "ACTIVE"},
-                {"killed", false},
-                {"defaultTreatment", "off"},
-                {"changeNumber", 10},
-                {"algo", 2},
-                {"configurations", Json::object()},
-                {"sets", Json::array()},
-                {"impressionsDisabled", false},
-                {"prerequisites", Json::array()},
-                {"conditions", Json::array({Json{{"conditionType", "ROLLOUT"},
-                                                 {"matcherGroup", {{"combiner", "AND"}, {"matchers", {matcher}}}},
-                                                 {"partitions", Json::array({Json{{"treatment", "on"}, {"size", 100}}})},
-                                                 {"label", "rule"}}})}};
+    return Json{
+        {"trafficTypeName", "user"},
+        {"name", name},
+        {"trafficAllocation", 100},
+        {"trafficAllocationSeed", 1},
+        {"seed", 1},
+        {"status", "ACTIVE"},
+        {"killed", false},
+        {"defaultTreatment", "off"},
+        {"changeNumber", 10},
+        {"algo", 2},
+        {"configurations", Json::object()},
+        {"sets", Json::array()},
+        {"impressionsDisabled", false},
+        {"prerequisites", Json::array()},
+        {"conditions", Json::array({Json{{"conditionType", "ROLLOUT"},
+                                         {"matcherGroup", {{"combiner", "AND"}, {"matchers", {matcher}}}},
+                                         {"partitions", Json::array({Json{{"treatment", "on"}, {"size", 100}}})},
+                                         {"label", "rule"}}})}};
 }
 
 Json MakeRbs(const std::string& name) {
@@ -60,11 +61,12 @@ Json MakeRbs(const std::string& name) {
 
 std::string Definitions(const std::vector<Json>& flags, std::int64_t till, const std::vector<Json>& rbs = {},
                         std::int64_t rbs_till = -1) {
-    return Json{{"ff", {{"d", flags}, {"s", -1}, {"t", till}}}, {"rbs", {{"d", rbs}, {"s", -1}, {"t", rbs_till}}}}.dump();
+    return Json{{"ff", {{"d", flags}, {"s", -1}, {"t", till}}}, {"rbs", {{"d", rbs}, {"s", -1}, {"t", rbs_till}}}}
+        .dump();
 }
 
 std::string SegmentFileJson(const std::string& name, const std::vector<std::string>& added,
-                    const std::vector<std::string>& removed, std::int64_t till) {
+                            const std::vector<std::string>& removed, std::int64_t till) {
     return Json{{"name", name}, {"added", added}, {"removed", removed}, {"till", till}}.dump();
 }
 
@@ -87,7 +89,9 @@ struct Setup {
         std::filesystem::remove_all(dir, ignored);
     }
 
-    void Write(const std::string& file, const std::string& text) { std::ofstream(dir / file, std::ios::binary) << text; }
+    void Write(const std::string& file, const std::string& text) {
+        std::ofstream(dir / file, std::ios::binary) << text;
+    }
 
     LocalhostConfig Config(const std::string& file) {
         LocalhostConfig config;

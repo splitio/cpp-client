@@ -121,6 +121,8 @@ Open:
 - Windows and big-endian are not supported or tested; 32-bit is untested.
 - The Redis build and the OpenFeature variants are not covered by the runs above.
 
+Partly done: GCC 11 (C++20) and Clang 18 on x86-64 under Rosetta pass, including ASan and UBSan (see qualification results). Still open: ThreadSanitizer on x86-64 and real hardware.
+
 Mitigation: a native x86-64 runner (`tools/x86-check.sh` runs the whole matrix on one, including TSan); ask Comcast for compiler, libc and a sample build; add a cross-compile check.
 
 ## 6. Release and support

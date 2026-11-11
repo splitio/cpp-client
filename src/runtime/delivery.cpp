@@ -34,7 +34,7 @@ bool SleepBefore(Clock::time_point deadline, Millis delay) {
 std::unique_lock<std::timed_mutex> LockSend(std::timed_mutex& mutex) {
     std::unique_lock<std::timed_mutex> lock(mutex, std::defer_lock);
     if (const auto deadline = CurrentRequestDeadline()) {
-        lock.try_lock_until(*deadline);
+        static_cast<void>(lock.try_lock_until(*deadline));  // the caller checks owns_lock()
     } else {
         lock.lock();
     }

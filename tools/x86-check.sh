@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs the Linux test matrix on a native x86-64 machine (an x86-64 Linux box or an Intel Mac with Docker).
-# Emulation on an arm64 host is not a substitute: it is slow, the compiler crashes at random, and ThreadSanitizer
-# cannot run, so this script refuses to start there.
+# On an arm64 host it refuses to start, unless DOCKER_PLATFORM=linux/amd64 is set to accept emulation. Use a Docker
+# that runs amd64 through Rosetta (Colima: `colima start x86 --vm-type vz --vz-rosetta`, then DOCKER_CONTEXT=colima-x86);
+# QEMU emulation crashes the compiler at random and hangs tests. Neither can run ThreadSanitizer, so that row is skipped
+# when emulating.
 #
 #   tools/x86-check.sh [LOG_DIR]
 #
@@ -18,9 +20,14 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 arch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)
+emulated=
 if [ "$arch" != amd64 ]; then
-    echo "This Docker server is '${arch:-unavailable}', not amd64. Run this on a native x86-64 machine." >&2
-    exit 2
+    if [ "${DOCKER_PLATFORM:-}" != linux/amd64 ]; then
+        echo "This Docker server is '${arch:-unavailable}', not amd64. Run this on a native x86-64 machine," >&2
+        echo "or set DOCKER_PLATFORM=linux/amd64 to accept emulation (no ThreadSanitizer row)." >&2
+        exit 2
+    fi
+    emulated=1
 fi
 
 logs=${1:-x86-check-logs}
@@ -34,6 +41,7 @@ rows=(
     "ubuntu:24.04 17 thread clang"
 )
 for row in "${rows[@]}"; do
+    if [ -n "$emulated" ] && [[ "$row" == *" thread "* ]]; then echo "== $row"; echo "   skipped (emulated)"; continue; fi
     name=$(echo "$row" | tr -d "' " | tr ':' '-')
     log="$logs/$name.log"
     echo "== $row"

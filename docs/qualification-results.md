@@ -715,3 +715,23 @@ Not covered by these tests: a server that hangs mid-response (covered separately
 
 The macOS AddressSanitizer binary hangs inside ASan's own startup on this host (before any SDK code runs), so
 sanitizer results come from the Linux containers only.
+
+## x86-64 under Rosetta (11 November 2026)
+
+Until now every run was arm64 (macOS and arm64 Linux containers). amd64 containers ran through Rosetta 2 on the Apple
+M4 (Colima, `--vm-type vz --vz-rosetta`); QEMU user-mode emulation was tried first and was unusable (the compiler crashed
+at random and a test run hung). Rosetta runs real x86-64 instructions, so x86-64 behaviour such as float-to-integer
+conversion is exercised, but it is a translation layer and not hardware, and it cannot run ThreadSanitizer.
+
+| Compiler | C++ | Sanitizer | Result |
+|---|---|---|---|
+| GCC 11.4, Ubuntu 22.04 | 20 | none, `-Werror` | all tests pass (124 s) |
+| GCC 11.4, Ubuntu 22.04 | 20 | ASan + UBSan, `-Werror` | all 3 ctest targets pass, no sanitizer report |
+| Clang 18.1.3, Ubuntu 24.04 | 17 | ASan + UBSan, `-Werror` | all 3 ctest targets pass, no sanitizer report (after the fix below) |
+
+Finding: the Clang build failed with `-Werror` on the new `Flush` deadline code (`try_lock_until` result ignored, marked
+nodiscard in libstdc++). The Apple Clang build on the Mac did not flag it. Fixed by discarding the result explicitly.
+
+Not covered: ThreadSanitizer on x86-64 (so the parallel `Flush` is not yet checked for races; the arm64 TSan runs
+predate it and the Mac TSan binary crashes at start-up), GCC 13 and C++17 on x86-64, and real x86-64 hardware.
+`tools/x86-check.sh` runs the whole matrix on a native machine.

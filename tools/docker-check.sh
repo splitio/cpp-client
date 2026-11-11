@@ -21,9 +21,12 @@ SANITIZER="${3-address}"
 COMPILER="${4:-gcc}"
 if [ "$COMPILER" = clang ]; then CC=clang CXX=clang++; EXTRA=clang; else CC=gcc CXX=g++; EXTRA=; fi
 
-# The host's native architecture: emulated amd64 containers break ThreadSanitizer and compilers.
+# The host's native architecture by default. DOCKER_PLATFORM=linux/amd64 runs it emulated instead (slow;
+# ThreadSanitizer does not work, and the compiler can crash). To get through that, BUILD_JOBS=2 lowers the
+# parallelism, BUILD_VOLUME=name keeps the build directory in a named Docker volume so a retry resumes where the
+# crash happened, and BUILD_RETRIES=N repeats the build up to N times.
 # The default seccomp profile blocks `personality`, which ThreadSanitizer needs at startup.
-docker run --rm --security-opt seccomp=unconfined --platform "linux/$(docker version --format '{{.Server.Arch}}')" -v "$PWD":/src:ro "$IMAGE" bash -euo pipefail -c "
+docker run --rm --security-opt seccomp=unconfined --platform "${DOCKER_PLATFORM:-linux/$(docker version --format '{{.Server.Arch}}')}" -v "$PWD":/src:ro ${BUILD_VOLUME:+-v "$BUILD_VOLUME":/build} "$IMAGE" bash -euo pipefail -c "
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
     apt-get install -y -qq build-essential git ca-certificates ninja-build python3-pip \
@@ -35,6 +38,9 @@ docker run --rm --security-opt seccomp=unconfined --platform "linux/$(docker ver
     $CXX --version | head -1
     cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DSPLIT_WARNINGS_AS_ERRORS=ON \
         -DSPLIT_SANITIZER='$SANITIZER' -DCMAKE_CXX_STANDARD=$STD >/dev/null
-    cmake --build /build
+    for attempt in \$(seq 1 ${BUILD_RETRIES:-1}); do
+        if cmake --build /build ${BUILD_JOBS:+-j$BUILD_JOBS}; then break; fi
+        [ \$attempt -lt ${BUILD_RETRIES:-1} ] || exit 1
+    done
     ctest --test-dir /build --output-on-failure --no-tests=error
 "

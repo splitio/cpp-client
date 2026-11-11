@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -25,6 +27,34 @@ bool SleepBefore(Clock::time_point deadline, Millis delay) {
     if (now >= deadline) return false;
     std::this_thread::sleep_for(std::min<Clock::duration>(delay, deadline - now));
     return Clock::now() < deadline;
+}
+
+// Takes `mutex`. On a thread with a request deadline (a `Flush`), gives up when the deadline passes
+// first, and the lock is then not owned; any other thread waits as long as it takes.
+std::unique_lock<std::timed_mutex> LockSend(std::timed_mutex& mutex) {
+    std::unique_lock<std::timed_mutex> lock(mutex, std::defer_lock);
+    if (const auto deadline = CurrentRequestDeadline()) {
+        lock.try_lock_until(*deadline);
+    } else {
+        lock.lock();
+    }
+    return lock;
+}
+
+// Runs every job on a thread of its own and waits for all of them. A job whose thread cannot be
+// started runs on the calling thread instead.
+void RunConcurrently(const std::vector<std::function<void()>>& jobs) {
+    std::vector<std::thread> threads;
+    std::vector<std::size_t> inline_jobs;
+    for (std::size_t i = 0; i < jobs.size(); ++i) {
+        try {
+            threads.emplace_back(jobs[i]);
+        } catch (const std::system_error&) {
+            inline_jobs.push_back(i);
+        }
+    }
+    for (const std::size_t i : inline_jobs) jobs[i]();
+    for (auto& t : threads) t.join();
 }
 
 }  // namespace
@@ -86,7 +116,8 @@ Unsent DataSync::unsent() const {
 
 std::optional<std::size_t> DataSync::SyncImpressions() {
     if (recorder_->consent() != Consent::kGranted) return 0;
-    std::lock_guard<std::mutex> send_lock(impressions_send_mutex_);
+    auto send_lock = LockSend(impressions_send_mutex_);
+    if (!send_lock.owns_lock()) return std::nullopt;
     auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1));
     if (batch.empty()) return 0;
     const std::size_t n = batch.size();
@@ -117,7 +148,8 @@ std::optional<std::size_t> DataSync::SyncImpressions() {
 
 std::optional<std::size_t> DataSync::SyncEvents() {
     if (recorder_->consent() != Consent::kGranted) return 0;
-    std::lock_guard<std::mutex> send_lock(events_send_mutex_);
+    auto send_lock = LockSend(events_send_mutex_);
+    if (!send_lock.owns_lock()) return std::nullopt;
     auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1));
     if (batch.empty()) return 0;
     const std::size_t n = batch.size();
@@ -148,7 +180,8 @@ std::optional<std::size_t> DataSync::SyncEvents() {
 
 bool DataSync::SyncCounts() {
     if (recorder_->consent() != Consent::kGranted) return true;
-    std::lock_guard<std::mutex> send_lock(counts_send_mutex_);
+    auto send_lock = LockSend(counts_send_mutex_);
+    if (!send_lock.owns_lock()) return false;
     auto counts = recorder_->PopCounts();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -173,7 +206,8 @@ bool DataSync::SyncCounts() {
 
 bool DataSync::SyncUniqueKeys() {
     if (recorder_->consent() != Consent::kGranted) return true;
-    std::lock_guard<std::mutex> send_lock(unique_keys_send_mutex_);
+    auto send_lock = LockSend(unique_keys_send_mutex_);
+    if (!send_lock.owns_lock()) return false;
     auto popped = recorder_->PopUniqueKeys();
     std::size_t keys = 0;
     for (const auto& entry : popped) keys += entry.second.size();
@@ -311,7 +345,6 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
 }
 
 bool DataSync::FlushNow(Clock::time_point deadline) {
-    bool ok = true;
     auto drain_until = [&](auto&& sync) {
         while (Clock::now() < deadline) {
             const std::optional<std::size_t> n = sync();
@@ -320,11 +353,29 @@ bool DataSync::FlushNow(Clock::time_point deadline) {
         }
         return false;
     };
-    ok = drain_until([&] { return SyncImpressions(); }) && ok;
-    ok = drain_until([&] { return SyncEvents(); }) && ok;
-    ok = SyncCounts() && ok;
-    ok = SyncUniqueKeys() && ok;
-    return ok;
+    // The four kinds go out side by side, so one that stalls cannot use up the time of the others,
+    // and each runs under the deadline, so a stalled request ends when the caller's time is up.
+    const std::array<std::function<bool()>, 4> kinds = {
+        [&] { return drain_until([&] { return SyncImpressions(); }); },
+        [&] { return drain_until([&] { return SyncEvents(); }); },
+        [&] { return SyncCounts(); },
+        [&] { return SyncUniqueKeys(); },
+    };
+    std::array<bool, 4> delivered{};
+    std::vector<std::function<void()>> jobs;
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        jobs.push_back([&, i] {
+            try {
+                const ScopedRequestDeadline limit(deadline);
+                delivered[i] = kinds[i]();
+            } catch (const std::exception& e) {
+                config_.logger.Error(std::string("Flush failed: ") + e.what());
+                delivered[i] = false;
+            }
+        });
+    }
+    RunConcurrently(jobs);
+    return std::all_of(delivered.begin(), delivered.end(), [](bool ok) { return ok; });
 }
 
 bool DataSync::FlushAll(Clock::time_point deadline) {

@@ -102,11 +102,11 @@ Open:
 - The wording and level of the "timed out" and usage-statistics ERROR lines logged on `Destroy()` are a judgement call
   and may alarm an operator reading device logs.
 - No signal tells the application that syncing has stalled for a long time.
-- `Flush(5 s)` returned after 15 to 22 s on a silent link, against its documented "at most `timeout`". It returns
-  at once when connections are refused. Needs a decision: cap each post by the time left, or change the header. A
-  host that flushes before power-off is the exposed case.
+- `Flush(5 s)` returned after 15 to 22 s on a silent link, against its documented "at most `timeout`". Fixed: it
+  now returns in about 5 s (re-checked against staging); data that was cut off stays queued and may be delivered twice.
+  Still to do: run the new concurrency under a thread sanitizer on Linux.
 
-Mitigation: decide the stalled-sync signal and the log wording with Comcast before release, and decide the `Flush` deadline.
+Mitigation: decide the stalled-sync signal and the log wording with Comcast before release.
 
 ## 5. Platform and toolchain differences
 

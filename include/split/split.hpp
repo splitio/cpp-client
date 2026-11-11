@@ -92,9 +92,11 @@ public:
     bool Track(const std::string& key, const std::string& traffic_type, const std::string& event_type,
                std::optional<double> value = std::nullopt, const Properties* properties = nullptr) const;
 
-    // Sends the queued impressions, events, impression counts and unique keys now, waiting at
-    // most `timeout`, one attempt per batch; whatever fails stays queued for the periodic
-    // delivery. Returns true when everything queued was delivered. Call it before a device
+    // Sends the queued impressions, events, impression counts and unique keys now, at the same
+    // time, and returns within about `timeout` even if the service does not answer: a request
+    // still open then is cut off. One attempt per batch; whatever fails or is cut off stays
+    // queued for the periodic delivery (a cut-off batch the service did receive may be delivered
+    // a second time). Returns true when everything queued was delivered. Call it before a device
     // suspends or powers off; unlike Destroy() the SDK keeps running. Returns true without
     // sending anything in localhost and consumer modes, and false after Destroy() or while
     // consent is not Granted and data is waiting. Safe to call from any thread.

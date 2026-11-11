@@ -58,8 +58,8 @@ Reproduced deterministically by `flush_waits_for_a_send_the_delivery_thread_alre
 impressions post open at the mock server and checks that `Flush()` does not return until it is released. It failed
 3 of 3 runs before the fix. The fix is one send lock per kind of data in `DataSync`, held from taking a batch until its
 post ends, so a concurrent `Flush()` waits and then sees what is really left. A `Flush()` can now wait for another
-thread's post, bounded by that post's own HTTP timeouts rather than by the flush deadline. `Destroy()` was not affected,
-because it joins the delivery thread before its final flush.
+thread's post. That wait was first bounded only by the post's own HTTP timeouts; it now stops at the flush deadline (see
+the `Flush(timeout)` fix below). `Destroy()` was not affected, because it joins the delivery thread before its final flush.
 
 ## Finding: ThreadSanitizer does not support the fork tests
 
@@ -611,10 +611,25 @@ impression counts, unique keys) is sent in turn and each post can wait for its o
 so the total is a multiple of the argument. When the connection is refused, `Flush` returns at once (0 ms). The data
 that was not sent stays queued and was delivered by the next `Flush` after the path came back (2 s). It matches what
 this record already says about `Flush` waiting for a post in flight, but it is a bigger overrun than that note implies,
-and a host that calls `Flush(5 s)` before powering off can be held for 15 to 22 s on a dead link. Nothing was changed
-yet. Options: stop each post when the flush deadline passes (a per-request timeout capped by the time left), or change
-the header to say the wait is bounded by the HTTP timeouts. The first is the safer one for a power-off path; it needs
-a decision because it changes the behaviour and the documented contract.
+and a host that calls `Flush(5 s)` before powering off can be held for 15 to 22 s on a dead link. Only a manual
+`Flush()` call was affected; the SDK's own periodic delivery runs on its own thread and nobody waits for it.
+
+**Fixed (11 November 2026).** `Flush(timeout)` now sends the four kinds at the same time, each under the caller's
+deadline: a request still open at the deadline is cut off (libcurl total timeout set to the time left), and a wait for a
+send already in flight on the delivery thread stops at the deadline too. What was cut off stays queued and goes with the
+next flush or the periodic delivery. The 5 s connect and read timeouts are unchanged; they still govern the periodic
+delivery. A cut-off post the service did receive can be delivered a second time (at-least-once, as before for a
+retried batch). Tests: `flush_returns_at_its_deadline_when_the_service_does_not_answer` (a 500 ms flush against a
+service that never answers returns in under 1.5 s, and the data is delivered by the next flush),
+`flush_sends_the_kinds_at_the_same_time` (two posts answered a second late finish in under 1.8 s, not 2 s), and
+`flush_stops_waiting_for_an_in_flight_send_at_its_deadline`. The first two failed before the fix. Full suite: 411
+tests, 0 failed, 6 skipped. The thread-sanitizer binary could not be run on this Mac (it crashes at start-up before
+any test), so the new concurrency is not yet checked under TSan.
+
+Re-run of the warm scenario after the fix: with the link silent, `Flush(5 s)` returned after **5.0 s** (not delivered,
+data kept), and **1 ms** when connections were refused; after the path came back the next flushes delivered (1.3 to
+1.7 s). 11,084 evaluations, 0 changed, 0 slow, no exception, 0 flush overruns, `Destroy` 3.1 s. The SDK went back
+to streaming by itself.
 
 The healthy `Flush` took 4.6 s on the first call (a cold connection through the proxy to four hosts) and 0.7 to 2 s
 afterwards.

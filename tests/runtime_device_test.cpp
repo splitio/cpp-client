@@ -245,6 +245,10 @@ struct DeviceBackend {
     // `release_impressions` is set, so a test can look at the SDK with a send in flight.
     std::atomic<bool> hold_impressions{false};
     std::atomic<bool> release_impressions{false};
+    // The same for an events post; `release_impressions` frees both.
+    std::atomic<bool> hold_events{false};
+    // While above zero, impressions and events posts are answered this many milliseconds late.
+    std::atomic<int> slow_posts_ms{0};
     std::mutex mutex;
     std::map<std::string, std::string> memberships;  // encoded key -> body
     std::unique_ptr<split_test::MockServer> server;
@@ -265,7 +269,10 @@ struct DeviceBackend {
                                   {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}}
                                  .dump()};
             }
-            if (EndsWith(r.path, "/testImpressions/bulk") && hold_impressions) {
+            const bool post = EndsWith(r.path, "/testImpressions/bulk") || EndsWith(r.path, "/events/bulk");
+            if (post && slow_posts_ms > 0) return {200, "", slow_posts_ms.load()};
+            if ((EndsWith(r.path, "/testImpressions/bulk") && hold_impressions) ||
+                (EndsWith(r.path, "/events/bulk") && hold_events)) {
                 const auto give_up = std::chrono::steady_clock::now() + 10s;
                 while (!release_impressions && std::chrono::steady_clock::now() < give_up) {
                     std::this_thread::sleep_for(2ms);
@@ -594,7 +601,89 @@ SPLIT_TEST(flush_waits_for_a_send_the_delivery_thread_already_has_in_flight) {
     factory.Destroy();
 }
 
-SPLIT_TEST(user_consent_declined_records_nothing_but_the_listener_still_sees_impressions) {
+// Flush(timeout) is a promise to the caller about how long it blocks. The config's own connect and
+// read timeouts are 5 s here, so a service that never answers must still be given up on at 500 ms.
+SPLIT_TEST(flush_returns_at_its_deadline_when_the_service_does_not_answer) {
+    DeviceBackend backend;
+    backend.set("dev", MembershipsBody({"s1"}, {}));
+    auto logs = std::make_shared<Logs>();
+    auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
+    factory.BlockUntilReady(10s);
+    auto client = LegacyClient(factory);
+    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    CHECK(client.Track("dev", "user", "checkout"));
+    backend.hold_impressions = true;
+    backend.hold_events = true;
+
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!client.Flush(500ms));
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(took >= 450ms);
+    CHECK(took < 1500ms);
+
+    // Nothing was lost: once the service answers, the next flush delivers both.
+    backend.hold_impressions = false;
+    backend.hold_events = false;
+    backend.release_impressions = true;
+    const std::size_t impressions_before = backend.server->Requests("/api/testImpressions/bulk").size();
+    const std::size_t events_before = backend.server->Requests("/api/events/bulk").size();
+    CHECK(client.Flush(5s));
+    CHECK(backend.server->Requests("/api/testImpressions/bulk").size() > impressions_before);
+    CHECK(backend.server->Requests("/api/events/bulk").size() > events_before);
+    CHECK(client.Flush(5s));
+    factory.Destroy();
+}
+
+// Impressions and events are sent side by side: with each post answered a second late, a sequential
+// flush needs two seconds and one that runs them together needs one.
+SPLIT_TEST(flush_sends_the_kinds_at_the_same_time) {
+    DeviceBackend backend;
+    backend.set("dev", MembershipsBody({"s1"}, {}));
+    auto logs = std::make_shared<Logs>();
+    auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
+    factory.BlockUntilReady(10s);
+    auto client = LegacyClient(factory);
+    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    CHECK(client.Track("dev", "user", "checkout"));
+    backend.slow_posts_ms = 1000;
+
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(client.Flush(10s));
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(took >= 950ms);
+    CHECK(took < 1800ms);
+    CHECK_EQ(PostedImpressions(backend), std::size_t(1));
+    CHECK_EQ(PostedEvents(backend), std::size_t(1));
+    factory.Destroy();
+}
+
+// The delivery thread is in the middle of a post that the service is not answering. A Flush that has
+// to wait for that post must stop waiting at its own deadline, not at the post's timeout.
+SPLIT_TEST(flush_stops_waiting_for_an_in_flight_send_at_its_deadline) {
+    DeviceBackend backend;
+    backend.set("dev", MembershipsBody({"s1"}, {}));
+    backend.hold_impressions = true;
+    auto logs = std::make_shared<Logs>();
+    auto config = MakeDeviceConfig(backend, "dev", logs);
+    config.impressions_refresh_rate = 50ms;
+    config.events_push_rate = std::chrono::minutes(10);
+    auto factory = MakeDeviceFactory("device-sdk-key", config);
+    factory.BlockUntilReady(10s);
+    auto client = LegacyClient(factory);
+    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    CHECK(WaitUntil([&] { return backend.server->Requests("/api/testImpressions/bulk").size() == 1; }));
+
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(!client.Flush(400ms));
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(took < 1500ms);
+
+    backend.release_impressions = true;
+    CHECK(client.Flush(5s));
+    factory.Destroy();
+}
+
+SPLIT_TEST(user_consent_declined_records_nothing_and_the_listener_hears_nothing) {
     DeviceBackend backend;
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();

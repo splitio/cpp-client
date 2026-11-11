@@ -624,6 +624,29 @@ few minutes, not hours; a partial outage (some hosts reachable, others not) or a
 behaviour (this changes the path, not the service); no check that the events and impressions sent after recovery
 reached the dashboard.
 
+## Request timeout: cold starts against staging (11 November 2026)
+
+The C++ SDK uses 5 s for connect and read while `connection_timeout` is left at its 1500 ms default. The reason
+recorded in the code came from another SDK, so it was measured here. `live_check evaluate` was started 30 times at each
+setting (a new process each time, so new connections; `SPLIT_LIVE_TIMEOUT_MS`), against staging with a client-side key,
+macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for the 1.5 s default,
+because exactly 1,500 ms is replaced by 5 s. The time is from process start to ready.
+
+| `connection_timeout` | Starts | Not ready | Starts with a timeout or connect error logged | Ready time: median / 90th percentile / slowest |
+|---|---|---|---|---|
+| 1,501 ms | 30 | 0 | 3 | 1.34 s / 1.80 s / 4.19 s |
+| 3,000 ms | 30 | 0 | 0 | 1.38 s / 1.61 s / 1.91 s |
+| 5,000 ms | 30 | 0 | 0 | 1.38 s / 1.56 s / 2.57 s |
+
+At 1.5 s, 3 of 30 starts (10%) logged a timeout, and the slowest took 4.2 s to be ready because the first attempt
+failed and was retried. At 3 s and 5 s no start failed. All starts became ready. A cold start takes about 1.2 to 1.4 s
+here, so 1.5 s leaves almost no margin and 3 s is already safe on this network.
+
+What this does not show: one network (a Mac on an office or home link, with the operating system's DNS cache warm),
+one staging region, no packet loss, and not a device. A device on a mobile or congested link can be much slower, so the
+default needs Comcast's latency figures. The measurements say the 5 s default is generous here, not that it is right
+for a device.
+
 ## Verification of the changes above (10 November 2026)
 
 | Build | Result |

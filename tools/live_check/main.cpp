@@ -18,6 +18,7 @@
 //                                 evaluation, an exception or a Flush that overruns
 //
 // SPLIT_LIVE_ENV=prod switches to the production URLs; the default is staging (split-stage.io).
+// SPLIT_LIVE_TIMEOUT_MS sets Config::connection_timeout (1500 is the default, which the SDK raises to 5 s).
 // SPLIT_LIVE_PROXY=http://host:port sends every request through that HTTP proxy.
 // SPLIT_LIVE_STREAMING=0 turns streaming off. SPLIT_LIVE_POLL_SECONDS sets the polling period.
 #include <algorithm>
@@ -83,6 +84,8 @@ split::Config BaseConfig() {
     config.urls = Urls();
     const char* streaming = std::getenv("SPLIT_LIVE_STREAMING");
     config.streaming_enabled = !(streaming && std::string(streaming) == "0");
+    if (const char* ms = std::getenv("SPLIT_LIVE_TIMEOUT_MS"))
+        config.connection_timeout = std::chrono::milliseconds(std::atoi(ms));
     if (const char* proxy = std::getenv("SPLIT_LIVE_PROXY")) config.proxy = split::ProxyConfig{proxy, std::nullopt, {}};
     if (const char* poll = std::getenv("SPLIT_LIVE_POLL_SECONDS")) {
         config.features_refresh_rate = std::chrono::seconds(std::atoi(poll));
@@ -349,8 +352,8 @@ int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::
     });
     for (int elapsed = 0; elapsed < duration; elapsed += 30) {
         std::this_thread::sleep_for(seconds(30));
-        Say("evaluations=" + std::to_string(evaluations.load()) + " " + Rss() + " mode=" +
-            ModeName(factory.status().mode));
+        Say("evaluations=" + std::to_string(evaluations.load()) + " " + Rss() +
+            " mode=" + ModeName(factory.status().mode));
     }
     stop = true;
     worker.join();
@@ -381,8 +384,7 @@ int Outage(const std::string& key, const std::string& device, int argc, char** a
             const auto begin = Clock::now();
             client.Track("user", "cpp_sdk_outage_check", 1.0);
             const bool delivered = client.Flush(seconds(5));
-            const long took = static_cast<long>(
-                std::chrono::duration_cast<milliseconds>(Clock::now() - begin).count());
+            const long took = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - begin).count());
             ++flushes;
             flush_failures += delivered ? 0 : 1;
             flush_overruns += took > 7000 ? 1 : 0;
@@ -459,8 +461,8 @@ int Outage(const std::string& key, const std::string& device, int argc, char** a
         " exceptions=" + std::to_string(exceptions) + " flushes=" + std::to_string(flushes.load()) +
         " flush_not_delivered=" + std::to_string(flush_failures.load()) +
         " flush_overruns=" + std::to_string(flush_overruns.load()) + " destroy_ms=" + std::to_string(destroy_ms));
-    const bool ok = mismatches == 0 && slow == 0 && exceptions == 0 && flush_overruns == 0 && destroy_ms < 6000 &&
-                    last.ready;
+    const bool ok =
+        mismatches == 0 && slow == 0 && exceptions == 0 && flush_overruns == 0 && destroy_ms < 6000 && last.ready;
     return ok ? 0 : 1;
 }
 

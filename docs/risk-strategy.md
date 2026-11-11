@@ -91,7 +91,9 @@ the device.
 
 Done: outage tests (service down, hangs mid-response, refuses connections) against the mock service; a live check
 against the staging service passes after the latest changes (client-side and server-side flavors); `Destroy()`
-returns promptly with the service unreachable.
+returns promptly with the service unreachable. On 11 November the client-side SDK was also run against the real
+staging service through a proxy that cut the path (silent link, refused connections, and a cold start during the
+outage): evaluations never changed or slowed, and the SDK recovered by itself in about 20 s.
 
 Open:
 
@@ -100,8 +102,11 @@ Open:
 - The wording and level of the "timed out" and usage-statistics ERROR lines logged on `Destroy()` are a judgement call
   and may alarm an operator reading device logs.
 - No signal tells the application that syncing has stalled for a long time.
+- `Flush(5 s)` returned after 15 to 22 s on a silent link, against its documented "at most `timeout`". It returns
+  at once when connections are refused. Needs a decision: cap each post by the time left, or change the header. A
+  host that flushes before power-off is the exposed case.
 
-Mitigation: decide the stalled-sync signal and the log wording with Comcast before release.
+Mitigation: decide the stalled-sync signal and the log wording with Comcast before release, and decide the `Flush` deadline.
 
 ## 5. Platform and toolchain differences
 

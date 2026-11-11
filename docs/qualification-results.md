@@ -581,6 +581,49 @@ JavaScript browser SDK, and checking the dashboard for the tracked event and imp
 ("Flushing queued data on destroy timed out; 1 impressions ... were not sent") appears in the `negative` run with
 the service unreachable; its wording and level are one of the open decisions in `docs/risk-strategy.md`, risk 4.
 
+## Outage behaviour against the real staging service (11 November 2026)
+
+`tools/live_check/outage.sh` runs the client-side SDK against the real staging service through a local HTTP proxy
+(`outage_proxy.py`) that cuts and restores the network path on a timetable. TLS runs end to end through the proxy, so
+the service is never touched and no flag is changed; only the path between the device and the service is. The mode
+`live_check outage` evaluates every flag every 250 ms and calls `Track` and `Flush(5 s)` every 15 s, and checks that
+no treatment changes, no evaluation is slow (over 200 ms), nothing throws, `Flush` returns in time, `Destroy` returns,
+and the SDK is ready and connected at the end. macOS arm64, Release, device profile, staging, device key
+`parity-user-7`. The proxy and the SDK clocks are a few seconds apart (the SDK starts after the build step), so times
+below are approximate.
+
+Modes of the proxy: `blackhole` (new connections are never answered and open tunnels go silent, as when a link dies
+without a reset) and `refuse` (nothing listens, open tunnels are reset).
+
+| Scenario | Timetable | Result |
+|---|---|---|
+| Warm: ready, then outage | 25 s healthy, 30 s silent link, 30 s refused, then 65 s healthy | 11,141 evaluations: 0 changed, 0 slow (slowest pass over all 19 flags 158 microseconds), no exception. The SDK kept serving the flags it had. After the path came back it went to polling in about 20 s and back to streaming about 5 s later, with no restart. `Destroy` 4.1 s. |
+| Cold: link dead at start | 25 s silent, 20 s refused, then 75 s healthy | Before ready, evaluation returned `control` at once (slowest pass 1.4 ms). The SDK became ready by itself about 20 s after the path came back (ready at 64.8 s) and went to streaming 3.5 s later. 4,417 evaluations, 0 wrong, no exception. `Destroy` 3.0 s. |
+
+The first warm run was wrong and was discarded: `outage_proxy.py` waited for the clients to disconnect before moving to the
+next mode (`wait_closed`), so the silent phase lasted over two minutes. It did show the finding below.
+
+### Finding: `Flush(timeout)` does not stop at its timeout when the link is silent
+
+With a silent link, `Flush(5 s)` took 22 s in the discarded run and 15.1 s in the corrected run, against the header's
+"waiting at most `timeout`". The timeout is the deadline for waiting, but each kind of data (impressions, events,
+impression counts, unique keys) is sent in turn and each post can wait for its own low-speed HTTP timeout (5 s here),
+so the total is a multiple of the argument. When the connection is refused, `Flush` returns at once (0 ms). The data
+that was not sent stays queued and was delivered by the next `Flush` after the path came back (2 s). It matches what
+this record already says about `Flush` waiting for a post in flight, but it is a bigger overrun than that note implies,
+and a host that calls `Flush(5 s)` before powering off can be held for 15 to 22 s on a dead link. Nothing was changed
+yet. Options: stop each post when the flush deadline passes (a per-request timeout capped by the time left), or change
+the header to say the wait is bounded by the HTTP timeouts. The first is the safer one for a power-off path; it needs
+a decision because it changes the behaviour and the documented contract.
+
+The healthy `Flush` took 4.6 s on the first call (a cold connection through the proxy to four hosts) and 0.7 to 2 s
+afterwards.
+
+What this does not show: only the client-side flavor and a single device key; macOS only (not Linux or a device); outages of a
+few minutes, not hours; a partial outage (some hosts reachable, others not) or a slow link; the service's own outage
+behaviour (this changes the path, not the service); no check that the events and impressions sent after recovery
+reached the dashboard.
+
 ## Verification of the changes above (10 November 2026)
 
 | Build | Result |
@@ -609,7 +652,7 @@ type name. The test now declares it with `__extension__`. As with the earlier ca
 
 - x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
 - The Redis build.
-- Soak runs of many hours, outage or reconnect behaviour over time, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
+- Soak runs of many hours, outage or reconnect behaviour over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
 - Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
 - Python `repr()` of non-printable code points above U+00A0 (found by mutation testing, not fixed).
 - Mutation survivors left in `localhost.cpp`, `model.cpp`, the consumer and recorder runtime files (see the mutation section).

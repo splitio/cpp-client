@@ -58,17 +58,17 @@ SPLIT_TEST(events_ready_from_cache_fires_when_the_cache_loads_and_not_again_at_r
 SPLIT_TEST(events_update_needs_readiness_and_then_fires_every_time) {
     EventsManager manager;
     CHECK(!manager.RegisterHandler(SdkEvent::kSdkUpdate));
-    for (SdkInternalEvent update :
-         {SdkInternalEvent::kFlagsUpdated, SdkInternalEvent::kFlagKilledNotification, SdkInternalEvent::kSegmentsUpdated,
-          SdkInternalEvent::kRuleBasedSegmentsUpdated}) {
+    for (SdkInternalEvent update : {SdkInternalEvent::kFlagsUpdated, SdkInternalEvent::kFlagKilledNotification,
+                                    SdkInternalEvent::kSegmentsUpdated, SdkInternalEvent::kRuleBasedSegmentsUpdated}) {
         CHECK(manager.NotifyInternalEvent(update).empty());
     }
     // readiness itself is not an update, and neither is the cache load
     CHECK(manager.NotifyInternalEvent(SdkInternalEvent::kSdkReadyFromCache).empty());
     CHECK(manager.NotifyInternalEvent(SdkInternalEvent::kSdkReady).empty());
     for (int round = 0; round < 3; ++round) {
-        for (SdkInternalEvent update : {SdkInternalEvent::kFlagsUpdated, SdkInternalEvent::kFlagKilledNotification,
-                                        SdkInternalEvent::kSegmentsUpdated, SdkInternalEvent::kRuleBasedSegmentsUpdated}) {
+        for (SdkInternalEvent update :
+             {SdkInternalEvent::kFlagsUpdated, SdkInternalEvent::kFlagKilledNotification,
+              SdkInternalEvent::kSegmentsUpdated, SdkInternalEvent::kRuleBasedSegmentsUpdated}) {
             CHECK(manager.NotifyInternalEvent(update) == Events{SdkEvent::kSdkUpdate});
         }
     }

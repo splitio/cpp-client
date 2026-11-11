@@ -104,9 +104,25 @@ SPLIT_TEST(int128_floor_to_multiple_matches_the_compiler_type) {
 }
 
 SPLIT_TEST(int128_from_floor_matches_the_compiler_type) {
-    const double values[] = {0.0,  0.5,  -0.5, 1.0,  -1.0,  1.5,  -1.5,  123456789.75, -123456789.75,
-                             9007199254740993.0,  -9007199254740993.0,   1.8446744073709552e19,
-                             -1.8446744073709552e19, 3.5e19, -3.5e19, 1.0e30, -1.0e30, 1.5e38, -1.5e38};
+    const double values[] = {0.0,
+                             0.5,
+                             -0.5,
+                             1.0,
+                             -1.0,
+                             1.5,
+                             -1.5,
+                             123456789.75,
+                             -123456789.75,
+                             9007199254740993.0,
+                             -9007199254740993.0,
+                             1.8446744073709552e19,
+                             -1.8446744073709552e19,
+                             3.5e19,
+                             -3.5e19,
+                             1.0e30,
+                             -1.0e30,
+                             1.5e38,
+                             -1.5e38};
     for (double f : values) {
         const double fl = std::floor(f);
         CHECK_EQ(Int128::FromFloor(f).ToDecimal(), Decimal(static_cast<Ref>(fl)));

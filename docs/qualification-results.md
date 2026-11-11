@@ -688,7 +688,7 @@ type name. The test now declares it with `__extension__`. As with the earlier ca
 
 ## Not covered yet
 
-- x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
+- x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).
 - The Redis build.
 - Soak runs of many hours, outage or reconnect behaviour over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
 - Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.

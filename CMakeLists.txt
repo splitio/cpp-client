@@ -221,8 +221,9 @@ add_executable(split_tests
     tests/runtime_telemetry_test.cpp
     tests/sdk_test.cpp
     tests/sdk_try_create_test.cpp
-    # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
-    # docs/qualification-results.md, "ASan fork test depends on test order").
+    tests/core_model_test.cpp
+    # Listed last (history: with this file earlier, the fork test hung under AddressSanitizer on GCC 11; that test
+    # is now skipped there, see docs/qualification-results.md, "the ASan fork test hangs on GCC 11").
     tests/core_attribute_rules_test.cpp)
 if(SPLIT_CONFIGS)
     target_sources(split_tests PRIVATE tests/configs_test.cpp)

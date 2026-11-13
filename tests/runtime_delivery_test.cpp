@@ -217,6 +217,9 @@ SPLIT_TEST(delivery_destroy_flushes_everything_in_python_format) {
     auto rt = Start(h.config());
     rt->recorder()->RecordTreatment(kTreatment, 2, {MakeImpression("k1"), MakeImpression("k2")});
     CHECK(rt->recorder()->RecordEvent(MakeEvent("k1"), 1));
+    // The session length is whole milliseconds on a monotonic clock, so a session shorter than 1 ms (a fast
+    // build can finish this whole case in that time) reports 0. Let it last a measurable time.
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     CHECK(rt->stop());
 
     const auto imps = h.Posts("/api/testImpressions/bulk");
@@ -243,7 +246,7 @@ SPLIT_TEST(delivery_destroy_flushes_everything_in_python_format) {
     int nonzero = 0;
     for (const auto& v : stats["mL"]["t"]) nonzero += v != 0 ? 1 : 0;
     CHECK_EQ(nonzero, 1);
-    CHECK(stats["sL"].get<std::int64_t>() > 0);
+    CHECK(stats["sL"].get<std::int64_t>() >= 5);
 }
 
 SPLIT_TEST(delivery_full_queue_flushes_early_and_failed_bulk_is_retried) {

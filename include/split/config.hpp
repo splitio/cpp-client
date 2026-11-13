@@ -74,9 +74,9 @@ struct TlsConfig {
 struct Config {
     using Millis = std::chrono::milliseconds;
 
-    // HTTP connect and read timeout (`connectionTimeout`). Left at the default, requests get
-    // 5 s, as the Rust SDK does for cold connections.
-    Millis connection_timeout{1500};
+    // HTTP connect and read timeout (`connectionTimeout`). The default is 5 s, as in the Rust SDK for
+    // cold connections. Any value you set is used as it is.
+    Millis connection_timeout{5000};
     // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
     bool streaming_enabled = true;
     // Flag polling period (`featuresRefreshRate`). Also the localhost refresh period. Unset picks

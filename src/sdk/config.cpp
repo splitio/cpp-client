@@ -57,10 +57,6 @@ void InstallForkHandlers() {
 #endif
 }
 
-// `connectionTimeout` default, and the timeout used while it is left at that default.
-constexpr std::chrono::milliseconds kDefaultConnectionTimeout{1500};
-constexpr std::chrono::milliseconds kDefaultRequestTimeout{5000};
-
 core::ImpressionsMode ToCore(ImpressionsMode mode) {
     switch (mode) {
         case ImpressionsMode::kDebug: return core::ImpressionsMode::kDebug;
@@ -208,10 +204,8 @@ void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
     rc.urls.auth = config.urls.auth;
     rc.urls.telemetry = config.urls.telemetry;
     rc.urls.streaming = config.urls.streaming;
-    const auto timeout =
-        config.connection_timeout == kDefaultConnectionTimeout ? kDefaultRequestTimeout : config.connection_timeout;
-    rc.connect_timeout = timeout;
-    rc.read_timeout = timeout;
+    rc.connect_timeout = config.connection_timeout;
+    rc.read_timeout = config.connection_timeout;
     if (config.proxy) {
         rc.proxy = runtime::ProxyConfig{config.proxy->url, config.proxy->basic_auth, config.proxy->bearer_token};
     }

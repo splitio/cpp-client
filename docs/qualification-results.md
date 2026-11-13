@@ -641,11 +641,13 @@ reached the dashboard.
 
 ## Request timeout: cold starts against staging (11 November 2026)
 
-The C++ SDK uses 5 s for connect and read while `connection_timeout` is left at its 1500 ms default. The reason
-recorded in the code came from another SDK, so it was measured here. `live_check evaluate` was started 30 times at each
+When this was measured, `connection_timeout` defaulted to 1500 ms and the SDK replaced exactly that value with 5 s for
+connect and read. The default is now 5000 ms and nothing is replaced: the public default matches what requests got, and
+a 1500 ms set on purpose is used as it is. The reason recorded in the code came from another SDK, so it was measured
+here. `live_check evaluate` was started 30 times at each
 setting (a new process each time, so new connections; `SPLIT_LIVE_TIMEOUT_MS`), against staging with a client-side key,
-macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for the 1.5 s default,
-because exactly 1,500 ms is replaced by 5 s. The time is from process start to ready.
+macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for 1.5 s, because at the
+time exactly 1,500 ms was replaced by 5 s. The time is from process start to ready.
 
 | `connection_timeout` | Starts | Not ready | Starts with a timeout or connect error logged | Ready time: median / 90th percentile / slowest |
 |---|---|---|---|---|

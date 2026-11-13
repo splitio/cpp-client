@@ -18,7 +18,7 @@
 //                                 evaluation, an exception or a Flush that overruns
 //
 // SPLIT_LIVE_ENV=prod switches to the production URLs; the default is staging (split-stage.io).
-// SPLIT_LIVE_TIMEOUT_MS sets Config::connection_timeout (1500 is the default, which the SDK raises to 5 s).
+// SPLIT_LIVE_TIMEOUT_MS sets Config::connection_timeout (the default is 5000).
 // SPLIT_LIVE_PROXY=http://host:port sends every request through that HTTP proxy.
 // SPLIT_LIVE_STREAMING=0 turns streaming off. SPLIT_LIVE_POLL_SECONDS sets the polling period.
 #include <algorithm>

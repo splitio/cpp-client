@@ -157,7 +157,7 @@ SPLIT_TEST(server_side_factory_has_no_device_key_and_shares_the_factory_interfac
 
 SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     const split::Config c;
-    CHECK(c.connection_timeout == 1500ms);
+    CHECK(c.connection_timeout == 5000ms);
     CHECK(c.streaming_enabled && c.labels_enabled && c.ip_addresses_enabled);
     CHECK(!c.features_refresh_rate && !c.segments_refresh_rate && c.metrics_refresh_rate == 3600s);
     CHECK(c.impressions_bulk_size == 5000 && c.impressions_queue_size == 10000);
@@ -169,6 +169,13 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     CHECK(s.runtime.connect_timeout == 5s && s.runtime.read_timeout == 5s);
     CHECK(s.runtime.impressions_refresh_rate == 300s);
     CHECK(logs.empty());
+
+    // The default is an ordinary value, not a marker: 1.5 s set on purpose is used as it is. It used to
+    // be replaced by 5 s, because 1.5 s was the default and meant "unset".
+    split::Config short_timeout;
+    short_timeout.connection_timeout = 1500ms;
+    s = split::detail::Sanitize(short_timeout, "key", logs);
+    CHECK(s.runtime.connect_timeout == 1500ms && s.runtime.read_timeout == 1500ms);
 
     split::Config tuned;
     tuned.connection_timeout = 800ms;

@@ -120,9 +120,9 @@ struct RuntimeConfig {
     // SDK identity sent as `SplitSDKVersion`.
     std::string sdk_version;
     ServiceUrls urls;
-    Millis connect_timeout{1500};
+    Millis connect_timeout{5000};
     // Longest time without receiving a byte before a request fails.
-    Millis read_timeout{1500};
+    Millis read_timeout{5000};
     Millis features_refresh_rate{30'000};
     Millis segments_refresh_rate{30'000};
     // Already validated and sorted flag sets; empty means no filter.

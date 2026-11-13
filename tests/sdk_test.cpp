@@ -14,6 +14,7 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
+#include "runtime/http.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
 #include "split/client_side.hpp"
@@ -196,6 +197,28 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     s = split::detail::Sanitize(zero, "key", zero_logs);
     CHECK(s.runtime.impressions_queue_size == 10000 && s.runtime.events_queue_size == 10000);
     CHECK_EQ(zero_logs.size(), 2u);
+}
+
+// The client-side flavor never sends a machine name or IP address (personal data on a device), whatever
+// ip_addresses_enabled, machine_name and machine_ip say. The server-side flavor honours them.
+SPLIT_TEST(sdk_client_side_flavor_ignores_ip_addresses_enabled_and_machine_identifiers) {
+    split::Config config;
+    CHECK(config.ip_addresses_enabled);
+    config.machine_name = "host";
+    config.machine_ip = "10.0.0.1";
+    split::core::Logs logs;
+
+    const auto device = split::detail::Sanitize(config, "key", logs, false, std::string("device-1"));
+    CHECK(!device.runtime.ip_addresses_enabled);
+    CHECK(!device.runtime.machine_name && !device.runtime.machine_ip);
+    const auto metadata = split::runtime::SdkMetadata::FromConfig(device.runtime);
+    CHECK_EQ(metadata.machine_name, std::string("NA"));
+    CHECK_EQ(metadata.machine_ip, std::string("NA"));
+    CHECK_EQ(metadata.headers().size(), static_cast<std::size_t>(1));
+
+    const auto server = split::detail::Sanitize(config, "key", logs);
+    CHECK(server.runtime.ip_addresses_enabled);
+    CHECK_EQ(*server.runtime.machine_ip, std::string("10.0.0.1"));
 }
 
 SPLIT_TEST(sdk_polling_default_depends_on_the_flavor_and_an_explicit_value_wins) {

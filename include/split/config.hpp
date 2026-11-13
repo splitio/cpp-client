@@ -111,7 +111,8 @@ struct Config {
     // Server-side only (`IPAddressesEnabled`). When false, machine name and IP are neither sent (the
     // SplitSDKMachineIP and SplitSDKMachineName headers, the consumer-mode metadata) nor put in impressions;
     // both read "NA". A client_side::SplitFactory ignores this setting, and machine_name and machine_ip
-    // below: it never detects or sends a host name or IP address, whatever is configured.
+    // below, whatever their values: it never detects or sends a host name or IP address, since an address
+    // identifies a person on a device. So `true` here does not make a device send one.
     bool ip_addresses_enabled = true;
     ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
     ImpressionListener impression_listener;

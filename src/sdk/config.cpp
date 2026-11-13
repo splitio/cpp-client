@@ -235,9 +235,9 @@ void ApplyClientSide(const Config& config, const std::string& device_key, runtim
 }
 
 void ApplyFlagSets(const Config& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
-    if (!config.flag_sets_filter) return;
+    if (!config.flag_filter) return;
     auto& init = rc.telemetry_init;
-    const auto& sets = *config.flag_sets_filter;
+    const auto& sets = config.flag_filter->sets();
     std::vector<core::Input> items;
     for (const auto& s : sets) items.push_back(core::Input::string(s));
     auto valid = core::ValidateFlagSets(logs, core::Input::List(std::move(items)), "SDK Config");

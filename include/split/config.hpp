@@ -71,6 +71,28 @@ struct TlsConfig {
     std::map<std::string, std::vector<std::string>> pinned_public_keys;
 };
 
+// Which flags the SDK synchronizes (`flagSetsFilter`). It is a class, not a plain list of sets, so that other
+// ways to select flags (by name, as the JavaScript SDKs allow) can be added later without changing `Config` or
+// the code that sets it. Only selection by set exists today, and it is the only filter sent to the service.
+//
+//     config.flag_filter = split::FlagFilter::BySets({"checkout", "search"});
+class FlagFilter {
+public:
+    // Flags that belong to at least one of `sets`. The names are checked when the factory is created:
+    // trimmed, lower-cased, deduplicated and sorted, and invalid ones are logged and dropped.
+    static FlagFilter BySets(std::vector<std::string> sets) {
+        FlagFilter filter;
+        filter.sets_ = std::move(sets);
+        return filter;
+    }
+
+    // The sets as given, before they are checked.
+    const std::vector<std::string>& sets() const noexcept { return sets_; }
+
+private:
+    std::vector<std::string> sets_;
+};
+
 struct Config {
     using Millis = std::chrono::milliseconds;
 
@@ -118,8 +140,9 @@ struct Config {
     ImpressionListener impression_listener;
     std::optional<std::string> machine_name;
     std::optional<std::string> machine_ip;
-    // Only synchronize flags in these sets (`flagSetsFilter`).
-    std::optional<std::vector<std::string>> flag_sets_filter;
+    // Only synchronize the flags this selects (`flagSetsFilter`). Unset synchronizes every flag. Not used with
+    // the Redis and StorageWrapper consumer modes, where it is discarded with a warning.
+    std::optional<FlagFilter> flag_filter;
     FallbackTreatments fallback_treatments;
     ServiceUrls urls;
     std::optional<ProxyConfig> proxy;

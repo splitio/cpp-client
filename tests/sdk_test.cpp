@@ -182,7 +182,7 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     tuned.connection_timeout = 800ms;
     tuned.metrics_refresh_rate = 10s;
     tuned.impressions_mode = split::ImpressionsMode::kDebug;
-    tuned.flag_sets_filter = std::vector<std::string>{"Set_A ", "bad set!", "b"};
+    tuned.flag_filter = split::FlagFilter::BySets({"Set_A ", "bad set!", "b"});
     s = split::detail::Sanitize(tuned, "key", logs);
     CHECK(s.runtime.connect_timeout == 800ms && s.runtime.read_timeout == 800ms);
     CHECK(s.runtime.metrics_refresh_rate == 3600s);
@@ -197,6 +197,29 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     s = split::detail::Sanitize(zero, "key", zero_logs);
     CHECK(s.runtime.impressions_queue_size == 10000 && s.runtime.events_queue_size == 10000);
     CHECK_EQ(zero_logs.size(), 2u);
+}
+
+SPLIT_TEST(sdk_flag_filter_by_sets_keeps_the_sets_and_is_optional_in_config) {
+    CHECK(!split::Config{}.flag_filter);
+    const auto filter = split::FlagFilter::BySets({"b", "a"});
+    CHECK((filter.sets() == std::vector<std::string>{"b", "a"}));
+    CHECK(split::FlagFilter::BySets({}).sets().empty());
+
+    // The service sees the same normalized sets as when the filter was a plain list; a missing filter sends none.
+    split::Config config;
+    split::core::Logs logs;
+    CHECK(split::detail::Sanitize(config, "key", logs).runtime.flag_sets_filter.empty());
+    config.flag_filter = split::FlagFilter::BySets({"B", "a", "not valid!"});
+    const auto sanitized = split::detail::Sanitize(config, "key", logs);
+    CHECK((sanitized.runtime.flag_sets_filter == std::vector<std::string>{"a", "b"}));
+    CHECK(sanitized.runtime.telemetry_init.flag_sets_total == 3 &&
+          sanitized.runtime.telemetry_init.flag_sets_invalid == 1);
+
+    // Consumer modes discard the filter with a warning.
+    split::core::Logs consumer_logs;
+    const auto consumer = split::detail::Sanitize(config, "key", consumer_logs, true);
+    CHECK(consumer.runtime.flag_sets_filter.empty());
+    CHECK(!consumer_logs.empty());
 }
 
 // The client-side flavor never sends a machine name or IP address (personal data on a device), whatever

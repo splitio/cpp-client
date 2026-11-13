@@ -8,6 +8,12 @@
 #include <thread>
 #include <vector>
 
+#if defined(__linux__)
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+#endif
+
 #include "check.hpp"
 #include "mock_server.hpp"
 #include "runtime/delivery.hpp"
@@ -148,6 +154,62 @@ Json Body(const Request& r) { return Json::parse(r.body); }
 
 const auto kTreatment = Operation::Eval(Method::kTreatment);
 
+}  // namespace
+
+// Stepping the wall clock. NTP, a VM resume or an operator can move it backwards while the SDK runs, so the
+// tests below do exactly that to prove the session length and the ready time do not depend on it.
+//
+// On Linux the test binary defines `clock_gettime`, which `std::chrono::system_clock` calls through the PLT,
+// and adds an offset to CLOCK_REALTIME only; CLOCK_MONOTONIC and every other clock pass through, so
+// timeouts and sleeps are untouched. The offset is zero except inside these tests. A sanitizer runtime
+// brings its own `clock_gettime`, so the stepping is left out of sanitizer builds.
+#if defined(__linux__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#if defined(__has_feature)
+#if !__has_feature(address_sanitizer) && !__has_feature(thread_sanitizer)
+#define SPLIT_TEST_WALL_CLOCK_STEP 1
+#endif
+#else
+#define SPLIT_TEST_WALL_CLOCK_STEP 1
+#endif
+#endif
+
+#ifdef SPLIT_TEST_WALL_CLOCK_STEP
+namespace {
+std::atomic<std::int64_t> wall_clock_step_ns{0};
+}  // namespace
+
+extern "C" int clock_gettime(clockid_t id, struct timespec* ts) noexcept {
+    const long rc = ::syscall(SYS_clock_gettime, id, ts);
+    if (rc == 0 && id == CLOCK_REALTIME) {
+        const std::int64_t ns = static_cast<std::int64_t>(ts->tv_sec) * 1'000'000'000 + ts->tv_nsec +
+                                wall_clock_step_ns.load(std::memory_order_relaxed);
+        ts->tv_sec = static_cast<time_t>(ns / 1'000'000'000);
+        ts->tv_nsec = static_cast<long>(ns % 1'000'000'000);
+    }
+    return static_cast<int>(rc);
+}
+
+namespace {
+
+// Moves the wall clock by `delta` and puts it back when the case ends, however it ends.
+class WallClockStep {
+public:
+    WallClockStep() = default;
+    WallClockStep(const WallClockStep&) = delete;
+    WallClockStep& operator=(const WallClockStep&) = delete;
+    ~WallClockStep() { wall_clock_step_ns.store(0); }
+    void Move(Millis delta) { wall_clock_step_ns.fetch_add(delta.count() * 1'000'000); }
+};
+
+}  // namespace
+#endif
+
+// The body of the last POST to `path`, or null when there was none.
+namespace {
+Json LastBody(const Harness& h, const char* path) {
+    const auto posts = h.Posts(path);
+    return posts.empty() ? Json() : Body(posts.back());
+}
 }  // namespace
 
 SPLIT_TEST(delivery_destroy_flushes_everything_in_python_format) {
@@ -469,7 +531,7 @@ SPLIT_TEST(delivery_device_unique_keys_use_client_side_endpoint_and_survive_a_fa
     auto recorder = std::make_shared<Recorder>(c, telemetry);
     const HttpClient http(c);
     DataSync data(recorder, Senders(http, *telemetry, c, SdkMetadata::FromConfig(c)),
-                  std::make_shared<InMemoryStorage>(), c, NowMs());
+                  std::make_shared<InMemoryStorage>(), c, std::chrono::steady_clock::now());
     auto one = MakeImpression("device-1");
     auto two = MakeImpression("device-1");
     two.impression.feature = "f0";
@@ -495,7 +557,7 @@ SPLIT_TEST(delivery_device_events_are_retried_and_foreign_keys_are_not_sent) {
     auto recorder = std::make_shared<Recorder>(c, telemetry);
     const HttpClient http(c);
     DataSync data(recorder, Senders(http, *telemetry, c, SdkMetadata::FromConfig(c)),
-                  std::make_shared<InMemoryStorage>(), c, NowMs());
+                  std::make_shared<InMemoryStorage>(), c, std::chrono::steady_clock::now());
     auto big = MakeEvent("device-1");
     big.size = kMaxEventsBytes / 2 - 1;
     CHECK(recorder->RecordEvent(big, 1));
@@ -560,4 +622,60 @@ SPLIT_TEST(delivery_destroy_during_streaming_authentication_logs_no_error) {
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto& e : errors) std::fprintf(stderr, "unexpected error line: %s\n", e.c_str());
     CHECK(errors.empty());
+}
+
+// The session length counts from the factory's creation on a monotonic clock, so it is what the caller waited and
+// not what the wall clock says.
+SPLIT_TEST(delivery_session_length_comes_from_the_start_time_it_is_given) {
+    Harness h;
+    const RuntimeConfig c = h.config();
+    auto telemetry = std::make_shared<TelemetryStorage>();
+    auto recorder = std::make_shared<Recorder>(c, telemetry);
+    const HttpClient http(c);
+    const auto started = Clock::now() - std::chrono::seconds(5);
+    DataSync data(recorder, Senders(http, *telemetry, c, SdkMetadata::FromConfig(c)),
+                  std::make_shared<InMemoryStorage>(), c, started);
+    CHECK(data.FlushAll(Clock::now() + std::chrono::seconds(5)));
+    const Json stats = LastBody(h, "/api/v1/metrics/usage");
+    CHECK(stats.is_object() && stats["sL"].is_number_integer());
+    if (!stats.is_object()) return;
+    CHECK(stats["sL"].get<std::int64_t>() >= 5000);
+    CHECK(stats["sL"].get<std::int64_t>() < 5000 + 4000);
+}
+
+SPLIT_TEST(delivery_session_length_stays_non_negative_when_the_wall_clock_steps_back) {
+#ifndef SPLIT_TEST_WALL_CLOCK_STEP
+    SKIP_TEST("the wall clock can only be stepped in a non-sanitizer Linux build");
+#else
+    Harness h;
+    WallClockStep step;
+    auto rt = Start(h.config());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    step.Move(-std::chrono::hours(1));
+    CHECK(rt->stop());
+    const Json stats = LastBody(h, "/api/v1/metrics/usage");
+    CHECK(stats.is_object() && stats["sL"].is_number_integer());
+    if (!stats.is_object()) return;
+    CHECK(stats["sL"].get<std::int64_t>() >= 50);
+    CHECK(stats["sL"].get<std::int64_t>() < 60'000);
+#endif
+}
+
+SPLIT_TEST(delivery_ready_time_stays_non_negative_when_the_wall_clock_steps_back) {
+#ifndef SPLIT_TEST_WALL_CLOCK_STEP
+    SKIP_TEST("the wall clock can only be stepped in a non-sanitizer Linux build");
+#else
+    Harness h;
+    WallClockStep step;
+    Runtime rt(h.config());
+    step.Move(-std::chrono::hours(1));
+    rt.Start();
+    CHECK(rt.BlockUntilReady(Millis(5000)));
+    CHECK(rt.stop());
+    const Json init = LastBody(h, "/api/v1/metrics/config");
+    CHECK(init.is_object() && init["tR"].is_number_integer());
+    if (!init.is_object()) return;
+    CHECK(init["tR"].get<std::int64_t>() >= 0);
+    CHECK(init["tR"].get<std::int64_t>() < 60'000);
+#endif
 }

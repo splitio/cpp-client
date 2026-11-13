@@ -95,12 +95,12 @@ std::vector<core::Json> UniqueKeysCsBulks(const core::UniqueKeysTracker::Keys& c
 }
 
 DataSync::DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::shared_ptr<InMemoryStorage> storage,
-                   RuntimeConfig config, std::int64_t started_ms)
+                   RuntimeConfig config, std::chrono::steady_clock::time_point started_at)
     : recorder_(std::move(recorder)),
       senders_(std::move(senders)),
       storage_(std::move(storage)),
       config_(std::move(config)),
-      started_ms_(started_ms) {
+      started_at_(started_at) {
     config_.NormalizeRates();
 }
 
@@ -409,7 +409,7 @@ bool DataSync::FlushAll(Clock::time_point deadline) {
     for (auto& w : workers) w.join();
     // A failed init config was already logged; only the deadline makes it count as unsent.
     const bool ok = results[0] && results[1] && results[2] && results[3] && (!due || Clock::now() < deadline);
-    recorder_->telemetry().RecordSessionLength(NowMs() - started_ms_);
+    recorder_->telemetry().RecordSessionLength(std::chrono::duration_cast<Millis>(Clock::now() - started_at_).count());
     if (Clock::now() < deadline) SyncStats();
     return ok;
 }

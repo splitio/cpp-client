@@ -44,7 +44,7 @@ std::vector<core::Json> UniqueKeysCsBulks(const core::UniqueKeysTracker::Keys& c
 class DataSync {
 public:
     DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::shared_ptr<InMemoryStorage> storage,
-             RuntimeConfig config, std::int64_t started_ms);
+             RuntimeConfig config, std::chrono::steady_clock::time_point started_at);
 
     // Sends one bulk of impressions. The number handled (sent, or dropped because the server
     // rejected them permanently), or nullopt when the post failed and the bulk was kept.
@@ -105,7 +105,7 @@ private:
     Senders senders_;
     std::shared_ptr<InMemoryStorage> storage_;
     RuntimeConfig config_;
-    std::int64_t started_ms_;
+    std::chrono::steady_clock::time_point started_at_;
     mutable std::mutex mutex_;
     Unsent unsent_;
     bool config_due_ = false;

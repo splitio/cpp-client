@@ -466,7 +466,7 @@ Consumer::Consumer(RuntimeConfig config, std::shared_ptr<ConsumerBackend> backen
       recorder_(std::make_shared<ConsumerRecorder>(backend, Metadata{SdkMetadata::FromConfig(config_)},
                                                    config_.impressions_mode, config_.logger)),
       health_(std::make_shared<Health>()),
-      created_ms_(NowMs()) {
+      created_at_(std::chrono::steady_clock::now()) {
     recorder_->on_unique_keys_full = [this] {
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -523,7 +523,8 @@ void Consumer::Run() {
             continue;
         }
         health_->SetReady();
-        recorder_->telemetry()->RecordReadyTime(NowMs() - created_ms_);
+        recorder_->telemetry()->RecordReadyTime(
+            std::chrono::duration_cast<Millis>(std::chrono::steady_clock::now() - created_at_).count());
         ReadyCallback callback;
         {
             std::lock_guard<std::mutex> lock(mutex_);

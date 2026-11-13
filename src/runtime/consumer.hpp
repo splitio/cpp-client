@@ -270,7 +270,8 @@ private:
     std::shared_ptr<ConsumerStorage> storage_;
     std::shared_ptr<ConsumerRecorder> recorder_;
     std::shared_ptr<Health> health_;
-    std::int64_t created_ms_;
+    // Monotonic, so the ready time cannot go negative when the wall clock is stepped back.
+    std::chrono::steady_clock::time_point created_at_;
     StopSignal stop_;
     std::mutex mutex_;
     std::condition_variable flush_early_;

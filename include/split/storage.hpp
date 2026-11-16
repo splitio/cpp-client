@@ -89,12 +89,14 @@ public:
     virtual std::vector<std::string> GetKeysByPrefix(const std::string& prefix) = 0;
     // Whether the set at `key` contains `item`.
     virtual bool ItemContains(const std::string& key, const std::string& item) = 0;
-    virtual void set(const std::string& key, const std::string& value) = 0;
+    // Stores `value` at `key`, replacing any earlier value.
+    virtual void Set(const std::string& key, const std::string& value) = 0;
     // Appends to the list at `key`; returns its new length.
     virtual std::int64_t PushItems(const std::string& key, const std::vector<std::string>& items) = 0;
     // Adds `delta` to the counter at `key`; returns the new value.
     virtual std::int64_t Increment(const std::string& key, std::int64_t delta) = 0;
-    virtual void expire(const std::string& key, std::int64_t ttl_seconds) = 0;
+    // Makes `key` expire after `ttl_seconds`.
+    virtual void Expire(const std::string& key, std::int64_t ttl_seconds) = 0;
     // Health check; the default reads a key.
     virtual void Ping() { Get("SPLITIO.splits.till"); }
 };

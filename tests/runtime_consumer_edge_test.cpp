@@ -70,7 +70,7 @@ struct TestStore : split::StorageWrapper {
         const auto it = sets.find(key);
         return it != sets.end() && it->second.count(item) > 0;
     }
-    void set(const std::string& key, const std::string& value) override {
+    void Set(const std::string& key, const std::string& value) override {
         if (fail_set) throw std::runtime_error("set failed");
         std::lock_guard<std::mutex> lock(mutex);
         values[key] = value;
@@ -87,7 +87,7 @@ struct TestStore : split::StorageWrapper {
         std::lock_guard<std::mutex> lock(mutex);
         return counters[key] += delta;
     }
-    void expire(const std::string&, std::int64_t) override {
+    void Expire(const std::string&, std::int64_t) override {
         if (fail_expire) throw std::runtime_error("expire failed");
     }
 };

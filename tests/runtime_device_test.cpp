@@ -500,10 +500,10 @@ SPLIT_TEST(device_rejects_unsupported_configurations) {
         }
         std::vector<std::string> GetKeysByPrefix(const std::string&) override { return {}; }
         bool ItemContains(const std::string&, const std::string&) override { return false; }
-        void set(const std::string&, const std::string&) override {}
+        void Set(const std::string&, const std::string&) override {}
         std::int64_t PushItems(const std::string&, const std::vector<std::string>&) override { return 0; }
         std::int64_t Increment(const std::string&, std::int64_t) override { return 0; }
-        void expire(const std::string&, std::int64_t) override {}
+        void Expire(const std::string&, std::int64_t) override {}
     };
     auto pluggable = MakeDeviceConfig(backend, "dev", logs);
     pluggable.storage_wrapper = std::make_shared<NullWrapper>();

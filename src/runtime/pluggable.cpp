@@ -95,7 +95,7 @@ std::vector<std::string> PluggableBackend::FlagNames() {
 void PluggableBackend::expire(const std::string& k) {
     try {
         Guarded([&] {
-            wrapper_->expire(k, kKeyTtlSeconds);
+            wrapper_->Expire(k, kKeyTtlSeconds);
             return 0;
         });
     } catch (const StoreError& e) {
@@ -120,7 +120,7 @@ void PluggableBackend::Telemetry(const Write& w) {
         case Write::Kind::kException: Increment("SPLITIO.telemetry.exceptions::" + w.field, 1); break;
         case Write::Kind::kInitConfig:
             Guarded([&] {
-                wrapper_->set(key("SPLITIO.telemetry.init::" + w.field), w.value);
+                wrapper_->Set(key("SPLITIO.telemetry.init::" + w.field), w.value);
                 return 0;
             });
             break;

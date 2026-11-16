@@ -509,6 +509,39 @@ SPLIT_TEST(sdk_ready_event_and_impression_listener) {
     CHECK(!seen[0].instance_id.empty());
 }
 
+// A temporary can be passed inline, and each by-reference overload reaches the evaluator with the same attributes,
+// options and properties the pointer form would pass.
+SPLIT_TEST(sdk_attributes_and_options_can_be_passed_by_reference) {
+    std::mutex mutex;
+    std::vector<split::ImpressionData> seen;
+    auto config = MakeLocalhostConfig();
+    config.impression_listener = [&](const split::ImpressionData& data) {
+        std::lock_guard<std::mutex> lock(mutex);
+        seen.push_back(data);
+    };
+    split::server_side::SplitFactory factory("localhost", config);
+    CHECK(factory.WaitUntilReady(10s));
+    const auto client = factory.client();
+
+    CHECK_EQ(client.GetTreatment("user-1", "f1", {{"plan", "pro"}}), "on");
+    split::EvaluationOptions options;
+    options.properties = split::Properties{{"source", std::string("test")}};
+    CHECK_EQ(client.GetTreatment("user-1", "f1", split::Attributes{{"n", std::int64_t(2)}}, options), "on");
+    CHECK((client.GetTreatments("user-1", {"f1", "f2"}, {{"n", std::int64_t(3)}}) ==
+           split::Treatments{{"f1", "on"}, {"f2", "off"}}));
+    CHECK(client.Track("user-1", "user", "checkout", 1.5, split::Properties{{"source", std::string("test")}}));
+    factory.Destroy();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(seen.size(), 4u);
+    if (seen.size() != 4) return;
+    CHECK(seen[0].attributes == std::optional<split::Attributes>(split::Attributes{{"plan", std::string("pro")}}));
+    CHECK(seen[1].attributes == std::optional<split::Attributes>(split::Attributes{{"n", std::int64_t(2)}}));
+    CHECK(seen[1].impression.properties == std::optional<std::string>("{\"source\": \"test\"}"));
+    CHECK(seen[2].attributes == std::optional<split::Attributes>(split::Attributes{{"n", std::int64_t(3)}}));
+    CHECK(seen[3].attributes == std::optional<split::Attributes>(split::Attributes{{"n", std::int64_t(3)}}));
+}
+
 SPLIT_TEST(sdk_registering_after_ready_calls_each_handler_once) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     std::atomic<int> calls{0};

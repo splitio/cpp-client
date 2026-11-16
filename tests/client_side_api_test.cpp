@@ -356,6 +356,18 @@ SPLIT_TEST(destroying_a_client_stops_serving_its_key_and_leaves_the_others) {
     CHECK_EQ(again.GetTreatment("vip"), "control");
 }
 
+// The by-reference overloads exist on the key-bound client too, so a temporary can be passed inline.
+SPLIT_TEST(a_client_takes_attributes_options_and_properties_by_reference) {
+    const auto factory = split::client_side::SplitFactory::Create("", "k");  // does nothing, but must compile and run
+    const auto client = factory.client();
+    split::EvaluationOptions options;
+    CHECK_EQ(client.GetTreatment("f", {{"plan", "pro"}}), "control");
+    CHECK_EQ(client.GetTreatment("f", split::Attributes{{"n", std::int64_t(1)}}, options), "control");
+    CHECK_EQ(client.GetTreatments({"f", "g"}, {{"plan", "pro"}}).size(), 2u);
+    CHECK_EQ(client.GetTreatmentsByFlagSet("s", {{"plan", "pro"}}).size(), 0u);
+    CHECK(!client.Track("user", "checkout", 1.0, split::Properties{{"a", std::string("b")}}));
+}
+
 SPLIT_TEST(an_invalid_key_gets_a_client_that_does_nothing) {
     Backend backend;
     auto logs = std::make_shared<Logs>();

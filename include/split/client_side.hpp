@@ -110,10 +110,92 @@ public:
                                                            const Attributes* attributes = nullptr,
                                                            const EvaluationOptions* options = nullptr) const;
 
+    // The same calls with the attributes (and options) passed by reference, so that a temporary can be passed
+    // inline: GetTreatment("flag", {{"plan", "pro"}}). Each forwards to the pointer form above.
+    std::string GetTreatment(const std::string& flag, const Attributes& attributes,
+                             const EvaluationOptions* options = nullptr) const {
+        return GetTreatment(flag, &attributes, options);
+    }
+    std::string GetTreatment(const std::string& flag, const Attributes& attributes,
+                             const EvaluationOptions& options) const {
+        return GetTreatment(flag, &attributes, &options);
+    }
+    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
+                                               const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentWithConfig(flag, &attributes, options);
+    }
+    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
+                                               const EvaluationOptions& options) const {
+        return GetTreatmentWithConfig(flag, &attributes, &options);
+    }
+    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes& attributes,
+                                         const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentDetails(flag, &attributes, options);
+    }
+    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes& attributes,
+                                         const EvaluationOptions& options) const {
+        return GetTreatmentDetails(flag, &attributes, &options);
+    }
+    Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
+                             const EvaluationOptions* options = nullptr) const {
+        return GetTreatments(flags, &attributes, options);
+    }
+    Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
+                             const EvaluationOptions& options) const {
+        return GetTreatments(flags, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags, const Attributes& attributes,
+                                                 const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfig(flags, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags, const Attributes& attributes,
+                                                 const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfig(flags, &attributes, &options);
+    }
+    Treatments GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                      const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsByFlagSet(flag_set, &attributes, options);
+    }
+    Treatments GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                      const EvaluationOptions& options) const {
+        return GetTreatmentsByFlagSet(flag_set, &attributes, &options);
+    }
+    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes,
+                                       const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsByFlagSets(flag_sets, &attributes, options);
+    }
+    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes,
+                                       const EvaluationOptions& options) const {
+        return GetTreatmentsByFlagSets(flag_sets, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                                          const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfigByFlagSet(flag_set, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                                          const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfigByFlagSet(flag_set, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const std::vector<std::string>& flag_sets,
+                                                           const Attributes& attributes,
+                                                           const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfigByFlagSets(flag_sets, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const std::vector<std::string>& flag_sets,
+                                                           const Attributes& attributes,
+                                                           const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfigByFlagSets(flag_sets, &attributes, &options);
+    }
+
     // Queues an event for the bound key. False when the input is invalid, the factory is destroyed or
     // the event could not be queued.
     bool Track(const std::string& traffic_type, const std::string& event_type,
                std::optional<double> value = std::nullopt, const Properties* properties = nullptr) const;
+    // Same as above with the properties by reference, so a temporary can be passed inline.
+    bool Track(const std::string& traffic_type, const std::string& event_type, std::optional<double> value,
+               const Properties& properties) const {
+        return Track(traffic_type, event_type, value, &properties);
+    }
 
     // Sends the queued impressions, events and counts of the whole factory now (they share one recorder, so
     // this is not limited to this key); see split::SplitClient::Flush.

@@ -1,4 +1,5 @@
 // TryCreate turns every way a constructor can fail into an SdkError value, and never lets anything escape.
+#include <algorithm>
 #include <cstdlib>
 #include <new>
 #include <optional>
@@ -18,13 +19,66 @@ namespace {
 thread_local bool g_fail_allocations = false;
 }  // namespace
 
-void* operator new(std::size_t size) {
+// Every form of allocation and deallocation is replaced together, all on malloc and free. Replacing only some
+// of them leaves the others on the sanitizer's allocator, and memory from one allocator freed by the other is an
+// alloc-dealloc-mismatch under AddressSanitizer (std::stable_sort allocates through the nothrow form).
+namespace {
+
+void* Allocate(std::size_t size) {
     if (g_fail_allocations) throw std::bad_alloc();
     if (void* p = std::malloc(size == 0 ? 1 : size)) return p;
     throw std::bad_alloc();
 }
+
+void* AllocateNoThrow(std::size_t size) noexcept {
+    if (g_fail_allocations) return nullptr;
+    return std::malloc(size == 0 ? 1 : size);
+}
+
+#if defined(__cpp_aligned_new) && !defined(_WIN32)
+void* AllocateAligned(std::size_t size, std::align_val_t alignment) noexcept {
+    if (g_fail_allocations) return nullptr;
+    void* p = nullptr;
+    const std::size_t align = std::max(static_cast<std::size_t>(alignment), sizeof(void*));
+    if (posix_memalign(&p, align, size == 0 ? 1 : size) != 0) return nullptr;
+    return p;
+}
+#endif
+
+}  // namespace
+
+void* operator new(std::size_t size) { return Allocate(size); }
+void* operator new[](std::size_t size) { return Allocate(size); }
+void* operator new(std::size_t size, const std::nothrow_t&) noexcept { return AllocateNoThrow(size); }
+void* operator new[](std::size_t size, const std::nothrow_t&) noexcept { return AllocateNoThrow(size); }
 void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, const std::nothrow_t&) noexcept { std::free(p); }
+#if defined(__cpp_aligned_new) && !defined(_WIN32)
+void* operator new(std::size_t size, std::align_val_t alignment) {
+    if (void* p = AllocateAligned(size, alignment)) return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t size, std::align_val_t alignment) {
+    if (void* p = AllocateAligned(size, alignment)) return p;
+    throw std::bad_alloc();
+}
+void* operator new(std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+    return AllocateAligned(size, alignment);
+}
+void* operator new[](std::size_t size, std::align_val_t alignment, const std::nothrow_t&) noexcept {
+    return AllocateAligned(size, alignment);
+}
+void operator delete(void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::free(p); }
+void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { std::free(p); }
+void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { std::free(p); }
+#endif
 
 namespace {
 

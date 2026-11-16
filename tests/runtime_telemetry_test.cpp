@@ -78,7 +78,7 @@ SPLIT_TEST(telemetry_config_stats_shape) {
     CHECK(c["bT"] == 1);
     CHECK(c["tR"] == 120);
     CHECK(c["iM"] == 1);
-    CHECK(c["rR"] == Json::parse(R"({"sp":30,"se":30,"im":300,"ev":10,"te":3600})"));
+    CHECK(c["rR"] == Json::parse(R"({"sp":60,"se":60,"im":300,"ev":10,"te":3600})"));
     CHECK(c["uO"]["st"] == false);
     CHECK(c["fsT"] == 3);
     CHECK(c["aF"] == 1);

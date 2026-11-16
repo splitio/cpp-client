@@ -205,7 +205,7 @@ void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
     rc.urls.telemetry = config.urls.telemetry;
     rc.urls.streaming = config.urls.streaming;
     rc.connect_timeout = config.connection_timeout;
-    rc.read_timeout = config.connection_timeout;
+    rc.read_timeout = config.read_timeout.value_or(config.connection_timeout);
     if (config.proxy) {
         rc.proxy = runtime::ProxyConfig{config.proxy->url, config.proxy->basic_auth, config.proxy->bearer_token};
     }

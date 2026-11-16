@@ -46,8 +46,8 @@ SPLIT_TEST(rates_non_positive_values_fall_back_to_the_documented_defaults) {
     std::vector<std::string> warnings;
     RuntimeConfig server = NonPositive(MakeServerSideFlavor(), &warnings);
     server.NormalizeRates();
-    CHECK(server.features_refresh_rate == Millis(30'000));
-    CHECK(server.segments_refresh_rate == Millis(30'000));
+    CHECK(server.features_refresh_rate == Millis(60'000));
+    CHECK(server.segments_refresh_rate == Millis(60'000));
     CHECK(server.impressions_refresh_rate == Millis(300'000));
     CHECK(server.events_push_rate == Millis(10'000));
     CHECK(server.metrics_refresh_rate == Millis(3'600'000));
@@ -127,6 +127,6 @@ SPLIT_TEST(rates_runtime_with_zero_periods_does_not_spin) {
     std::this_thread::sleep_for(Millis(500));
     CHECK_EQ(gets.load(), after_sync);
     CHECK_EQ(posts.load(), 0);
-    CHECK(rt.config().features_refresh_rate == Millis(30'000));
+    CHECK(rt.config().features_refresh_rate == Millis(60'000));
     rt.stop();
 }

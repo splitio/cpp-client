@@ -22,7 +22,7 @@
 //
 // Defaults. A device is not a phone, so some defaults follow the Dart and JavaScript client SDKs and differ
 // from the Harness mobile (Android and iOS) SDKs: flags and memberships poll every 60 s (Android: 3600 s and
-// 1800 s; a server_side::SplitFactory: 30 s), and the queues hold 10,000 impressions and 10,000 events
+// 1800 s), and the queues hold 10,000 impressions and 10,000 events
 // (mobile: 30,000 impressions; events 10,000 on Android, 500 in JavaScript). There is no background pause: a
 // box has no app lifecycle, so Config::sync_enabled and Flush() are the controls. Config::ready_timeout is
 // 10 s. Everything can be set in Config; docs/client-side-parity.md lists each difference.

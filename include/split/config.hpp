@@ -21,13 +21,16 @@ namespace split {
 // Defaults. The field names and the server-side defaults come from the Python SDK's `client/config.py`; the
 // client-side defaults (60 s polling, `ready_timeout`, a client_side::SplitFactory's key handling) follow the
 // Dart SDK. Where this SDK deliberately differs from Dart or Java, the field's comment says so:
-//   - polling: a server_side::SplitFactory defaults to 30 s, as the Python SDK does; Dart and Java use 60 s
-//     (a client_side::SplitFactory uses 60 s);
+//   - polling is 60 s for flags and for segments or memberships on both flavors, as in the SDK spec, Dart and
+//     Java (the Python SDK uses 30 s);
+//   - the bulk sizes are 2000 impressions and 2000 events per request, as in the SDK spec; Dart has no such
+//     setting;
 //   - events_push_rate (10 s) and events_queue_size (10,000) are tuned for short device sessions; Dart pushes
 //     every 60 s;
-//   - connection_timeout (5 s) is shorter than Java's 15 s and there is one timeout, not separate connect and
-//     read timeouts;
-//   - durations are std::chrono::milliseconds, where Dart takes whole seconds.
+//   - connection_timeout is 5 s, shorter than Java's 15 s; read_timeout, when unset, is the same value;
+//   - durations are std::chrono::milliseconds, where Dart takes whole seconds. Any std::chrono duration that
+//     converts without loss can be assigned (`60s`, `500ms`), and the type makes a unit mistake a compile
+//     error, so the field types are the same for every period.
 // docs/client-side-parity.md lists every difference.
 //
 // Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
@@ -114,13 +117,15 @@ private:
 struct Config {
     using Millis = std::chrono::milliseconds;
 
-    // HTTP connect and read timeout (`connectionTimeout`). The default is 5 s, as in the Rust SDK for
-    // cold connections. Any value you set is used as it is.
+    // HTTP connect timeout (`connectionTimeout`), and the read timeout too unless read_timeout is set. The
+    // default is 5 s, as in the Rust SDK for cold connections. Any value you set is used as it is.
     Millis connection_timeout{5000};
+    // Longest time a request may go without receiving a byte (`readTimeout`). Unset uses connection_timeout.
+    std::optional<Millis> read_timeout;
     // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
     bool streaming_enabled = true;
-    // Flag polling period (`featuresRefreshRate`). Also the localhost refresh period. Unset picks
-    // 30 s for a server_side::SplitFactory and for localhost, and 60 s for a client_side::SplitFactory.
+    // Flag polling period (`featuresRefreshRate`). In localhost mode it is the refresh period. Unset picks
+    // 60 s for a server_side::SplitFactory and for a client_side::SplitFactory (localhost: 30 s).
     std::optional<Millis> features_refresh_rate;
     // Segment polling period (`segmentsRefreshRate`); for a client_side::SplitFactory, the membership
     // polling period. Unset picks the same defaults as `features_refresh_rate`.
@@ -130,7 +135,7 @@ struct Config {
     // Impressions delivery period. Unset picks 60 s in Debug mode and 300 s otherwise; the
     // minimums are 1 s and 60 s.
     std::optional<Millis> impressions_refresh_rate;
-    std::size_t impressions_bulk_size = 5000;
+    std::size_t impressions_bulk_size = 2000;
     // Impressions kept for delivery, and for the impression listener, before new ones are
     // dropped. 0 is invalid: it is logged and replaced by the default. The default is 10,000, a bound for the
     // memory of a device or set-top box; the JavaScript and mobile SDKs default to 30,000.
@@ -143,7 +148,7 @@ struct Config {
     // (`eventsFirstPushWindow`; Harness client SDKs use 10 s). The default 0 turns it off: with a 10 s
     // period a separate first window would change nothing.
     Millis events_first_push_window{0};
-    std::size_t events_bulk_size = 5000;
+    std::size_t events_bulk_size = 2000;
     // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and
     // replaced by the default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
     std::size_t events_queue_size = 10000;

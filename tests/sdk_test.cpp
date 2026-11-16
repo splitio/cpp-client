@@ -161,8 +161,8 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     CHECK(c.connection_timeout == 5000ms);
     CHECK(c.streaming_enabled && c.labels_enabled && c.ip_addresses_enabled);
     CHECK(!c.features_refresh_rate && !c.segments_refresh_rate && c.metrics_refresh_rate == 3600s);
-    CHECK(c.impressions_bulk_size == 5000 && c.impressions_queue_size == 10000);
-    CHECK(c.events_push_rate == 10s && c.events_bulk_size == 5000 && c.events_queue_size == 10000);
+    CHECK(c.impressions_bulk_size == 2000 && c.impressions_queue_size == 10000);
+    CHECK(c.events_push_rate == 10s && c.events_bulk_size == 2000 && c.events_queue_size == 10000);
     CHECK(c.impressions_mode == split::ImpressionsMode::kOptimized && !c.localhost_refresh_enabled);
 
     split::core::Logs logs;
@@ -177,6 +177,13 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     short_timeout.connection_timeout = 1500ms;
     s = split::detail::Sanitize(short_timeout, "key", logs);
     CHECK(s.runtime.connect_timeout == 1500ms && s.runtime.read_timeout == 1500ms);
+
+    // The read timeout follows the connection timeout unless it is set on its own.
+    split::Config split_timeouts;
+    split_timeouts.connection_timeout = 2s;
+    split_timeouts.read_timeout = 1500ms;
+    s = split::detail::Sanitize(split_timeouts, "key", logs);
+    CHECK(s.runtime.connect_timeout == 2s && s.runtime.read_timeout == 1500ms);
 
     split::Config tuned;
     tuned.connection_timeout = 800ms;
@@ -244,11 +251,11 @@ SPLIT_TEST(sdk_client_side_flavor_ignores_ip_addresses_enabled_and_machine_ident
     CHECK_EQ(*server.runtime.machine_ip, std::string("10.0.0.1"));
 }
 
-SPLIT_TEST(sdk_polling_default_depends_on_the_flavor_and_an_explicit_value_wins) {
+SPLIT_TEST(sdk_polling_default_is_60s_on_both_flavors_and_an_explicit_value_wins) {
     split::core::Logs logs;
     const split::Config unset;
     auto server = split::detail::Sanitize(unset, "key", logs);
-    CHECK(server.runtime.features_refresh_rate == 30s && server.runtime.segments_refresh_rate == 30s);
+    CHECK(server.runtime.features_refresh_rate == 60s && server.runtime.segments_refresh_rate == 60s);
     auto device = split::detail::Sanitize(unset, "key", logs, false, std::string("device-1"));
     CHECK(device.runtime.features_refresh_rate == 60s && device.runtime.segments_refresh_rate == 60s);
 

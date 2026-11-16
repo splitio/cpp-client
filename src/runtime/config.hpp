@@ -123,8 +123,8 @@ struct RuntimeConfig {
     Millis connect_timeout{5000};
     // Longest time without receiving a byte before a request fails.
     Millis read_timeout{5000};
-    Millis features_refresh_rate{30'000};
-    Millis segments_refresh_rate{30'000};
+    Millis features_refresh_rate{60'000};
+    Millis segments_refresh_rate{60'000};
     // Already validated and sorted flag sets; empty means no filter.
     std::vector<std::string> flag_sets_filter;
     std::optional<ProxyConfig> proxy;
@@ -143,12 +143,12 @@ struct RuntimeConfig {
     core::ImpressionsMode impressions_mode = core::ImpressionsMode::kOptimized;
     // Use `SanitizeImpressionsRefreshRate` for Python's per-mode minimums.
     Millis impressions_refresh_rate{300'000};
-    std::size_t impressions_bulk_size = 5000;
+    std::size_t impressions_bulk_size = 2000;
     std::size_t impressions_queue_size = 10000;
     Millis events_push_rate = kDefaultEventsPushRate;
     // Non-zero and shorter than the push rate: when the first events push happens.
     Millis events_first_push_window{0};
-    std::size_t events_bulk_size = 5000;
+    std::size_t events_bulk_size = 2000;
     std::size_t events_queue_size = 10000;
     // Usage statistics (`metricsRefreshRate`).
     Millis metrics_refresh_rate = kDefaultMetricsRefreshRate;

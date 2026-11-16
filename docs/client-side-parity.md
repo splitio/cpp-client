@@ -32,7 +32,7 @@ backend.
 
 | # | Difference | Harness client SDKs | C++ today | Why it matters |
 | --- | --- | --- | --- | --- |
-| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both in a `client_side::SplitFactory` unless set (30 s for server-side and localhost). `Config::features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
+| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both on both factories unless set (localhost: 30 s). `Config::features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
 | 2 | Startup tuning | JS: `readyTimeout` 10 s, `requestTimeoutBeforeReady` 5 s, `retriesOnFailureBeforeReady` 1. | `BlockUntilReady(timeout)`, `connection_timeout` 5 s, `events_first_push_window` exists but defaults to 0; no startup-specific request timeout. | Behaviour on slow links. |
 | 3 | Queue defaults | Impressions queue 30,000 (JS, Android); events queue 500 (JS), 10,000 (Android). | 10,000 and 10,000. Device impression dedupe cache is 500. | Keep deliberate, memory-driven values and document them. |
 | 4 | Background pause | Mobile SDKs pause sync in the background. | Not applicable on a box without an app lifecycle; `sync_enabled` and `Flush` are the controls. | Optional. |

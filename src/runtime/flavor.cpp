@@ -90,7 +90,7 @@ public:
 
     core::AttributeRules attribute_rules() const override { return core::AttributeRules::kServer; }
 
-    Millis DefaultPollRate() const override { return Millis(30'000); }
+    Millis DefaultPollRate() const override { return Millis(60'000); }
     bool EnforcesRateMinimums() const override { return true; }
     // A server can sit in the retry loop; the SyncTimings cap (the Go SDK's 10 minutes) applies.
     InitialSyncRetry InitialSyncRetryPolicy() const override { return {Millis::max(), false}; }

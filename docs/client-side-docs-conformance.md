@@ -79,7 +79,7 @@ Verdicts: **MATCH**, **INTENTIONAL-DIFFERENCE** (a reason is written in the note
 | 51 | Client-side syncs `/splitChanges` and `/memberships/{key}`, not `/segmentChanges` | SDK Basics | `runtime/api.cpp:229` `MembershipsApi::Fetch`; `segment_feed.cpp` `ClientMemberships` | `device_factory_syncs_memberships_and_enforces_its_key`; `client_flavor_serves_and_authenticates_for_every_key_of_its_registry` | MATCH | |
 | 52 | Streaming on by default; polling is the fallback | SDK Basics; HDH | `config.hpp:81`; `runtime.cpp:169`; `push.cpp:827-865` | `device_streaming_falls_back_to_polling_when_authentication_fails`; `push_occupancy_and_control_switch_between_streaming_and_polling`; `device_streaming_can_be_turned_off` | MATCH | |
 | 53 | Streaming auth for the keys served (`users=`), path `sse` | Client-side streaming | `runtime/flavor.cpp:124-132` | `device_streaming_authenticates_for_the_key_and_takes_over_from_polling`; `device_streaming_covers_every_served_key_and_routes_updates_by_key` | MATCH | Only verified against a mock. See section 6. |
-| 54 | Polling default 60 s client-side | HDH JS/Browser 60; Dart 60 | `flavor.cpp:144` | `sdk_polling_default_depends_on_the_flavor_and_an_explicit_value_wins` | MATCH | HDH mobile pages say 3600 s (features) and 1800 s (segments). C++ follows JS and Dart. |
+| 54 | Polling default 60 s client-side | HDH JS/Browser 60; Dart 60 | `flavor.cpp:144` | `sdk_polling_default_is_60s_on_both_flavors_and_an_explicit_value_wins` | MATCH | HDH mobile pages say 3600 s (features) and 1800 s (segments). C++ follows JS and Dart. |
 | 55 | A non-positive rate falls back to the default; a positive rate is kept (no minimum client-side) | Dart settled decision | `runtime/config.cpp:39-69`; `flavor.cpp:145` | `rates_non_positive_values_fall_back_to_the_documented_defaults`; `rates_positive_values_are_kept_and_the_client_side_has_no_minimum` | MATCH | |
 | 56 | Rate minimums apply to server-side only | Dart settled decision | `flavor.cpp:94` | `sdk_impressions_minimum_applies_to_the_server_side_flavor_only`; `rates_impressions_minimum_applies_to_the_server_side_only` | MATCH | |
 | 57 | `impressionsRefreshRate` default: 300 s Optimized, 60 s Debug | HDH JS 300 | `runtime/config.cpp:32-35,52-57` | `rates_non_positive_values_fall_back_to_the_documented_defaults` | MATCH | |
@@ -184,7 +184,7 @@ Status: all five are closed. Gaps 1 to 4 were fixed in code with tests (rows 36,
 | Destroy blocking and flush | First caller flushes within `flush_timeout`; other callers block until it ends; idempotent (`inner.cpp:445-491`). `DestroyKey` flushes the shared recorder first. |
 | Consent changes | UNKNOWN to GRANTED or DECLINED allowed. Back to UNKNOWN ignored with a warning. DECLINED discards the queue and silences the listener. Telemetry still sent. |
 | `SplitSDKVersion` | `cpp_st-<version>` client-side, `cpp_mt-<version>` server-side (`version.cpp:13,15`). |
-| Polling-rate fallbacks | Non-positive falls back to 60 s client-side (30 s server-side); positive kept; minimums are server-side only. |
+| Polling-rate fallbacks | Non-positive falls back to 60 s on both factories; positive kept; minimums are server-side only. |
 | STREAMING_RESET | Handled at `push.cpp:281-310`: re-authenticates for every served key and reconnects. Uses the error backoff. |
 | `Cache-Control` | Sent only on fetches that a streaming notification triggered (flags, memberships and server-side segments). |
 

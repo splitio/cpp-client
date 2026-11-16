@@ -8,7 +8,9 @@
 #include "runtime/fork.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/inner.hpp"
+#include "split/version.hpp"
 #include "server_side/configs_core.hpp"
+#include "server_side/flavor.hpp"
 #include "server_side/configs_runtime.hpp"
 
 namespace split {
@@ -80,7 +82,7 @@ core::FallbackTreatmentsConfig SanitizedFallbacks(const ConfigsOptions& options,
 
 runtime::RuntimeConfig MakeRuntimeConfig(const std::string& sdk_key, const ConfigsOptions& options,
                                          const runtime::Logger& logger) {
-    runtime::RuntimeConfig rc(sdk_key);
+    runtime::RuntimeConfig rc(sdk_key, runtime::MakeServerSideFlavor(), ServerSideSdkVersion());
     rc.logger = logger;
     rc.connect_timeout = options.request_timeout;
     rc.read_timeout = options.request_timeout;

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "server_config.hpp"
 #include "core/json.hpp"
 #include "server_side/pluggable.hpp"
 #include "split/split.hpp"
@@ -147,7 +148,7 @@ Json MakeRbs(const std::string& name, const std::vector<Json>& matchers, const J
 }
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c("consumer-edge-key");
+    RuntimeConfig c = ServerRuntimeConfig("consumer-edge-key");
     c.machine_ip = "10.0.0.1";
     c.machine_name = "host-a";
     return c;

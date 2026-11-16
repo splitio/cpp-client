@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "server_config.hpp"
 #include "core/json.hpp"
 #include "server_side/pluggable.hpp"
 #include "split/server_side.hpp"
@@ -129,7 +130,7 @@ split::core::Event MakeEvent(const std::string& key) {
 }
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c("pluggable-sdk-key");
+    RuntimeConfig c = ServerRuntimeConfig("pluggable-sdk-key");
     c.machine_ip = "10.0.0.1";
     c.machine_name = "host-a";
     return c;

@@ -8,6 +8,8 @@
 #endif
 
 #include "runtime/flavor.hpp"
+#include "client_side/flavor.hpp"
+#include "server_side/flavor.hpp"
 #include "sdk/inner.hpp"
 #include "split/version.hpp"
 
@@ -282,7 +284,7 @@ core::FallbackTreatmentsConfig SanitizedFallbacks(const Config& config, core::Lo
 
 Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs& logs, bool consumer,
                    const std::optional<std::string>& device_key) {
-    runtime::RuntimeConfig rc(sdk_key);
+    runtime::RuntimeConfig rc(sdk_key, runtime::MakeServerSideFlavor(), ServerSideSdkVersion());
     CopyNetwork(config, rc);
     CopyRecording(config, rc, logs);
     rc.streaming_enabled = config.streaming_enabled;

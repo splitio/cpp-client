@@ -86,7 +86,7 @@ DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& ide
             .string();
 }
 
-std::optional<DeviceCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
+std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
     try {
         std::error_code ec;
         const auto size = fs::file_size(path_, ec);

@@ -7,6 +7,8 @@
 # Rules
 #   1. Layering: src/core includes nothing from src/runtime, src/sdk or src/openfeature, and uses no
 #      threads, files or network; src/runtime includes nothing from src/sdk or src/openfeature.
+#      The shared layers include nothing from src/server_side or src/client_side, and those two include
+#      nothing from each other (they are separate libraries; see ARCHITECTURE.md).
 #   2. Function size and complexity (needs `lizard`: pip install lizard): at most 60 lines of code and
 #      cyclomatic complexity 15. Functions that already exceed this are listed in
 #      tools/code-quality-baseline.txt; the list may only shrink.
@@ -36,6 +38,12 @@ check_absent "src/core must stay free of threads, files and network" \
     '#include <(thread|mutex|condition_variable|atomic|fstream|filesystem)>|curl' src/core
 check_absent "src/runtime must not depend on sdk or openfeature" \
     '#include "(sdk|openfeature)/' src/runtime
+# The shared layers (core, runtime, sdk) are built into the commons library that both products link; they
+# reach flavor-specific code only through interfaces (runtime/flavor.hpp, sdk/edition.hpp), never by include.
+check_absent "src/core, src/runtime and src/sdk must not include src/server_side or src/client_side" \
+    '#include "(server_side|client_side)/' src/core src/runtime src/sdk
+check_absent "src/server_side must not include src/client_side" '#include "client_side/' src/server_side
+check_absent "src/client_side must not include src/server_side" '#include "server_side/' src/client_side
 
 # --- 2. Function size and complexity -----------------------------------------------------------
 LIZARD_REQUESTED="${LIZARD:-}"

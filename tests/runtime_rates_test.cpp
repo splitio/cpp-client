@@ -7,6 +7,9 @@
 #include <vector>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
+#include "server_side/flavor.hpp"
+#include "server_config.hpp"
 #include "mock_server.hpp"
 #include "runtime/config.hpp"
 #include "runtime/flavor.hpp"
@@ -22,7 +25,7 @@ namespace {
 
 // A configuration whose every rate is zero or negative.
 RuntimeConfig NonPositive(std::shared_ptr<const Flavor> flavor, std::vector<std::string>* warnings = nullptr) {
-    RuntimeConfig c("sdk-key-for-tests-1234");
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
     c.flavor = std::move(flavor);
     c.features_refresh_rate = Millis(0);
     c.segments_refresh_rate = Millis(-5);
@@ -67,7 +70,7 @@ SPLIT_TEST(rates_non_positive_values_fall_back_to_the_documented_defaults) {
 
 SPLIT_TEST(rates_positive_values_are_kept_and_the_client_side_has_no_minimum) {
     for (const auto& flavor : {MakeServerSideFlavor(), MakeClientSideFlavor("dev")}) {
-        RuntimeConfig c("sdk-key-for-tests-1234");
+        RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
         c.flavor = flavor;
         c.features_refresh_rate = Millis(5'000);
         c.segments_refresh_rate = Millis(1);

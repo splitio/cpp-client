@@ -114,7 +114,9 @@ inline constexpr Millis kDefaultUniqueKeysRefreshRate{15 * 60'000};
 inline constexpr Millis kDefaultUniqueKeysClearRate{24 * 3'600'000};
 
 struct RuntimeConfig {
-    explicit RuntimeConfig(std::string key);
+    // The product the SDK is built for decides the flavor and the identity it sends; the runtime
+    // library does not choose either.
+    RuntimeConfig(std::string key, std::shared_ptr<const Flavor> flavor, std::string version);
 
     std::string sdk_key;
     // SDK identity sent as `SplitSDKVersion`.

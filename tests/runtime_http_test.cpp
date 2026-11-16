@@ -3,6 +3,8 @@
 #include <thread>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
+#include "server_config.hpp"
 #include "mock_server.hpp"
 #include "runtime/api.hpp"
 #include "runtime/flavor.hpp"
@@ -16,7 +18,7 @@ namespace {
 const char* kKey = "sdk-key-for-tests-1234";
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c(kKey);
+    RuntimeConfig c = ServerRuntimeConfig(kKey);
     c.machine_ip = "10.1.2.3";
     c.machine_name = "test-host";
     return c;
@@ -67,7 +69,7 @@ SPLIT_TEST(http_device_path_keeps_special_and_dot_keys_in_one_component) {
 }
 
 SPLIT_TEST(http_metadata_skips_machine_when_ip_unknown) {
-    RuntimeConfig c(kKey);
+    RuntimeConfig c = ServerRuntimeConfig(kKey);
     c.ip_addresses_enabled = false;
     const auto meta = SdkMetadata::FromConfig(c);
     CHECK_EQ(meta.machine_name, std::string("NA"));

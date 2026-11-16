@@ -6,6 +6,8 @@
 #include <vector>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
+#include "server_side/flavor.hpp"
 #include "core/impressions.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/senders.hpp"

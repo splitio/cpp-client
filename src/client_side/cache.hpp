@@ -13,6 +13,7 @@
 #include "runtime/api.hpp"
 #include "runtime/config.hpp"
 #include "runtime/logger.hpp"
+#include "runtime/snapshot_cache.hpp"
 #include "runtime/storage.hpp"
 
 namespace split::runtime {
@@ -29,32 +30,23 @@ namespace split::runtime {
 // who can read the file can read the targeting rules, so the directory must be private to
 // the application. `CacheConfig` is in runtime/config.hpp.
 
-class DeviceCache {
+class DeviceCache final : public SnapshotCache {
 public:
-    struct Loaded {
-        std::vector<core::Json> flags;
-        std::vector<core::Json> rule_based_segments;
-        std::int64_t flags_till = -1;
-        std::int64_t rule_based_segments_till = -1;
-        MembershipState memberships;
-        std::int64_t saved_ms = 0;
-    };
-
     // `identity` is hashed into the file name; pass the SDK key, device key and flag sets filter.
     DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger);
 
     // The stored data, or nullopt when there is none, it expired, it was written for another
     // identity, `clear_on_init` discarded it, or it is unreadable. Never throws.
-    std::optional<Loaded> Load(std::int64_t now_ms);
+    std::optional<Loaded> Load(std::int64_t now_ms) override;
 
     // Mirrors one applied `splitChanges` page. `clear` replaces everything recorded so far.
-    void RecordFlags(const SplitChanges& changes, bool clear);
-    void RecordMemberships(const MembershipState& memberships);
+    void RecordFlags(const SplitChanges& changes, bool clear) override;
+    void RecordMemberships(const MembershipState& memberships) override;
 
     // Writes the file when something changed and flags and memberships are both present.
     // Unless `force`, it writes at most once per `kMinSaveInterval`, except the first time.
     // Failures are logged once per kind and never thrown.
-    void SaveIfDue(bool force, std::int64_t now_ms);
+    void SaveIfDue(bool force, std::int64_t now_ms) override;
 
     const std::string& path() const noexcept { return path_; }
 

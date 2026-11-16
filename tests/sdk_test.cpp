@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "server_config.hpp"
 #include "core/json.hpp"
 #include "runtime/http.hpp"
 #include "sdk/inner.hpp"
@@ -468,7 +469,7 @@ SPLIT_TEST(sdk_block_until_ready_timeout_is_recorded_and_fires_event) {
         return events.size() == 1;
     }));
     CHECK_EQ(inner->Treatment(split::core::Method::kTreatment, "user-1", "f1", nullptr, nullptr).treatment, "control");
-    const auto stats = inner->telemetry().ConfigStats(split::runtime::RuntimeConfig("x"));
+    const auto stats = inner->telemetry().ConfigStats(ServerRuntimeConfig("x"));
     CHECK_EQ(stats["bT"].get<std::int64_t>(), 1);
     CHECK_EQ(stats["nR"].get<std::int64_t>(), 1);
     CHECK(!inner->status().ready);

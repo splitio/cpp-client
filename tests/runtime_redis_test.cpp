@@ -34,6 +34,7 @@
 #endif
 
 #include "check.hpp"
+#include "server_config.hpp"
 #include "core/json.hpp"
 #include "server_side/redis.hpp"
 #include "split/server_side.hpp"
@@ -543,7 +544,7 @@ split::RedisConfig Local(int port) {
 }
 
 std::unique_ptr<Consumer> ConsumerOver(std::shared_ptr<RedisBackend> backend) {
-    RuntimeConfig config("fake-redis-key");
+    RuntimeConfig config = ServerRuntimeConfig("fake-redis-key");
     return std::make_unique<Consumer>(config, std::move(backend), std::nullopt);
 }
 
@@ -672,7 +673,7 @@ SPLIT_TEST(redis_fake_lost_transaction_reply_is_not_retried) {
     d.impression.feature = "f1";
     d.impression.treatment = "on";
     d.impression.time = 1000;
-    RuntimeConfig none_config("fake-redis-key");
+    RuntimeConfig none_config = ServerRuntimeConfig("fake-redis-key");
     none_config.impressions_mode = split::core::ImpressionsMode::kNone;
     Consumer none(none_config, backend, std::nullopt);
     none.recorder()->RecordTreatment(Operation::Eval(split::core::Method::kTreatment), 0, {d});

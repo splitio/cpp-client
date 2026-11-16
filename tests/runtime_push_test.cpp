@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "server_config.hpp"
 #include "core/evaluator.hpp"
 #include "core/push.hpp"
 #include "mock_server.hpp"
@@ -259,7 +260,7 @@ struct Env {
           routes(std::move(initial_routes)),
           hooks(std::move(test_hooks)),
           server([this](const Request& r) { return Handle(r); }) {
-        RuntimeConfig c(kKey);
+        RuntimeConfig c = ServerRuntimeConfig(kKey);
         c.urls = ServiceUrls::FromSplitProxy(server.Url());
         c.urls.streaming = server.Url();
         c.machine_ip = "10.1.2.3";

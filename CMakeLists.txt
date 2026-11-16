@@ -103,7 +103,8 @@ add_library(split_sdk
     src/runtime/config.cpp
     src/server_side/consumer.cpp
     src/runtime/delivery.cpp
-    src/runtime/flavor.cpp
+    src/server_side/flavor.cpp
+    src/client_side/flavor.cpp
     src/runtime/fork.cpp
     src/runtime/http.cpp
     src/client_side/key_registry.cpp
@@ -113,7 +114,8 @@ add_library(split_sdk
     src/runtime/push.cpp
     src/runtime/recorder.cpp
     src/runtime/runtime.cpp
-    src/runtime/segment_feed.cpp
+    src/server_side/segment_definitions.cpp
+    src/client_side/memberships.cpp
     src/runtime/senders.cpp
     src/runtime/status.cpp
     src/runtime/storage.cpp

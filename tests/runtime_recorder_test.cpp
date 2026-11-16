@@ -3,6 +3,8 @@
 #include <vector>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
+#include "server_config.hpp"
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/recorder.hpp"
@@ -54,7 +56,7 @@ Impression Imp(const std::string& feature, const std::string& key, const char* p
 }  // namespace
 
 SPLIT_TEST(recorder_optimized_mode_dedupes_counts_and_tracks_disabled_flags) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     auto t = std::make_shared<TelemetryStorage>();
     Recorder recorder(config, t);
     const auto op = Operation::Eval(Method::kTreatment);
@@ -70,7 +72,7 @@ SPLIT_TEST(recorder_optimized_mode_dedupes_counts_and_tracks_disabled_flags) {
 }
 
 SPLIT_TEST(recorder_full_queues_drop_count_and_signal) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.impressions_mode = ImpressionsMode::kDebug;
     config.impressions_queue_size = 2;
     config.events_queue_size = 2;
@@ -93,7 +95,7 @@ SPLIT_TEST(recorder_full_queues_drop_count_and_signal) {
 }
 
 SPLIT_TEST(recorder_failed_bulks_come_back_first_and_are_bounded) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.impressions_mode = ImpressionsMode::kDebug;
     config.impressions_queue_size = 3;
     Recorder recorder(config, std::make_shared<TelemetryStorage>());
@@ -147,7 +149,7 @@ SPLIT_TEST(senders_unique_keys_split_into_bulks) {
 }
 
 SPLIT_TEST(recorder_device_mode_records_only_the_device_key) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.flavor = split::runtime::MakeClientSideFlavor("dev");
     config.impressions_mode = ImpressionsMode::kDebug;
     auto t = std::make_shared<TelemetryStorage>();
@@ -167,7 +169,7 @@ SPLIT_TEST(recorder_device_mode_records_only_the_device_key) {
 }
 
 SPLIT_TEST(recorder_device_mode_bounds_failed_events_by_bytes) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.flavor = split::runtime::MakeClientSideFlavor("k");
     Recorder recorder(config, std::make_shared<TelemetryStorage>());
     const std::size_t half = kMaxEventsBytes / 2;
@@ -176,14 +178,14 @@ SPLIT_TEST(recorder_device_mode_bounds_failed_events_by_bytes) {
     CHECK_EQ(recorder.TakeEvents(10).size(), static_cast<std::size_t>(2));
     CHECK_EQ(recorder.RequeueEvents({MakeEvent(half - 1), MakeEvent(half - 1)}), static_cast<std::size_t>(0));
 
-    RuntimeConfig server("key");
+    RuntimeConfig server = ServerRuntimeConfig("key");
     Recorder unbounded(server, std::make_shared<TelemetryStorage>());
     CHECK_EQ(unbounded.RequeueEvents({MakeEvent(half - 1), MakeEvent(half - 1), MakeEvent(half), MakeEvent(1)}),
              static_cast<std::size_t>(0));
 }
 
 SPLIT_TEST(recorder_device_mode_caps_restored_counts_and_unique_keys) {
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.flavor = split::runtime::MakeClientSideFlavor("dev");
     Recorder recorder(config, std::make_shared<TelemetryStorage>());
     std::vector<split::core::CountPerFeature> counts;

@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "runtime/flavor.hpp"
+
 namespace split::runtime {
 
 // The matching keys a client-side SDK serves. The first one, the bootstrap key, is given when the
@@ -14,9 +16,7 @@ namespace split::runtime {
 // asks for clients of other keys. Safe to call from any thread.
 class KeyRegistry {
 public:
-    // Most keys one factory serves. Each key costs a memberships fetch on every poll and a share of
-    // the streaming token, so the number is bounded.
-    static constexpr std::size_t kMaxKeys = 100;
+    static constexpr std::size_t kMaxKeys = kMaxClientKeys;
 
     explicit KeyRegistry(std::string bootstrap_key);
 

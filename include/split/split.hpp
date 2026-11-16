@@ -195,7 +195,11 @@ public:
     // does nothing. A handler that holds a client or factory keeps the SDK alive: call Destroy() explicitly.
     void On(SdkEvent event, EventHandler handler) const;
 
-    // Destroys the factory this client belongs to.
+    // Destroys the factory this client belongs to, as the Java and Go SDKs' client.destroy() does. (The Dart
+    // server-side client only flushes and closes itself; in this SDK the server-side client is a thin view over
+    // the factory, so there is nothing to destroy short of the factory. The key-bound client_side::SplitClient
+    // does what Dart's client does: it ends its own key.) It is const because it changes the shared factory,
+    // not this handle: every copy of the handle sees the same result.
     void Destroy() const;
 
 private:
@@ -269,6 +273,13 @@ public:
     // already in flight is not interrupted, so destroy can take longer than flush_timeout:
     // up to the HTTP request timeout, RedisConfig::socket_timeout per wait, or however long a
     // StorageWrapper call takes (a wrapper must bound its own I/O).
+    //
+    // The library installs no signal handler and registers no atexit hook. The Dart server-side SDK
+    // installs SIGTERM and SIGINT handlers by default (`installSignalHandler`) that destroy the factory; a
+    // C++ library that replaced a process-wide handler would take over a decision that belongs to the
+    // application, which may already have its own, so call Destroy() from your own handler (it is safe to
+    // call from a thread started by the handler, not from the signal context itself) or before main returns.
+    // Until Destroy() the queued impressions and events of a process that is killed are lost.
     void Destroy() const;
 
 protected:

@@ -21,6 +21,7 @@
 #include "core/model.hpp"
 #include "runtime/config.hpp"
 #include "runtime/http.hpp"
+#include "runtime/local_backend.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 #include "runtime/sync.hpp"
@@ -33,20 +34,6 @@ namespace split::runtime {
 // impressions, events, counts, unique keys and telemetry are written back for it to deliver
 // (Python `storage/redis.py`, `storage/pluggable.py`, `PipelinedRecorder`). Reads and writes
 // run on the caller's thread.
-
-// A failed read or write against the shared store.
-class StoreError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-// A failed write that the store may have applied in part or in full (a batch that failed after
-// some of it was stored, or a lost reply to a sent transaction). Writing it again could store
-// data twice, so it is not retried.
-class UncertainWriteError : public StoreError {
-public:
-    using StoreError::StoreError;
-};
 
 // One write. List and counter keys get a one-hour TTL when the write created them.
 struct Write {

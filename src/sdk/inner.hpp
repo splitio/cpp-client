@@ -23,13 +23,13 @@
 #include "runtime/config.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/fork.hpp"
+#include "runtime/local_backend.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/telemetry.hpp"
 #include "sdk/dispatcher.hpp"
+#include "sdk/edition.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/ready_timer.hpp"
-#include "server_side/consumer.hpp"
-#include "server_side/localhost.hpp"
 #include "split/config.hpp"
 #include "split/types.hpp"
 
@@ -54,9 +54,9 @@ struct Sanitized {
     runtime::RuntimeConfig runtime;
     core::FallbackTreatmentsConfig fallback;
 };
-// `device_key` is set for a client-side factory and selects the client-side flavor.
-Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs& logs, bool consumer = false,
-                   const std::optional<std::string>& device_key = std::nullopt);
+// `device_key` is set for a client-side factory; the edition decides what that means.
+Sanitized Sanitize(const Edition& edition, const Config& config, const std::string& sdk_key, core::Logs& logs,
+                   bool consumer = false, const std::optional<std::string>& device_key = std::nullopt);
 
 // Python-style JSON of public values. Lists become arrays of strings.
 core::Json ToJson(const Value& value);
@@ -70,7 +70,7 @@ public:
     // Validates, builds and starts the SDK. Throws SdkError. `device_key` is the one identity of a
     // client-side factory (with its `bucketing_key`, which is validated like the matching key); nullopt builds
     // the server-side SDK.
-    static std::shared_ptr<Inner> Create(const std::string& sdk_key, const Config& config,
+    static std::shared_ptr<Inner> Create(const Edition& edition, const std::string& sdk_key, const Config& config,
                                          const std::optional<std::string>& device_key,
                                          const std::optional<std::string>& bucketing_key = std::nullopt);
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
@@ -153,8 +153,8 @@ private:
     Inner() = default;
 
     // Builds and starts the backend of one mode. Each sets `telemetry_` and connects readiness to the dispatcher.
-    void StartFromLocalFile(const Config& config, runtime::RuntimeConfig rc);
-    void StartFromSharedStore(const Config& config, runtime::RuntimeConfig rc);
+    void StartFromLocalFile(const Edition& edition, const Config& config, runtime::RuntimeConfig rc);
+    void StartFromSharedStore(const Edition& edition, const Config& config, runtime::RuntimeConfig rc);
     void StartFromFmeCloud(runtime::RuntimeConfig rc);
 
     // The definitions for one call: a snapshot in memory, a store view in consumer mode.
@@ -238,11 +238,8 @@ private:
     // After the dispatcher, which it feeds, so it stops first. Null when Config::ready_timeout is not positive.
     std::unique_ptr<ReadyTimer> ready_timer_;
     std::unique_ptr<runtime::Runtime> runtime_;
-    std::unique_ptr<runtime::Localhost> localhost_;
-    std::unique_ptr<runtime::Consumer> consumer_;
-    // Localhost: impressions only reach the listener; nothing is stored or sent.
-    std::mutex local_mutex_;
-    std::optional<core::ImpressionsManager> local_manager_;
+    // Localhost or consumer mode (server-side only); null in standalone mode.
+    std::unique_ptr<runtime::LocalBackend> local_;
 };
 
 }  // namespace split::detail

@@ -4,10 +4,6 @@
 
 #include "core/labels.hpp"
 #include "runtime/http.hpp"
-#include "server_side/pluggable.hpp"
-#ifdef SPLIT_WITH_REDIS
-#include "server_side/redis.hpp"
-#endif
 
 namespace split::detail {
 
@@ -111,7 +107,7 @@ void ValidateConfig(const std::string& sdk_key, const Config& config, const std:
 
 }  // namespace
 
-std::shared_ptr<Inner> Inner::Create(const std::string& sdk_key, const Config& config,
+std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const Config& config,
                                      const std::optional<std::string>& device_key,
                                      const std::optional<std::string>& bucketing_key) {
     const auto created = std::chrono::steady_clock::now();
@@ -120,7 +116,8 @@ std::shared_ptr<Inner> Inner::Create(const std::string& sdk_key, const Config& c
     ValidateConfig(sdk_key, config, device_key, bucketing_key, source, logger);
 
     core::Logs logs;
-    Sanitized sanitized = Sanitize(config, sdk_key, logs, source == RolloutPlanSource::kSharedStore, device_key);
+    Sanitized sanitized =
+        Sanitize(edition, config, sdk_key, logs, source == RolloutPlanSource::kSharedStore, device_key);
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = logger;
@@ -143,8 +140,8 @@ std::shared_ptr<Inner> Inner::Create(const std::string& sdk_key, const Config& c
         inner->dispatcher_ = std::make_unique<Dispatcher>(config.impression_listener, metadata.machine_name,
                                                           metadata.sdk_version, rc.impressions_queue_size, logger);
         switch (source) {
-            case RolloutPlanSource::kLocalFile: inner->StartFromLocalFile(config, std::move(rc)); break;
-            case RolloutPlanSource::kSharedStore: inner->StartFromSharedStore(config, std::move(rc)); break;
+            case RolloutPlanSource::kLocalFile: inner->StartFromLocalFile(edition, config, std::move(rc)); break;
+            case RolloutPlanSource::kSharedStore: inner->StartFromSharedStore(edition, config, std::move(rc)); break;
             case RolloutPlanSource::kFmeCloud: inner->StartFromFmeCloud(std::move(rc)); break;
         }
         inner->StartReadyTimer(config.ready_timeout, created);
@@ -165,39 +162,18 @@ std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger) {
     return inner;
 }
 
-void Inner::StartFromLocalFile(const Config& config, runtime::RuntimeConfig rc) {
-    runtime::LocalhostConfig lc;
-    const std::string home = HomeDirectory();
-    lc.split_file = config.split_file.empty() ? home + "/.split" : config.split_file;
-    lc.segment_directory = config.segment_directory.empty() ? home : config.segment_directory;
-    lc.refresh_enabled = config.localhost_refresh_enabled;
-    lc.features_refresh_rate = config.features_refresh_rate.value_or(lc.features_refresh_rate);
-    lc.segments_refresh_rate = config.segments_refresh_rate.value_or(lc.segments_refresh_rate);
-    lc.flag_sets_filter = rc.flag_sets_filter;
-    telemetry_ = std::make_shared<runtime::TelemetryStorage>();
-    local_manager_.emplace(rc.impressions_mode);
-    localhost_ = std::make_unique<runtime::Localhost>(std::move(lc), dispatcher_->Sink(), logger_);
-    localhost_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
-    localhost_->Start();
+void Inner::StartFromLocalFile(const Edition& edition, const Config& config, runtime::RuntimeConfig rc) {
+    local_ = edition.MakeLocalFile(config, rc, dispatcher_->Sink(), logger_);
+    telemetry_ = local_->telemetry();
+    local_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
+    local_->Start();
 }
 
-void Inner::StartFromSharedStore(const Config& config, runtime::RuntimeConfig rc) {
-    std::shared_ptr<runtime::ConsumerBackend> backend;
-    std::optional<std::chrono::milliseconds> cache;
-    if (config.storage_wrapper) {
-        backend = std::make_shared<runtime::PluggableBackend>(config.storage_wrapper, config.storage_prefix, logger_);
-    } else {
-#ifdef SPLIT_WITH_REDIS
-        backend = std::make_shared<runtime::RedisBackend>(*config.redis, logger_);
-        if (config.redis_local_cache_enabled) cache = config.redis_local_cache_ttl;
-#else
-        throw SdkError(SdkError::Kind::kStorage, "storage: this SDK was built without Redis (SPLIT_REDIS=OFF)");
-#endif
-    }
-    consumer_ = std::make_unique<runtime::Consumer>(std::move(rc), std::move(backend), cache);
-    telemetry_ = consumer_->recorder()->telemetry();
-    consumer_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
-    consumer_->Start();
+void Inner::StartFromSharedStore(const Edition& edition, const Config& config, runtime::RuntimeConfig rc) {
+    local_ = edition.MakeSharedStore(config, std::move(rc), logger_);
+    telemetry_ = local_->telemetry();
+    local_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
+    local_->Start();
 }
 
 void Inner::StartFromFmeCloud(runtime::RuntimeConfig rc) {
@@ -245,8 +221,7 @@ void Inner::AbandonBackends() noexcept {
     runtime::AbandonAfterFork(ready_timer_.release());
     runtime::AbandonAfterFork(dispatcher_.release());
     runtime::AbandonAfterFork(runtime_.release());
-    runtime::AbandonAfterFork(localhost_.release());
-    runtime::AbandonAfterFork(consumer_.release());
+    runtime::AbandonAfterFork(local_.release());
     // This factory is not live in the child, and the child's registry no longer counts it.
     registered_ = false;
 }
@@ -254,8 +229,7 @@ void Inner::AbandonBackends() noexcept {
 bool Inner::IsReady() const {
     if (Forked()) return false;
     if (runtime_) return runtime_->IsReady();
-    if (consumer_) return consumer_->IsReady();
-    return localhost_ && localhost_->IsReady();
+    return local_ && local_->IsReady();
 }
 
 core::SdkState Inner::state() const {
@@ -270,8 +244,7 @@ Status Inner::status() const {
     if (Forked()) return Status{};
     runtime::Status s;
     if (runtime_) s = runtime_->status();
-    if (localhost_) s = localhost_->status();
-    if (consumer_) s = consumer_->status();
+    if (local_) s = local_->status();
     Status out;
     out.ready = s.ready;
     out.ready_from_cache = runtime_ && runtime_->ReadyFromCache();
@@ -319,8 +292,7 @@ bool Inner::WaitForKey(const std::string& key, std::chrono::milliseconds timeout
 
 bool Inner::WaitForBackend(std::chrono::milliseconds timeout) {
     if (runtime_) return runtime_->BlockUntilReady(timeout);
-    if (localhost_) return localhost_->BlockUntilReady(timeout);
-    if (consumer_) return consumer_->BlockUntilReady(timeout);
+    if (local_) return local_->BlockUntilReady(timeout);
     return false;
 }
 
@@ -329,7 +301,7 @@ std::string Inner::ScopeOf(const std::string& key) const { return device_key_ ? 
 EventMetadata Inner::ReadyMetadata(const std::string& key) const {
     EventMetadata metadata;
     // Localhost and consumer modes: nothing is fetched from Harness by this process, so it is not an initial load.
-    if (localhost_ || consumer_) return metadata;
+    if (local_) return metadata;
     // Only the first key of a client-side factory is persisted.
     std::optional<std::int64_t> saved;
     if (runtime_ && (!device_key_ || key == *device_key_)) saved = runtime_->CacheSavedMs();
@@ -501,8 +473,7 @@ void Inner::Destroy() {
     ready_cv_.notify_all();
     if (ready_timer_) ready_timer_->Stop();
     if (runtime_) runtime_->stop();
-    if (localhost_) localhost_->stop();
-    if (consumer_) consumer_->stop();
+    if (local_) local_->stop();
     if (dispatcher_) dispatcher_->Stop(deadline);
     if (registered_.exchange(false)) UnregisterFactory(sdk_key_);
 }
@@ -555,28 +526,19 @@ void Inner::On(const std::string& key, SdkEvent event, EventHandler handler) {
 }
 
 std::shared_ptr<const core::ClientData> Inner::data() const {
-    if (consumer_) return consumer_->storage().View();
     if (runtime_) return runtime_->snapshot();
-    return localhost_->snapshot();
+    return local_->data();
 }
 
 std::vector<core::Impression> Inner::RecordTreatment(runtime::Operation op, std::int64_t latency_ms,
                                                      std::vector<core::DecoratedImpression> impressions) {
     if (runtime_) return runtime_->recorder()->RecordTreatment(op, latency_ms, std::move(impressions));
-    if (consumer_) return consumer_->recorder()->RecordTreatment(op, latency_ms, std::move(impressions));
-    telemetry_->RecordLatency(op, latency_ms);
-    std::vector<std::pair<core::Impression, bool>> pairs;
-    pairs.reserve(impressions.size());
-    for (auto& d : impressions) pairs.emplace_back(std::move(d.impression), d.disabled);
-    std::lock_guard<std::mutex> lock(local_mutex_);
-    return local_manager_->Process(std::move(pairs), runtime::NowMs()).first.for_listener;
+    return local_->RecordTreatment(op, latency_ms, std::move(impressions));
 }
 
 bool Inner::RecordEvent(core::Event event, std::int64_t latency_ms) {
     if (runtime_) return runtime_->recorder()->RecordEvent(std::move(event), latency_ms);
-    if (consumer_) return consumer_->recorder()->RecordEvent(event, latency_ms);
-    telemetry_->RecordLatency(runtime::Operation::TrackCall(), latency_ms);
-    return true;
+    return local_->RecordEvent(std::move(event), latency_ms);
 }
 
 core::EvaluationResult Inner::ExceptionResult(std::string_view flag) const {
@@ -765,8 +727,8 @@ bool Inner::ManagerUsable(const char* op) {
 }
 
 void Inner::RecordException(runtime::Operation op) {
-    if (consumer_) {
-        consumer_->recorder()->RecordException(op);
+    if (local_) {
+        local_->RecordException(op);
     } else {
         telemetry_->RecordException(op);
     }
@@ -774,9 +736,9 @@ void Inner::RecordException(runtime::Operation op) {
 
 std::vector<std::string> Inner::SplitNames() {
     if (!ManagerUsable("split_names")) return {};
-    if (!consumer_) return (runtime_ ? runtime_->snapshot() : localhost_->snapshot())->FlagNames();
+    if (runtime_) return runtime_->snapshot()->FlagNames();
     try {
-        return consumer_->storage().FlagNames();
+        return local_->FlagNames();
     } catch (const runtime::StoreError& e) {
         logger_.Error(std::string("Error reading feature flag names from storage: ") + e.what());
         return {};
@@ -786,17 +748,17 @@ std::vector<std::string> Inner::SplitNames() {
 std::vector<SplitView> Inner::Splits() {
     if (!ManagerUsable("splits")) return {};
     std::vector<SplitView> out;
-    if (consumer_) {
-        try {
-            for (const auto& flag : consumer_->storage().AllFlags()) out.push_back(ToView(flag));
-        } catch (const runtime::StoreError& e) {
-            logger_.Error(std::string("Error reading feature flags from storage: ") + e.what());
+    if (runtime_) {
+        const auto snap = runtime_->snapshot();
+        for (const auto& name : snap->FlagNames()) {
+            if (const auto* flag = snap->flag(name)) out.push_back(ToView(*flag));
         }
         return out;
     }
-    const auto snap = runtime_ ? runtime_->snapshot() : localhost_->snapshot();
-    for (const auto& name : snap->FlagNames()) {
-        if (const auto* flag = snap->flag(name)) out.push_back(ToView(*flag));
+    try {
+        for (const auto& flag : local_->AllFlags()) out.push_back(ToView(flag));
+    } catch (const runtime::StoreError& e) {
+        logger_.Error(std::string("Error reading feature flags from storage: ") + e.what());
     }
     return out;
 }

@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 
+#include "runtime/local_backend.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 #include "runtime/sync.hpp"
@@ -25,11 +26,6 @@ namespace split::runtime {
 // JSON files load on a background thread that retries with backoff, then refresh periodically
 // when `refresh_enabled`. YAML and legacy `.split` files load once on the caller's thread and
 // are not refreshed, as in Python.
-
-class LocalhostError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
 
 struct LocalhostConfig {
     std::string split_file;

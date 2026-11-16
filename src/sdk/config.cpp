@@ -8,8 +8,6 @@
 #endif
 
 #include "runtime/flavor.hpp"
-#include "client_side/flavor.hpp"
-#include "server_side/flavor.hpp"
 #include "sdk/inner.hpp"
 #include "split/version.hpp"
 
@@ -217,25 +215,6 @@ void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
     rc.header_hook = config.header_hook;
 }
 
-// Client-side SDKs serve one key, keep an optional cache on disk, and never report the host.
-void ApplyClientSide(const Config& config, const std::string& device_key, runtime::RuntimeConfig& rc,
-                     core::Logs& logs) {
-    rc.flavor = runtime::MakeClientSideFlavor(device_key);
-    rc.sdk_version = ClientSideSdkVersion();
-    rc.max_response_bytes = config.device_max_response_bytes;
-    if (config.device_cache) {
-        if (config.device_cache->directory.empty()) {
-            core::AddWarning(logs, "config: device_cache.directory is empty; the persistent cache is off.");
-        } else {
-            rc.cache = runtime::CacheConfig{config.device_cache->directory, config.device_cache->expiration,
-                                            config.device_cache->clear_on_init, config.device_cache->prefix};
-        }
-    }
-    rc.ip_addresses_enabled = false;
-    rc.machine_name.reset();
-    rc.machine_ip.reset();
-}
-
 void ApplyFlagSets(const Config& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
     if (!config.flag_filter) return;
     auto& init = rc.telemetry_init;
@@ -282,9 +261,9 @@ core::FallbackTreatmentsConfig SanitizedFallbacks(const Config& config, core::Lo
 
 }  // namespace
 
-Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs& logs, bool consumer,
-                   const std::optional<std::string>& device_key) {
-    runtime::RuntimeConfig rc(sdk_key, runtime::MakeServerSideFlavor(), ServerSideSdkVersion());
+Sanitized Sanitize(const Edition& edition, const Config& config, const std::string& sdk_key, core::Logs& logs,
+                   bool consumer, const std::optional<std::string>& device_key) {
+    runtime::RuntimeConfig rc(sdk_key, edition.MakeFlavor(device_key), edition.sdk_version());
     CopyNetwork(config, rc);
     CopyRecording(config, rc, logs);
     rc.streaming_enabled = config.streaming_enabled;
@@ -298,7 +277,7 @@ Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs&
     rc.sync_enabled = config.sync_enabled;
     rc.retry_enabled = config.retry_enabled;
     rc.flush_timeout = config.flush_timeout;
-    if (device_key) ApplyClientSide(config, *device_key, rc, logs);
+    edition.Configure(config, rc, logs);
     // After the flavor is known: the client-side flavor keeps any positive impressions period.
     rc.impressions_refresh_rate = runtime::RuntimeConfig::SanitizeImpressionsRefreshRate(
         rc.impressions_mode, config.impressions_refresh_rate, *rc.flavor);

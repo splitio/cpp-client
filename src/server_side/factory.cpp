@@ -6,7 +6,7 @@
 namespace split::server_side {
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Config& config)
-    : Factory(detail::Inner::Create(sdk_key, config, std::nullopt)) {}
+    : Factory(detail::Inner::Create(detail::ServerSideEdition(), sdk_key, config, std::nullopt)) {}
 
 CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, const Config& config) {
     return detail::TryCreate<SplitFactory>([&] { return SplitFactory(sdk_key, config); });

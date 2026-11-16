@@ -330,7 +330,7 @@ SPLIT_TEST(sdk_layer_destroy_cancels_the_ready_timer_at_once) {
 SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
-    auto inner = split::detail::Inner::Create("client-sdk-key", backend.Config(logs), std::string("alice"));
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", backend.Config(logs), std::string("alice"));
     CHECK(inner->SharedNoOp().get() == inner->SharedNoOp().get());
     CHECK(inner->SharedNoOp().get() != inner.get());
     CHECK(inner->SharedNoOp()->IsNoOp());

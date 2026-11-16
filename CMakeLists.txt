@@ -104,7 +104,10 @@ add_library(split_sdk
     src/server_side/consumer.cpp
     src/runtime/delivery.cpp
     src/server_side/flavor.cpp
+    src/server_side/edition.cpp
+    src/server_side/local_backends.cpp
     src/client_side/flavor.cpp
+    src/client_side/edition.cpp
     src/runtime/fork.cpp
     src/runtime/http.cpp
     src/client_side/key_registry.cpp

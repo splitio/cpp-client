@@ -1,6 +1,7 @@
 #ifndef SPLIT_TYPES_HPP_
 #define SPLIT_TYPES_HPP_
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -8,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 

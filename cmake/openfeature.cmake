@@ -54,5 +54,5 @@ add_library(split::openfeature ALIAS split_openfeature)
 target_include_directories(split_openfeature
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(split_openfeature PUBLIC split_sdk openfeature_cpp PRIVATE $<BUILD_INTERFACE:${SPLIT_JSON_TARGET}>)
+target_link_libraries(split_openfeature PUBLIC split_commons openfeature_cpp PRIVATE $<BUILD_INTERFACE:${SPLIT_JSON_TARGET}>)
 split_configure_target(split_openfeature)

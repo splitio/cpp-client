@@ -164,6 +164,15 @@ jobs:
         run: ctest --test-dir build -R "^split_shared_isolation_" --output-on-failure --no-tests=error
       - name: Install and build the sample
         run: ctest --test-dir build -R "^split_package$" --output-on-failure --no-tests=error
+      - name: Make the per-product release archives
+        if: ${{ runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          extra=""
+          if [ "${{ matrix.openfeature }}" = "ON" ]; then extra="--with-openfeature"; fi
+          tools/package-release.sh server_side build "${{ runner.temp }}/dist" $extra
+          tools/package-release.sh client_side build "${{ runner.temp }}/dist" $extra
+          ls -l "${{ runner.temp }}/dist"
 
   # The Redis consumer round trips against throwaway local fixtures: a single node, a sentinel, a
   # cluster, and TLS single/cluster/sentinel servers with certificates from a CA generated for this

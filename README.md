@@ -254,7 +254,7 @@ A release needs all of these on the release commit:
 1. Every CI `test` job passes: unit tests and the full conformance suite with no skipped case files, under AddressSanitizer and UndefinedBehaviorSanitizer on Linux and macOS, ThreadSanitizer on Linux, C++17 and GCC 11 with C++20, and MSVC.
 2. Every CI `package` job passes: static and shared installs on Linux and macOS, static on Windows, each consumed by `examples/offline` through `find_package`. Shared builds must also pass the dependency-symbol and mixed-process isolation checks.
 3. With `SPLIT_OPENFEATURE=ON`, `split_openfeature_tests` passes and `split_package` passes with the OpenFeature sample, against an installed Abseil.
-4. `project(VERSION)` in `CMakeLists.txt` is set to the release version; the package is versioned `SameMajorVersion`.
+4. The `versions/` file of each library being released (`commons`, `server_side`, `client_side`) holds the release version. Each library is versioned on its own, as in the Dart SDK; see `versions/README.md`.
 5. The approved Apache 2.0 project licence is included in the repository and installed package, and distribution is approved separately.
 6. Third-party notices are complete for the package being distributed. Bundled dependencies are installed and checked by `split_package`. Notices for system dependencies listed in `THIRD-PARTY.txt` must be supplied separately, and nobody has reviewed whether that set is complete.
 7. Redis integration tests pass with required single-node, Sentinel, Cluster and TLS fixtures; missing fixtures must fail the required-fixture job rather than count as passes.

@@ -1,9 +1,20 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(split-cpp-sdk
-    VERSION 0.0.0
     DESCRIPTION "Harness FME C++ SDK"
     LANGUAGES CXX)
+
+# Each library has its own version, in a one-line file under versions/ (see versions/README.md), like each Dart
+# package has its own pubspec version. There is no single SDK version.
+foreach(_split_library IN ITEMS commons server_side client_side)
+    file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library} _split_version LIMIT_COUNT 1)
+    if(NOT _split_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+        message(FATAL_ERROR "versions/${_split_library} must hold <major>.<minor>.<patch>, found '${_split_version}'")
+    endif()
+    string(TOUPPER ${_split_library} _split_upper)
+    set(SPLIT_${_split_upper}_VERSION ${_split_version})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library})
+endforeach()
 
 if(NOT DEFINED CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 17)
@@ -145,10 +156,10 @@ add_library(split_commons
     src/sdk/ready_timer.cpp
     src/sdk/split.cpp)
 add_library(split::commons ALIAS split_commons)
-# The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
-# "cpp_mt-<version>" from it (see include/split/version.hpp).
+# Each library's version has one source: its file in versions/. Each product's version.cpp builds its own
+# "cpp_st-<version>" or "cpp_mt-<version>" from it (see include/split/version.hpp).
 set_source_files_properties(src/version.cpp PROPERTIES
-    COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
+    COMPILE_DEFINITIONS "SPLIT_COMMONS_VERSION_STRING=\"${SPLIT_COMMONS_VERSION}\"")
 set_target_properties(split_commons PROPERTIES EXPORT_NAME commons)
 
 target_include_directories(split_commons
@@ -202,7 +213,10 @@ if(SPLIT_SERVER_SIDE)
         src/server_side/localhost_file.cpp
         src/server_side/consumer.cpp
         src/server_side/pluggable.cpp
-        src/server_side/segment_definitions.cpp)
+        src/server_side/segment_definitions.cpp
+        src/server_side/version.cpp)
+    set_source_files_properties(src/server_side/version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "SPLIT_SERVER_SIDE_VERSION_STRING=\"${SPLIT_SERVER_SIDE_VERSION}\"")
     list(APPEND SPLIT_PRODUCT_TARGETS split_server_side)
     list(APPEND SPLIT_PRODUCT_COMPONENTS server_side)
     if(SPLIT_CONFIGS)
@@ -228,7 +242,10 @@ if(SPLIT_CLIENT_SIDE)
         src/client_side/edition.cpp
         src/client_side/cache.cpp
         src/client_side/key_registry.cpp
-        src/client_side/memberships.cpp)
+        src/client_side/memberships.cpp
+        src/client_side/version.cpp)
+    set_source_files_properties(src/client_side/version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "SPLIT_CLIENT_SIDE_VERSION_STRING=\"${SPLIT_CLIENT_SIDE_VERSION}\"")
     list(APPEND SPLIT_PRODUCT_TARGETS split_client_side)
     list(APPEND SPLIT_PRODUCT_COMPONENTS client_side)
 endif()
@@ -300,9 +317,9 @@ if(SPLIT_CONFIGS)
     target_sources(split_tests PRIVATE tests/configs_test.cpp)
 endif()
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
-# version_test reads the project VERSION back out of this file to check the compiled-in one against it.
+# version_test reads each library's version back out of its file in versions/ to check the compiled-in one against it.
 set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS
-    "SPLIT_TEST_CMAKE_LISTS=\"${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt\";SPLIT_TEST_PROJECT_VERSION=\"${PROJECT_VERSION}\"")
+    "SPLIT_TEST_VERSIONS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/versions\"")
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)
     target_link_libraries(split_tests PRIVATE ws2_32)
@@ -514,7 +531,7 @@ configure_package_config_file(
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config-version.cmake
-    VERSION ${PROJECT_VERSION}
+    VERSION ${SPLIT_COMMONS_VERSION}
     COMPATIBILITY SameMajorVersion)
 install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config.cmake

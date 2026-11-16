@@ -9,14 +9,19 @@ if(NOT _split_commons_type STREQUAL "SHARED_LIBRARY")
     return()
 endif()
 
-# 0.x releases may change the ABI in a minor version, so the soname carries major.minor there.
-if(PROJECT_VERSION_MAJOR EQUAL 0)
-    set(SPLIT_SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
-else()
-    set(SPLIT_SOVERSION ${PROJECT_VERSION_MAJOR})
-endif()
+# 0.x releases may change the ABI in a minor version, so the soname carries major.minor there. Each library has its
+# own version and so its own soname (versions/).
 foreach(_split_library IN ITEMS split_commons ${SPLIT_PRODUCT_TARGETS})
-    set_target_properties(${_split_library} PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${SPLIT_SOVERSION})
+    string(REGEX REPLACE "^split_" "" _split_name ${_split_library})
+    string(TOUPPER ${_split_name} _split_upper)
+    set(_split_version ${SPLIT_${_split_upper}_VERSION})
+    string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _split_unused ${_split_version})
+    if(CMAKE_MATCH_1 EQUAL 0)
+        set(_split_soversion ${CMAKE_MATCH_1}.${CMAKE_MATCH_2})
+    else()
+        set(_split_soversion ${CMAKE_MATCH_1})
+    endif()
+    set_target_properties(${_split_library} PROPERTIES VERSION ${_split_version} SOVERSION ${_split_soversion})
 endforeach()
 
 # The static archives a library links, which end up inside it.

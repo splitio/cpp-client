@@ -297,7 +297,7 @@ void RunSuite(const std::string& suite) {
     FixtureBackend backend(dir);
     std::mutex log_mutex;
     std::vector<std::string> logs;
-    split::Config config;
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(backend.Url());
     config.streaming_enabled = false;
     config.features_refresh_rate = std::chrono::seconds(9999);

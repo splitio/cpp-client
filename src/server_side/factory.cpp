@@ -2,11 +2,13 @@
 
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
+#include "server_side/product_config.hpp"
 
 namespace split::server_side {
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Config& config)
-    : Factory(detail::Inner::Create(detail::ServerSideEdition(), sdk_key, config, std::nullopt)) {}
+    : Factory(detail::Inner::Create(detail::ServerSideEdition(), sdk_key, config, detail::ServerProductConfig(config),
+                                    std::nullopt)) {}
 
 CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, const Config& config) {
     return detail::TryCreate<SplitFactory>([&] { return SplitFactory(sdk_key, config); });

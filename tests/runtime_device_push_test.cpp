@@ -397,7 +397,7 @@ bool Until(F cond, std::chrono::milliseconds limit = 5s) {
 }
 
 // A client-side configuration plus the device key to create its factory with.
-struct DeviceConfig : split::Config {
+struct DeviceConfig : split::client_side::Config {
     std::string key;
 };
 
@@ -655,8 +655,8 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
 
 namespace {
 
-split::Config ClientConfig(const Backend& backend) {
-    split::Config config;
+split::client_side::Config ClientConfig(const Backend& backend) {
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
     config.urls.streaming = backend.server->Url();
     config.streaming_enabled = false;

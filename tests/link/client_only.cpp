@@ -5,7 +5,7 @@
 #include "split/client_side.hpp"
 
 int main() {
-    split::Config config;
+    split::client_side::Config config;
     config.logger = [](split::LogLevel, const std::string&) {};
     auto factory = split::client_side::SplitFactory::Create("", "device-1", config);
     const bool control = factory.client().GetTreatment("flag") == "control";

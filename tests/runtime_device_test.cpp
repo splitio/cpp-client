@@ -304,7 +304,7 @@ struct DeviceBackend {
 };
 
 // A client-side configuration plus the device key to create its factory with.
-struct DeviceConfig : split::Config {
+struct DeviceConfig : split::client_side::Config {
     std::string key;
 };
 
@@ -320,8 +320,6 @@ DeviceConfig MakeDeviceConfig(const DeviceBackend& backend, const std::string& k
     config.features_refresh_rate = 50ms;
     config.segments_refresh_rate = 50ms;
     config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.machine_ip = "10.0.0.1";
-    config.machine_name = "host";
     config.logger = [logs](split::LogLevel, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.push_back(message);
@@ -490,24 +488,7 @@ SPLIT_TEST(device_rejects_unsupported_configurations) {
         return false;
     };
     CHECK(rejected("localhost", MakeDeviceConfig(backend, "dev", logs)));
-    auto redis = MakeDeviceConfig(backend, "dev", logs);
-    redis.redis = split::RedisConfig{};
-    CHECK(rejected("device-sdk-key", redis));
-    struct NullWrapper : split::StorageWrapper {
-        std::optional<std::string> Get(const std::string&) override { return std::nullopt; }
-        std::vector<std::optional<std::string>> GetMany(const std::vector<std::string>& k) override {
-            return std::vector<std::optional<std::string>>(k.size());
-        }
-        std::vector<std::string> GetKeysByPrefix(const std::string&) override { return {}; }
-        bool ItemContains(const std::string&, const std::string&) override { return false; }
-        void Set(const std::string&, const std::string&) override {}
-        std::int64_t PushItems(const std::string&, const std::vector<std::string>&) override { return 0; }
-        std::int64_t Increment(const std::string&, std::int64_t) override { return 0; }
-        void Expire(const std::string&, std::int64_t) override {}
-    };
-    auto pluggable = MakeDeviceConfig(backend, "dev", logs);
-    pluggable.storage_wrapper = std::make_shared<NullWrapper>();
-    CHECK(rejected("device-sdk-key", pluggable));
+    // client_side::Config has no redis or storage_wrapper to reject: the type does not offer them.
     CHECK(rejected("device-sdk-key", MakeDeviceConfig(backend, "", logs)));
     CHECK(rejected("device-sdk-key", MakeDeviceConfig(backend, std::string(251, 'k'), logs)));
     auto zero = MakeDeviceConfig(backend, "dev", logs);
@@ -817,7 +798,7 @@ void WriteAll(const std::filesystem::path& p, const std::string& body) {
 DeviceConfig CachedConfig(const DeviceBackend& backend, const std::string& key, const std::shared_ptr<Logs>& logs,
                           const TempDir& dir) {
     auto config = MakeDeviceConfig(backend, key, logs);
-    config.device_cache = split::Config::DeviceCacheConfig{};
+    config.device_cache = split::client_side::Config::DeviceCacheConfig{};
     config.device_cache->directory = dir.Str();
     return config;
 }

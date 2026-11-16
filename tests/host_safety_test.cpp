@@ -62,21 +62,21 @@ std::filesystem::path MakeTempDir() {
     return dir;
 }
 
-split::Config MakeLocalhostConfig() {
+split::server_side::Config MakeLocalhostConfig() {
     const auto dir = MakeTempDir();
     const Json flags{
         {"ff",
          {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"})})}, {"s", -1}, {"t", 10}}},
         {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
-    split::Config config;
+    split::server_side::Config config;
     config.split_file = (dir / "flags.json").string();
     config.segment_directory = dir.string();
     config.logger = [](split::LogLevel, const std::string&) {};
     return config;
 }
 
-split::server_side::SplitFactory ReadyLocalhost(const split::Config& config) {
+split::server_side::SplitFactory ReadyLocalhost(const split::server_side::Config& config) {
     split::server_side::SplitFactory factory("localhost", config);
     factory.BlockUntilReady(5s);
     return factory;
@@ -113,8 +113,8 @@ struct DeviceService {
         });
     }
 
-    split::Config Config() const {
-        split::Config config;
+    split::client_side::Config Config() const {
+        split::client_side::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(server->Url());
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};
@@ -465,7 +465,7 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate) {
 
 SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     // Nothing listens on port 1, so every request is refused at once.
-    split::Config config;
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
     config.streaming_enabled = false;
     config.logger = [](split::LogLevel, const std::string&) {};

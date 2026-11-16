@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
     const int rounds = argc > 3 ? std::atoi(argv[3]) : 5;
     try {
         Report("before the SDK");
-        split::Config config;
+        split::client_side::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(url);
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};

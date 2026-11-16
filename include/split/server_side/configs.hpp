@@ -1,5 +1,5 @@
-#ifndef SPLIT_CONFIGS_HPP_
-#define SPLIT_CONFIGS_HPP_
+#ifndef SPLIT_SERVER_SIDE_CONFIGS_HPP_
+#define SPLIT_SERVER_SIDE_CONFIGS_HPP_
 
 // Harness Configs and AI configs for C++ (beta).
 //

@@ -79,8 +79,8 @@ split::ServiceUrls Urls() {
     return urls;
 }
 
-split::Config BaseConfig() {
-    split::Config config;
+split::client_side::Config BaseConfig() {
+    split::client_side::Config config;
     config.urls = Urls();
     const char* streaming = std::getenv("SPLIT_LIVE_STREAMING");
     config.streaming_enabled = !(streaming && std::string(streaming) == "0");
@@ -121,7 +121,7 @@ std::string Join(const std::vector<std::string>& items) {
 }
 
 // Creates the factory and waits for ready. Returns false (after saying why) when it cannot.
-bool Open(const std::string& key, const std::string& device, const split::Config& config,
+bool Open(const std::string& key, const std::string& device, const split::client_side::Config& config,
           std::optional<split::client_side::SplitFactory>* factory) {
     auto created = split::client_side::SplitFactory::TryCreate(key, device, config);
     if (!created.ok()) {
@@ -141,7 +141,7 @@ bool Open(const std::string& key, const std::string& device, const split::Config
 
 int Discover(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device) {
     Describe(factory);
-    const auto views = factory.Manager().Splits();
+    const auto views = factory.manager().Splits();
     Say("flags synchronized: " + std::to_string(views.size()));
     for (const auto& view : views) {
         const auto result = factory.client().GetTreatmentDetails(view.name);
@@ -258,7 +258,7 @@ int Watch(split::client_side::SplitFactory& factory, [[maybe_unused]] const std:
 
 int Track(split::client_side::SplitFactory& factory, const std::string& device) {
     const auto client = factory.client();
-    const auto views = factory.Manager().Splits();
+    const auto views = factory.manager().Splits();
     for (const auto& view : views) client.GetTreatment(view.name);
     const std::string traffic = views.empty() ? "user" : views.front().traffic_type;
     const bool queued = client.Track(traffic, "cpp_sdk_live_check", 1.0);
@@ -338,7 +338,7 @@ std::string Rss() {
 
 int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     const int duration = argc > 4 ? std::atoi(argv[4]) : 600;
-    const auto views = factory.Manager().Splits();
+    const auto views = factory.manager().Splits();
     std::atomic<long> evaluations{0};
     std::atomic<bool> stop{false};
     std::thread worker([&] {
@@ -412,7 +412,7 @@ int Outage(const std::string& key, const std::string& device, int argc, char** a
             }
             if (status.ready && baseline.empty()) {
                 ready_ms = Elapsed();
-                for (const auto& view : factory->Manager().Splits())
+                for (const auto& view : factory->manager().Splits())
                     baseline[view.name] = client.GetTreatment(view.name);
                 Say("ready after " + std::to_string(ready_ms) + " ms; baseline of " + std::to_string(baseline.size()) +
                     " flags taken");

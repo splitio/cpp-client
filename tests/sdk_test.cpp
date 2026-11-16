@@ -15,6 +15,7 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "runtime/http.hpp"
+#include "sanitize_helpers.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
 #include "server_config.hpp"
@@ -78,14 +79,14 @@ struct Logs {
 };
 
 // Localhost over a JSON file with f1 (on, set s1) and f2 (off, set s2).
-split::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_shared<Logs>()) {
+split::server_side::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_shared<Logs>()) {
     const auto dir = MakeTempDir();
     const Json flags{
         {"ff",
          {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"})})}, {"s", -1}, {"t", 10}}},
         {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
-    split::Config config;
+    split::server_side::Config config;
     config.split_file = (dir / "flags.json").string();
     config.segment_directory = dir.string();
     config.logger = [logs](split::LogLevel level, const std::string& message) {
@@ -95,7 +96,7 @@ split::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_
     return config;
 }
 
-split::server_side::SplitFactory ReadyLocalhost(const split::Config& config) {
+split::server_side::SplitFactory ReadyLocalhost(const split::server_side::Config& config) {
     split::server_side::SplitFactory factory("localhost", config);
     factory.BlockUntilReady(5s);
     return factory;
@@ -158,7 +159,7 @@ SPLIT_TEST(server_side_factory_has_no_device_key_and_shares_the_factory_interfac
 }
 
 SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
-    const split::Config c;
+    const split::server_side::Config c;
     CHECK(c.connection_timeout == 5000ms);
     CHECK(c.streaming_enabled && c.labels_enabled && c.ip_addresses_enabled);
     CHECK(!c.features_refresh_rate && !c.segments_refresh_rate && c.metrics_refresh_rate == 3600s);
@@ -167,82 +168,75 @@ SPLIT_TEST(sdk_config_defaults_and_sanitize_follow_python) {
     CHECK(c.impressions_mode == split::ImpressionsMode::kOptimized && !c.localhost_refresh_enabled);
 
     split::core::Logs logs;
-    auto s = split::detail::Sanitize(split::detail::ServerSideEdition(), c, "key", logs);
+    auto s = SanitizeServer(c, "key", logs);
     CHECK(s.runtime.connect_timeout == 5s && s.runtime.read_timeout == 5s);
     CHECK(s.runtime.impressions_refresh_rate == 300s);
     CHECK(logs.empty());
 
     // The default is an ordinary value, not a marker: 1.5 s set on purpose is used as it is. It used to
     // be replaced by 5 s, because 1.5 s was the default and meant "unset".
-    split::Config short_timeout;
+    split::CommonConfig short_timeout;
     short_timeout.connection_timeout = 1500ms;
-    s = split::detail::Sanitize(split::detail::ServerSideEdition(), short_timeout, "key", logs);
+    s = SanitizeServer(short_timeout, "key", logs);
     CHECK(s.runtime.connect_timeout == 1500ms && s.runtime.read_timeout == 1500ms);
 
     // The read timeout follows the connection timeout unless it is set on its own.
-    split::Config split_timeouts;
+    split::CommonConfig split_timeouts;
     split_timeouts.connection_timeout = 2s;
     split_timeouts.read_timeout = 1500ms;
-    s = split::detail::Sanitize(split::detail::ServerSideEdition(), split_timeouts, "key", logs);
+    s = SanitizeServer(split_timeouts, "key", logs);
     CHECK(s.runtime.connect_timeout == 2s && s.runtime.read_timeout == 1500ms);
 
-    split::Config tuned;
+    split::CommonConfig tuned;
     tuned.connection_timeout = 800ms;
     tuned.metrics_refresh_rate = 10s;
     tuned.impressions_mode = split::ImpressionsMode::kDebug;
     tuned.flag_filter = split::FlagFilter::BySets({"Set_A ", "bad set!", "b"});
-    s = split::detail::Sanitize(split::detail::ServerSideEdition(), tuned, "key", logs);
+    s = SanitizeServer(tuned, "key", logs);
     CHECK(s.runtime.connect_timeout == 800ms && s.runtime.read_timeout == 800ms);
     CHECK(s.runtime.metrics_refresh_rate == 3600s);
     CHECK(s.runtime.impressions_refresh_rate == 60s);
     CHECK((s.runtime.flag_sets_filter == std::vector<std::string>{"b", "set_a"}));
     CHECK(s.runtime.telemetry_init.flag_sets_total == 3 && s.runtime.telemetry_init.flag_sets_invalid == 1);
 
-    split::Config zero;
+    split::CommonConfig zero;
     zero.impressions_queue_size = 0;
     zero.events_queue_size = 0;
     split::core::Logs zero_logs;
-    s = split::detail::Sanitize(split::detail::ServerSideEdition(), zero, "key", zero_logs);
+    s = SanitizeServer(zero, "key", zero_logs);
     CHECK(s.runtime.impressions_queue_size == 10000 && s.runtime.events_queue_size == 10000);
     CHECK_EQ(zero_logs.size(), 2u);
 }
 
 SPLIT_TEST(sdk_flag_filter_by_sets_keeps_the_sets_and_is_optional_in_config) {
-    CHECK(!split::Config{}.flag_filter);
+    CHECK(!split::CommonConfig{}.flag_filter);
     const auto filter = split::FlagFilter::BySets({"b", "a"});
     CHECK((filter.sets() == std::vector<std::string>{"b", "a"}));
     CHECK(split::FlagFilter::BySets({}).sets().empty());
 
     // The service sees the same normalized sets as when the filter was a plain list; a missing filter sends none.
-    split::Config config;
+    split::CommonConfig config;
     split::core::Logs logs;
-    CHECK(split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs)
-              .runtime.flag_sets_filter.empty());
+    CHECK(SanitizeServer(config, "key", logs).runtime.flag_sets_filter.empty());
     config.flag_filter = split::FlagFilter::BySets({"B", "a", "not valid!"});
-    const auto sanitized = split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs);
+    const auto sanitized = SanitizeServer(config, "key", logs);
     CHECK((sanitized.runtime.flag_sets_filter == std::vector<std::string>{"a", "b"}));
     CHECK(sanitized.runtime.telemetry_init.flag_sets_total == 3 &&
           sanitized.runtime.telemetry_init.flag_sets_invalid == 1);
 
     // Consumer modes discard the filter with a warning.
     split::core::Logs consumer_logs;
-    const auto consumer =
-        split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", consumer_logs, true);
+    const auto consumer = SanitizeServer(config, "key", consumer_logs, true);
     CHECK(consumer.runtime.flag_sets_filter.empty());
     CHECK(!consumer_logs.empty());
 }
 
 // The client-side flavor never sends a machine name or IP address (personal data on a device), whatever
 // ip_addresses_enabled, machine_name and machine_ip say. The server-side flavor honours them.
-SPLIT_TEST(sdk_client_side_flavor_ignores_ip_addresses_enabled_and_machine_identifiers) {
-    split::Config config;
-    CHECK(config.ip_addresses_enabled);
-    config.machine_name = "host";
-    config.machine_ip = "10.0.0.1";
+SPLIT_TEST(sdk_client_side_flavor_never_reports_the_host_and_the_server_side_flavor_honours_its_settings) {
     split::core::Logs logs;
-
-    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), config, "key", logs, false,
-                                                std::string("device-1"));
+    // client_side::Config has no ip_addresses_enabled, machine_name or machine_ip to set.
+    const auto device = SanitizeClient(split::CommonConfig{}, "key", logs, "device-1");
     CHECK(!device.runtime.ip_addresses_enabled);
     CHECK(!device.runtime.machine_name && !device.runtime.machine_ip);
     const auto metadata = split::runtime::SdkMetadata::FromConfig(device.runtime);
@@ -250,43 +244,45 @@ SPLIT_TEST(sdk_client_side_flavor_ignores_ip_addresses_enabled_and_machine_ident
     CHECK_EQ(metadata.machine_ip, std::string("NA"));
     CHECK_EQ(metadata.headers().size(), static_cast<std::size_t>(1));
 
-    const auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs);
+    split::server_side::Config config;
+    CHECK(config.ip_addresses_enabled);
+    config.machine_name = "host";
+    config.machine_ip = "10.0.0.1";
+    const auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), config,
+                                                split::detail::ServerProductConfig(config), "key", logs);
     CHECK(server.runtime.ip_addresses_enabled);
     CHECK_EQ(*server.runtime.machine_ip, std::string("10.0.0.1"));
+    CHECK_EQ(*server.runtime.machine_name, std::string("host"));
 }
 
 SPLIT_TEST(sdk_polling_default_is_60s_on_both_flavors_and_an_explicit_value_wins) {
     split::core::Logs logs;
-    const split::Config unset;
-    auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), unset, "key", logs);
+    const split::CommonConfig unset;
+    auto server = SanitizeServer(unset, "key", logs);
     CHECK(server.runtime.features_refresh_rate == 60s && server.runtime.segments_refresh_rate == 60s);
-    auto device =
-        split::detail::Sanitize(split::detail::ClientSideEdition(), unset, "key", logs, false, std::string("device-1"));
+    auto device = SanitizeClient(unset, "key", logs, "device-1");
     CHECK(device.runtime.features_refresh_rate == 60s && device.runtime.segments_refresh_rate == 60s);
 
     // 30 s is a legitimate explicit choice on a device; it must not be mistaken for "unset".
-    split::Config explicit_rates;
+    split::CommonConfig explicit_rates;
     explicit_rates.features_refresh_rate = 30s;
     explicit_rates.segments_refresh_rate = 45s;
-    device = split::detail::Sanitize(split::detail::ClientSideEdition(), explicit_rates, "key", logs, false,
-                                     std::string("device-1"));
+    device = SanitizeClient(explicit_rates, "key", logs, "device-1");
     CHECK(device.runtime.features_refresh_rate == 30s && device.runtime.segments_refresh_rate == 45s);
 }
 
 SPLIT_TEST(sdk_impressions_minimum_applies_to_the_server_side_flavor_only) {
-    split::Config short_period;
+    split::CommonConfig short_period;
     short_period.impressions_refresh_rate = 2s;
     split::core::Logs logs;
-    const auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), short_period, "key", logs);
+    const auto server = SanitizeServer(short_period, "key", logs);
     CHECK(server.runtime.impressions_refresh_rate == 60s);
-    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), short_period, "key", logs, false,
-                                                std::string("device-1"));
+    const auto device = SanitizeClient(short_period, "key", logs, "device-1");
     CHECK(device.runtime.impressions_refresh_rate == 2s);
 
-    split::Config zero;
+    split::CommonConfig zero;
     zero.impressions_refresh_rate = 0s;
-    const auto device_zero =
-        split::detail::Sanitize(split::detail::ClientSideEdition(), zero, "key", logs, false, std::string("device-1"));
+    const auto device_zero = SanitizeClient(zero, "key", logs, "device-1");
     CHECK(device_zero.runtime.impressions_refresh_rate == 300s);
 }
 
@@ -452,12 +448,12 @@ SPLIT_TEST(sdk_fallback_treatment_replaces_control) {
 
 SPLIT_TEST(sdk_block_until_ready_timeout_is_recorded_and_fires_event) {
     auto logs = std::make_shared<Logs>();
-    split::Config config = MakeLocalhostConfig(logs);
+    split::server_side::Config config = MakeLocalhostConfig(logs);
     config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:9");
     config.streaming_enabled = false;
     config.flush_timeout = 100ms;
-    auto inner =
-        split::detail::Inner::Create(split::detail::ServerSideEdition(), "timeout-test-key", config, std::nullopt);
+    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "timeout-test-key", config,
+                                              split::detail::ServerProductConfig(config), std::nullopt);
     std::mutex mutex;
     std::vector<split::SdkEvent> events;
     inner->On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent e, const split::EventMetadata*) {
@@ -669,7 +665,8 @@ SPLIT_TEST(sdk_full_listener_lane_drops_impressions_and_keeps_control) {
     config.impression_listener = gate.Listener();
     config.impressions_queue_size = 2;
     config.flush_timeout = 200ms;
-    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config, std::nullopt);
+    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config,
+                                              split::detail::ServerProductConfig(config), std::nullopt);
     inner->BlockUntilReady(5s);
     const auto eval = [&](const std::string& key) {
         return inner->Treatment(split::core::Method::kTreatment, key, "f1", nullptr, nullptr).treatment;
@@ -700,7 +697,8 @@ SPLIT_TEST(sdk_stuck_listener_does_not_block_destroy) {
     auto config = MakeLocalhostConfig();
     config.impression_listener = [gate](const split::ImpressionData& d) { gate->Listener()(d); };
     config.flush_timeout = 300ms;
-    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config, std::nullopt);
+    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config,
+                                              split::detail::ServerProductConfig(config), std::nullopt);
     inner->BlockUntilReady(5s);
     inner->Treatment(split::core::Method::kTreatment, "user-1", "f1", nullptr, nullptr);
     CHECK(gate->WaitEntered(1));
@@ -720,7 +718,8 @@ SPLIT_TEST(sdk_destroy_delivers_queued_impressions_before_stopping) {
     config.impression_listener = gate.Listener();
     config.impressions_queue_size = 5;
     config.flush_timeout = 2s;
-    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config, std::nullopt);
+    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "localhost", config,
+                                              split::detail::ServerProductConfig(config), std::nullopt);
     inner->BlockUntilReady(5s);
     for (const char* key : {"user-1", "user-2", "user-3"}) {
         inner->Treatment(split::core::Method::kTreatment, key, "f1", nullptr, nullptr);

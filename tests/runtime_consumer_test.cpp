@@ -285,7 +285,7 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     memory->Set("SPLITIO.flagSet.s1", "[\"f1\"]");
     memory->Set("SPLITIO.trafficType.user", "1");
     memory->sets["SPLITIO.segment.seg"] = {"k1"};
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.storage_wrapper = memory;
     cfg.machine_ip = "10.0.0.1";
     cfg.machine_name = "host-a";
@@ -326,7 +326,7 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
 }
 
 SPLIT_TEST(consumer_sdk_rejects_redis_and_a_wrapper_together) {
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.storage_wrapper = std::make_shared<Memory>();
     cfg.redis = split::RedisConfig{};
     cfg.logger = [](split::LogLevel, const std::string&) {};

@@ -24,7 +24,7 @@ SPLIT_TEST(debug_mode_sends_every_impression_attributed_to_its_own_key) {
     backend.MakeVip("alice");
     auto logs = std::make_shared<Logs>();
     Listened listened;
-    split::Config config = backend.Config(logs, split::ImpressionsMode::kDebug);
+    split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kDebug);
     config.impression_listener = listened.Listener();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
@@ -75,7 +75,7 @@ SPLIT_TEST(optimized_mode_dedupes_per_key_and_counts_the_repeats) {
     backend.MakeVip("bob");
     auto logs = std::make_shared<Logs>();
     Listened listened;
-    split::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
+    split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
     config.impression_listener = listened.Listener();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
@@ -111,7 +111,7 @@ SPLIT_TEST(optimized_mode_dedupes_per_key_and_counts_the_repeats) {
 SPLIT_TEST(optimized_mode_treats_a_changed_treatment_of_a_key_as_a_new_impression) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
-    split::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
+    split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     CHECK(alice.WaitUntilReady(10s));
@@ -138,7 +138,7 @@ SPLIT_TEST(none_mode_not_ready_key_sends_no_impression_but_counts_and_tracks_its
     backend.Delay("slow", 1500);
     auto logs = std::make_shared<Logs>();
     Listened listened;
-    split::Config config = backend.Config(logs, split::ImpressionsMode::kNone);
+    split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kNone);
     config.impression_listener = listened.Listener();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(factory.WaitUntilReady(10s));

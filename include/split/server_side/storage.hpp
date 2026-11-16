@@ -1,5 +1,5 @@
-#ifndef SPLIT_STORAGE_HPP_
-#define SPLIT_STORAGE_HPP_
+#ifndef SPLIT_SERVER_SIDE_STORAGE_HPP_
+#define SPLIT_SERVER_SIDE_STORAGE_HPP_
 
 #include <chrono>
 #include <cstddef>

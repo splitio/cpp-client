@@ -92,8 +92,8 @@ bool EndsWith(const std::string& text, const std::string& suffix) {
 // vanished thread may have held.
 std::atomic<int> fork_messages{0};
 
-split::Config StandaloneConfig(const std::string& url) {
-    split::Config config;
+split::server_side::Config StandaloneConfig(const std::string& url) {
+    split::server_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(url);
     config.streaming_enabled = false;
     config.logger = [](split::LogLevel, const std::string& message) {
@@ -261,7 +261,7 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
         const Json flags{{"ff", {{"d", Json::array({MakeFlag("f1", "on")})}, {"s", -1}, {"t", 10}}},
                          {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
         std::ofstream(dir / "flags.json") << flags.dump();
-        split::Config config;
+        split::server_side::Config config;
         config.split_file = (dir / "flags.json").string();
         config.segment_directory = dir.string();
         config.logger = [](split::LogLevel, const std::string&) {};

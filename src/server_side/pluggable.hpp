@@ -6,7 +6,7 @@
 #include <string>
 
 #include "server_side/consumer.hpp"
-#include "split/storage.hpp"
+#include "split/server_side/storage.hpp"
 
 namespace split::runtime {
 

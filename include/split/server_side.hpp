@@ -17,6 +17,7 @@
 #include <memory>
 #include <string>
 
+#include "split/server_side/config.hpp"
 #include "split/split.hpp"
 
 namespace split::server_side {

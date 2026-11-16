@@ -137,7 +137,7 @@ void RoundTrip(const split::RedisConfig& redis) {
     setup.push_back({"SET", admin.key("SPLITIO.trafficType.user"), "1"});
     admin.Pipeline(setup, true);
 
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.redis = redis;
     cfg.machine_ip = "10.0.0.1";
     cfg.machine_name = "host-a";
@@ -245,7 +245,7 @@ SPLIT_TEST(redis_unreachable_server_fails_reads_and_keeps_the_sdk_not_ready) {
         threw = true;
     }
     CHECK(threw);
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.redis = redis;
     cfg.logger = [](split::LogLevel, const std::string&) {};
     split::server_side::SplitFactory factory("redis-down-key", cfg);

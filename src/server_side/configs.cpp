@@ -1,4 +1,4 @@
-#include "split/configs.hpp"
+#include "split/server_side/configs.hpp"
 
 #include <algorithm>
 #include <atomic>

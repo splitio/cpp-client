@@ -55,8 +55,9 @@ struct Sanitized {
     core::FallbackTreatmentsConfig fallback;
 };
 // `device_key` is set for a client-side factory; the edition decides what that means.
-Sanitized Sanitize(const Edition& edition, const Config& config, const std::string& sdk_key, core::Logs& logs,
-                   bool consumer = false, const std::optional<std::string>& device_key = std::nullopt);
+Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+                   const std::string& sdk_key, core::Logs& logs, bool consumer = false,
+                   const std::optional<std::string>& device_key = std::nullopt);
 
 // Python-style JSON of public values. Lists become arrays of strings.
 core::Json ToJson(const Value& value);
@@ -70,12 +71,12 @@ public:
     // Validates, builds and starts the SDK. Throws SdkError. `device_key` is the one identity of a
     // client-side factory (with its `bucketing_key`, which is validated like the matching key); nullopt builds
     // the server-side SDK.
-    static std::shared_ptr<Inner> Create(const Edition& edition, const std::string& sdk_key, const Config& config,
-                                         const std::optional<std::string>& device_key,
+    static std::shared_ptr<Inner> Create(const Edition& edition, const std::string& sdk_key, const CommonConfig& config,
+                                         const ProductConfig& product, const std::optional<std::string>& device_key,
                                          const std::optional<std::string>& bucketing_key = std::nullopt);
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
     // returns control, false or nothing, and nothing is recorded or sent. Reports itself destroyed.
-    static std::shared_ptr<Inner> CreateNoOp(const Config& config);
+    static std::shared_ptr<Inner> CreateNoOp(const CommonConfig& config);
     static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger);
     ~Inner();
     Inner(const Inner&) = delete;
@@ -153,8 +154,9 @@ private:
     Inner() = default;
 
     // Builds and starts the backend of one mode. Each sets `telemetry_` and connects readiness to the dispatcher.
-    void StartFromLocalFile(const Edition& edition, const Config& config, runtime::RuntimeConfig rc);
-    void StartFromSharedStore(const Edition& edition, const Config& config, runtime::RuntimeConfig rc);
+    void StartFromLocalFile(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+                            runtime::RuntimeConfig rc);
+    void StartFromSharedStore(const Edition& edition, const ProductConfig& product, runtime::RuntimeConfig rc);
     void StartFromFmeCloud(runtime::RuntimeConfig rc);
 
     // The definitions for one call: a snapshot in memory, a store view in consumer mode.
@@ -187,8 +189,8 @@ private:
     void OnMembershipsLoaded(const std::string& key);
     // The events scope of a key: the key in client-side mode, "" otherwise.
     std::string ScopeOf(const std::string& key) const;
-    // The ready timeout (Config::ready_timeout): starts the timer thread and arms the factory's own scope with
-    // the deadline `created + timeout`; ArmReadyTimer arms another scope (see Config::ready_timeout).
+    // The ready timeout (CommonConfig::ready_timeout): starts the timer thread and arms the factory's own scope with
+    // the deadline `created + timeout`; ArmReadyTimer arms another scope (see CommonConfig::ready_timeout).
     void StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created);
     void ArmReadyTimer(const std::string& scope);
     // On the timer thread: fires kSdkReadyTimedOut for `scope` unless it is ready or the factory is destroyed.
@@ -235,7 +237,7 @@ private:
     std::shared_ptr<runtime::TelemetryStorage> telemetry_;
     // Declared before the backends so it outlives them: their threads feed it.
     std::unique_ptr<Dispatcher> dispatcher_;
-    // After the dispatcher, which it feeds, so it stops first. Null when Config::ready_timeout is not positive.
+    // After the dispatcher, which it feeds, so it stops first. Null when CommonConfig::ready_timeout is not positive.
     std::unique_ptr<ReadyTimer> ready_timer_;
     std::unique_ptr<runtime::Runtime> runtime_;
     // Localhost or consumer mode (server-side only); null in standalone mode.

@@ -7,7 +7,7 @@
 #include <string>
 
 int main(int argc, char** argv) {
-    split::Config config;
+    split::server_side::Config config;
     config.split_file = argc > 1 ? argv[1] : SPLIT_SAMPLE_FLAGS;
 
     try {

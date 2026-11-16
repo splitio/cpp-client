@@ -5,7 +5,7 @@
 #include "split/server_side.hpp"
 
 int main() {
-    split::Config config;
+    split::server_side::Config config;
     config.split_file = "/nonexistent/split-link-test.json";
     config.logger = [](split::LogLevel, const std::string&) {};
     auto factory = split::server_side::SplitFactory::Create("localhost", config);

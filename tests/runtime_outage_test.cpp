@@ -154,8 +154,8 @@ struct Service {
     std::size_t FlagRequests() const { return server->Requests("/splitChanges").size(); }
 };
 
-split::Config DeviceConfig(const Service& service) {
-    split::Config config;
+split::client_side::Config DeviceConfig(const Service& service) {
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(service.server->Url());
     config.streaming_enabled = false;
     config.features_refresh_rate = 50ms;

@@ -16,7 +16,7 @@
 #include "core/json.hpp"
 #include "mock_server.hpp"
 #include "server_side/configs_core.hpp"
-#include "split/configs.hpp"
+#include "split/server_side/configs.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;

@@ -11,12 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "split/storage.hpp"
 #include "split/types.hpp"
 
 namespace split {
 
-// Factory configuration. Build one with `Config{}` and change the fields you need.
+// The factory configuration both products share. A product adds its own options in `server_side::Config` and
+// `client_side::Config`, which derive from this; build one of those with `Config{}` and change the fields you need.
 //
 // Defaults. The field names and the server-side defaults come from the Python SDK's `client/config.py`; the
 // client-side defaults (60 s polling, `ready_timeout`, a client_side::SplitFactory's key handling) follow the
@@ -120,7 +120,7 @@ private:
     std::vector<std::string> sets_;
 };
 
-struct Config {
+struct CommonConfig {
     using Millis = std::chrono::milliseconds;
 
     // HTTP connect timeout (`connectionTimeout`), and the read timeout too unless read_timeout is set. The
@@ -159,16 +159,8 @@ struct Config {
     // replaced by the default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
     std::size_t events_queue_size = 10000;
     bool labels_enabled = true;
-    // Server-side only (`IPAddressesEnabled`). When false, machine name and IP are neither sent (the
-    // SplitSDKMachineIP and SplitSDKMachineName headers, the consumer-mode metadata) nor put in impressions;
-    // both read "NA". A client_side::SplitFactory ignores this setting, and machine_name and machine_ip
-    // below, whatever their values: it never detects or sends a host name or IP address, since an address
-    // identifies a person on a device. So `true` here does not make a device send one.
-    bool ip_addresses_enabled = true;
     ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
     ImpressionListener impression_listener;
-    std::optional<std::string> machine_name;
-    std::optional<std::string> machine_ip;
     // Only synchronize the flags this selects (`flagSetsFilter`). Unset synchronizes every flag. Not used with
     // the Redis and StorageWrapper consumer modes, where it is discarded with a warning.
     std::optional<FlagFilter> flag_filter;
@@ -194,47 +186,12 @@ struct Config {
     // value turns the timer off. WaitUntilReady and BlockUntilReady keep their own timeouts. Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
-    // Localhost definitions file (`splitFile`, `~/.split`) and segment directory
-    // (`segmentDirectory`, `~`). Empty means the defaults.
-    std::string split_file;
-    std::string segment_directory;
-    // Re-read localhost JSON definitions periodically (`localhostRefreshEnabled`).
-    bool localhost_refresh_enabled = false;
-    // Consumer mode over Redis, filled by the Split Synchronizer. Not used with the localhost key.
-    std::optional<RedisConfig> redis;
-    // Consumer mode over a user-supplied store (storageType: pluggable), with an optional key
-    // prefix (storagePrefix). Set either this or redis.
-    std::shared_ptr<StorageWrapper> storage_wrapper;
-    std::optional<std::string> storage_prefix;
-    // Cache Redis flag and traffic type reads (redisLocalCacheEnabled, redisLocalCacheTTL).
-    bool redis_local_cache_enabled = true;
-    Millis redis_local_cache_ttl{5000};
     // Receives the SDK's log lines. Unset writes warnings and errors to stderr.
     Logger logger;
-    // The options below apply to a client_side::SplitFactory only; a server_side::SplitFactory ignores them.
-    // Client-side mode: keep the synchronized definitions on disk so the next start can evaluate
-    // at once, from data that may be stale, while synchronization runs (the kSdkReadyFromCache
-    // event).
-    struct DeviceCacheConfig {
-        // Directory for the cache file. Created when missing. Must be private to the
-        // application: the file holds the targeting rules (never the SDK key, device key,
-        // impressions or events), and is written with owner-only permissions.
-        std::string directory;
-        // Cached data older than this is ignored. Default 10 days; values below 1 day count
-        // as 1 day (as in the Harness mobile SDKs).
-        std::chrono::hours expiration{240};
-        // Discard the cache at start, at most once per 24 hours.
-        bool clear_on_init = false;
-        // Prefix of the file name, to keep several factories in one directory apart.
-        std::string prefix;
-    };
-    std::optional<DeviceCacheConfig> device_cache;
     // Initial consent for sending impressions and events. Standalone and device modes only; it
     // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
     // later with Factory::SetUserConsent.
     UserConsent user_consent = UserConsent::kGranted;
-    // client_side::SplitFactory only: largest accepted HTTP response body, in bytes. 0 is invalid.
-    std::size_t device_max_response_bytes = 8 * 1024 * 1024;
 };
 
 }  // namespace split

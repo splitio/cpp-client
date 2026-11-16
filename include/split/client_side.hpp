@@ -75,6 +75,7 @@
 #include <string>
 #include <vector>
 
+#include "split/client_side/config.hpp"
 #include "split/split.hpp"
 
 namespace split::client_side {

@@ -1,5 +1,6 @@
 #include "split/client_side.hpp"
 
+#include "client_side/product_config.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
 
@@ -117,7 +118,8 @@ void SplitClient::Destroy() const {
 }
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Key& key, const Config& config)
-    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, key.matching_key, key.bucketing_key)),
+    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, detail::ClientProductConfig(config),
+                                    key.matching_key, key.bucketing_key)),
       first_key_(key) {}
 
 CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, const Key& key, const Config& config) {

@@ -24,70 +24,12 @@ std::string SecondsText(std::chrono::milliseconds timeout) {
     return out.str();
 }
 
-// Where the rollout plan (the flag definitions and targeting rules) comes from. Decided once, from the SDK
-// key and the config.
-//
-// All three sources evaluate locally, in this process, with the same evaluator. They differ only in where
-// the rollout plan is read from. Harness's documentation calls this "local evaluation" (as opposed to the
-// "remote evaluation" of a thin SDK, which this SDK does not implement; see `EvaluationMode`). The other
-// SDKs call the three sources standalone, localhost and consumer mode; the comments give those names.
-enum class RolloutPlanSource {
-    // Downloaded from the Harness FME cloud over HTTP and kept in memory, with sync and delivery threads.
-    // This serves the server-side SDK and, for a `client_side::SplitFactory`, the client-side SDK.
-    // ("Standalone mode".)
-    kFmeCloud,
-    // Read from a local file (JSON, YAML or the legacy `.split` format). Nothing is sent. Chosen by the
-    // SDK key "localhost". ("Localhost mode".)
-    kLocalFile,
-    // Read from a shared store (Redis or a custom `StorageWrapper`) that an external Split Synchronizer
-    // fills. The store is read on each call, on the caller's thread. ("Consumer mode".)
-    kSharedStore,
-};
-
-RolloutPlanSource ChooseRolloutPlanSource(const std::string& sdk_key, const Config& config) {
-    if (sdk_key == "localhost") return RolloutPlanSource::kLocalFile;
-    return (config.redis || config.storage_wrapper) ? RolloutPlanSource::kSharedStore : RolloutPlanSource::kFmeCloud;
-}
-
-// Whether a client-side identity is valid: the matching key and, when there is one, the bucketing key (neither
-// may be empty or longer than 250 characters). Keys are not trimmed. Problems go to `logger`.
-bool ValidIdentity(const std::string& matching, const std::optional<std::string>& bucketing, const char* op,
-                   const runtime::Logger& logger) {
-    core::Logs logs;
-    const core::Input input = bucketing
-                                  ? core::Input::key(core::Input::string(matching), core::Input::string(*bucketing))
-                                  : core::Input::string(matching);
-    const auto key = core::ValidateKey(logs, input, op);
-    Emit(logger, logs);
-    return key && key->matching == matching && (!bucketing || key->bucketing == bucketing);
-}
-
-// Throws SdkError for an invalid key or for options that cannot be combined. Warnings go to `logger`.
-void ValidateConfig(const std::string& sdk_key, const Config& config, const std::optional<std::string>& device_key,
-                    const std::optional<std::string>& bucketing_key, RolloutPlanSource source,
-                    const runtime::Logger& logger) {
+// Throws SdkError for an invalid SDK key. Warnings go to `logger`.
+void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
     core::Logs logs;
     const bool valid = core::ValidateFactoryInstantiation(logs, core::Input::string(sdk_key));
     Emit(logger, logs);
     if (!valid) throw SdkError(SdkError::Kind::kInvalidSdkKey, "factory instantiation: you passed an invalid sdk_key");
-
-    if (source == RolloutPlanSource::kSharedStore && config.redis && config.storage_wrapper) {
-        throw SdkError(SdkError::Kind::kStorage, "storage: set either Config::redis or Config::storage_wrapper");
-    }
-    if (!device_key) return;
-
-    if (source == RolloutPlanSource::kLocalFile || config.redis || config.storage_wrapper) {
-        throw SdkError(
-            SdkError::Kind::kStart,
-            "factory instantiation: a client-side factory cannot use the localhost key, redis or storage_wrapper");
-    }
-    if (!ValidIdentity(*device_key, bucketing_key, "factory instantiation", logger)) {
-        throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
-    }
-    if (config.device_max_response_bytes == 0) {
-        throw SdkError(SdkError::Kind::kStart,
-                       "factory instantiation: device_max_response_bytes must be greater than 0");
-    }
 }
 
 // Called from a catch block: rethrows the current exception as the SdkError kind that describes it.
@@ -107,17 +49,29 @@ void ValidateConfig(const std::string& sdk_key, const Config& config, const std:
 
 }  // namespace
 
-std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const Config& config,
-                                     const std::optional<std::string>& device_key,
+bool ValidIdentity(const std::string& matching, const std::optional<std::string>& bucketing, const char* op,
+                   const runtime::Logger& logger) {
+    core::Logs logs;
+    const core::Input input = bucketing
+                                  ? core::Input::key(core::Input::string(matching), core::Input::string(*bucketing))
+                                  : core::Input::string(matching);
+    const auto key = core::ValidateKey(logs, input, op);
+    Emit(logger, logs);
+    return key && key->matching == matching && (!bucketing || key->bucketing == bucketing);
+}
+
+std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonConfig& config,
+                                     const ProductConfig& product, const std::optional<std::string>& device_key,
                                      const std::optional<std::string>& bucketing_key) {
     const auto created = std::chrono::steady_clock::now();
     const runtime::Logger logger = MakeLogger(config.logger);
-    const RolloutPlanSource source = ChooseRolloutPlanSource(sdk_key, config);
-    ValidateConfig(sdk_key, config, device_key, bucketing_key, source, logger);
+    ValidateSdkKey(sdk_key, logger);
+    const RolloutPlanSource source = edition.ChooseSource(sdk_key, product);
+    edition.Validate(product, source, device_key, bucketing_key, logger);
 
     core::Logs logs;
     Sanitized sanitized =
-        Sanitize(edition, config, sdk_key, logs, source == RolloutPlanSource::kSharedStore, device_key);
+        Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore, device_key);
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = logger;
@@ -140,8 +94,10 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         inner->dispatcher_ = std::make_unique<Dispatcher>(config.impression_listener, metadata.machine_name,
                                                           metadata.sdk_version, rc.impressions_queue_size, logger);
         switch (source) {
-            case RolloutPlanSource::kLocalFile: inner->StartFromLocalFile(edition, config, std::move(rc)); break;
-            case RolloutPlanSource::kSharedStore: inner->StartFromSharedStore(edition, config, std::move(rc)); break;
+            case RolloutPlanSource::kLocalFile:
+                inner->StartFromLocalFile(edition, config, product, std::move(rc));
+                break;
+            case RolloutPlanSource::kSharedStore: inner->StartFromSharedStore(edition, product, std::move(rc)); break;
             case RolloutPlanSource::kFmeCloud: inner->StartFromFmeCloud(std::move(rc)); break;
         }
         inner->StartReadyTimer(config.ready_timeout, created);
@@ -152,7 +108,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const Config& config) { return CreateNoOp(MakeLogger(config.logger)); }
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) { return CreateNoOp(MakeLogger(config.logger)); }
 
 std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger) {
     std::shared_ptr<Inner> inner(new Inner());
@@ -162,15 +118,16 @@ std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger) {
     return inner;
 }
 
-void Inner::StartFromLocalFile(const Edition& edition, const Config& config, runtime::RuntimeConfig rc) {
-    local_ = edition.MakeLocalFile(config, rc, dispatcher_->Sink(), logger_);
+void Inner::StartFromLocalFile(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+                               runtime::RuntimeConfig rc) {
+    local_ = edition.MakeLocalFile(config, product, rc, dispatcher_->Sink(), logger_);
     telemetry_ = local_->telemetry();
     local_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
     local_->Start();
 }
 
-void Inner::StartFromSharedStore(const Edition& edition, const Config& config, runtime::RuntimeConfig rc) {
-    local_ = edition.MakeSharedStore(config, std::move(rc), logger_);
+void Inner::StartFromSharedStore(const Edition& edition, const ProductConfig& product, runtime::RuntimeConfig rc) {
+    local_ = edition.MakeSharedStore(product, std::move(rc), logger_);
     telemetry_ = local_->telemetry();
     local_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
     local_->Start();

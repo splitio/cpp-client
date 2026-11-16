@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        split::Config config;
+        split::client_side::Config config;
         config.streaming_enabled = false;
         // Never print messages that could contain request details or credentials.
         config.logger = [](split::LogLevel, const std::string&) {};

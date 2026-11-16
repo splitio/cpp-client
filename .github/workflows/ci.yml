@@ -108,9 +108,9 @@ jobs:
         run: ctest --test-dir build -R "^split_openfeature_tests$" --output-on-failure --no-tests=error
 
   # Installs a Release build into a prefix outside the checkout and builds examples/offline against
-  # it with find_package(split-sdk CONFIG REQUIRED) alone (the split_package test). The openfeature
+  # it with find_package(split-server-side CONFIG REQUIRED) alone (the split_package test, which also installs each product on its own). The openfeature
   # rows install the provider against an installed Abseil and also build and run the OpenFeature
-  # sample through find_package(split-sdk CONFIG REQUIRED COMPONENTS openfeature).
+  # sample through find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature).
   package:
     name: package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}

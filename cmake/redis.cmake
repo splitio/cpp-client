@@ -1,4 +1,4 @@
-# hiredis: the Redis consumer mode. An installed copy is used when found; otherwise the pinned
+# hiredis: the Redis consumer mode of the server-side product (not built without it). An installed copy is used when found; otherwise the pinned
 # release is downloaded and built as a static library. hiredis_ssl (with OpenSSL) adds TLS.
 
 option(SPLIT_REDIS "Build the Redis consumer mode (hiredis)" ON)
@@ -6,7 +6,7 @@ set(SPLIT_REDIS_TLS "AUTO" CACHE STRING "Redis TLS through hiredis_ssl and OpenS
 
 set(SPLIT_HIREDIS_TARGET "")
 set(SPLIT_HIREDIS_SSL_TARGET "")
-if(NOT SPLIT_REDIS)
+if(NOT SPLIT_REDIS OR NOT SPLIT_SERVER_SIDE)
     return()
 endif()
 
@@ -23,13 +23,13 @@ find_package(hiredis CONFIG QUIET)
 if(TARGET hiredis::hiredis)
     set(SPLIT_HIREDIS_TARGET hiredis::hiredis)
     message(STATUS "split: hiredis ${hiredis_VERSION} (installed)")
-    string(APPEND SPLIT_PACKAGE_DEPENDENCIES "find_dependency(hiredis CONFIG)\n")
+    string(APPEND SPLIT_SERVER_PACKAGE_DEPENDENCIES "find_dependency(hiredis CONFIG)\n")
     split_system_notice(hiredis "${hiredis_VERSION}, installed copy")
     if(_split_want_tls)
         find_package(hiredis_ssl CONFIG QUIET)
         if(TARGET hiredis::hiredis_ssl)
             set(SPLIT_HIREDIS_SSL_TARGET hiredis::hiredis_ssl)
-            string(APPEND SPLIT_PACKAGE_DEPENDENCIES "find_dependency(hiredis_ssl CONFIG)\n")
+            string(APPEND SPLIT_SERVER_PACKAGE_DEPENDENCIES "find_dependency(hiredis_ssl CONFIG)\n")
         endif()
     endif()
 else()
@@ -44,7 +44,7 @@ else()
         message(STATUS "split: hiredis ${SPLIT_HIREDIS_LIBRARY} (installed)")
         split_system_notice(hiredis "installed copy")
         # The package config recreates the imported target from the same library file.
-        string(APPEND SPLIT_PACKAGE_DEPENDENCIES
+        string(APPEND SPLIT_SERVER_PACKAGE_DEPENDENCIES
             "if(NOT TARGET split_hiredis)\n"
             "    add_library(split_hiredis UNKNOWN IMPORTED)\n"
             "    set_target_properties(split_hiredis PROPERTIES IMPORTED_LOCATION \"${SPLIT_HIREDIS_LIBRARY}\")\n"
@@ -57,7 +57,7 @@ else()
                     IMPORTED_LOCATION "${SPLIT_HIREDIS_SSL_LIBRARY}"
                     INTERFACE_LINK_LIBRARIES "OpenSSL::SSL;OpenSSL::Crypto")
                 set(SPLIT_HIREDIS_SSL_TARGET split_hiredis_ssl)
-                string(APPEND SPLIT_PACKAGE_DEPENDENCIES
+                string(APPEND SPLIT_SERVER_PACKAGE_DEPENDENCIES
                     "find_dependency(OpenSSL)\n"
                     "if(NOT TARGET split_hiredis_ssl)\n"
                     "    add_library(split_hiredis_ssl UNKNOWN IMPORTED)\n"
@@ -103,7 +103,7 @@ else()
             target_link_libraries(hiredis_ssl INTERFACE OpenSSL::SSL OpenSSL::Crypto)
             set(SPLIT_HIREDIS_SSL_TARGET hiredis_ssl)
             list(APPEND SPLIT_BUNDLED_TARGETS hiredis_ssl)
-            string(APPEND SPLIT_PACKAGE_DEPENDENCIES "find_dependency(OpenSSL)\n")
+            string(APPEND SPLIT_SERVER_PACKAGE_DEPENDENCIES "find_dependency(OpenSSL)\n")
         endif()
         message(STATUS "split: hiredis 1.5.0 (fetched)")
         split_bundled_notice(hiredis 1.5.0 ${hiredis_SOURCE_DIR}/COPYING)

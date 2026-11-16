@@ -1,7 +1,8 @@
-# Installs the built SDK into PREFIX, then configures, builds and runs examples/offline against it
-# with find_package alone. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
-# and optionally -DCONFIG, -DGENERATOR, -DOPENFEATURE=ON and -DEXTRA_PREFIX_PATH (where the
-# consumer finds dependencies such as Abseil).
+# Installs the built SDK and consumes it with find_package alone, three ways: everything at once, and
+# each product on its own (the commons plus that product, as a release archive carries it), which must
+# not contain the other product. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
+# and optionally -DCONFIG, -DGENERATOR, -DOPENFEATURE=ON, -DPRODUCTS=server_side,client_side and
+# -DEXTRA_PREFIX_PATH (where the consumer finds dependencies such as Abseil).
 
 foreach(var BUILD_DIR PREFIX SAMPLE_DIR WORK_DIR)
     if(NOT ${var})
@@ -10,6 +11,13 @@ foreach(var BUILD_DIR PREFIX SAMPLE_DIR WORK_DIR)
 endforeach()
 if(NOT CONFIG)
     set(CONFIG Release)
+endif()
+if(NOT PRODUCTS)
+    set(PRODUCTS "server_side,client_side")
+endif()
+string(REPLACE "," ";" PRODUCTS "${PRODUCTS}")
+if(NOT OPENFEATURE)
+    set(OPENFEATURE OFF)
 endif()
 
 function(split_run)
@@ -21,46 +29,101 @@ function(split_run)
 endfunction()
 
 string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef run_id)
-set(PREFIX "${PREFIX}/split-package-${run_id}")
-set(WORK_DIR "${WORK_DIR}/split-package-${run_id}")
-if(EXISTS "${PREFIX}" OR EXISTS "${WORK_DIR}")
+set(ROOT_PREFIX "${PREFIX}/split-package-${run_id}")
+set(ROOT_WORK "${WORK_DIR}/split-package-${run_id}")
+if(EXISTS "${ROOT_PREFIX}" OR EXISTS "${ROOT_WORK}")
     message(FATAL_ERROR "package-test: generated test directories already exist")
 endif()
-file(MAKE_DIRECTORY "${PREFIX}" "${WORK_DIR}")
-split_run(${CMAKE_COMMAND} --install ${BUILD_DIR} --prefix ${PREFIX} --config ${CONFIG})
+file(MAKE_DIRECTORY "${ROOT_PREFIX}" "${ROOT_WORK}")
 
-# The installed layout: headers, the package config, and a non-empty licence directory for every
-# bundled dependency (NOTICES, comma-separated) listed in THIRD-PARTY.txt.
-function(split_expect path)
-    if(NOT EXISTS ${PREFIX}/${path})
-        message(FATAL_ERROR "package-test: ${path} is not installed")
+get_filename_component(sample_parent "${SAMPLE_DIR}" DIRECTORY)
+set(sample_server_side "${SAMPLE_DIR}")
+set(sample_client_side "${sample_parent}/device")
+
+function(split_expect prefix path)
+    if(NOT EXISTS ${prefix}/${path})
+        message(FATAL_ERROR "package-test: ${path} is not installed in ${prefix}")
     endif()
 endfunction()
-file(GLOB config_files ${PREFIX}/lib*/cmake/split-sdk/split-sdk-config.cmake)
-if(NOT config_files)
-    message(FATAL_ERROR "package-test: split-sdk-config.cmake is not installed")
+
+function(split_expect_absent prefix path)
+    if(EXISTS ${prefix}/${path})
+        message(FATAL_ERROR "package-test: ${path} is installed in ${prefix} but belongs to another product")
+    endif()
+endfunction()
+
+# Installs the listed components (all of them when none is listed) into a fresh prefix.
+function(split_install prefix)
+    file(MAKE_DIRECTORY "${prefix}")
+    if(NOT ARGN)
+        split_run(${CMAKE_COMMAND} --install ${BUILD_DIR} --prefix ${prefix} --config ${CONFIG})
+    endif()
+    foreach(component IN LISTS ARGN)
+        split_run(${CMAKE_COMMAND} --install ${BUILD_DIR} --prefix ${prefix} --config ${CONFIG}
+            --component ${component})
+    endforeach()
+endfunction()
+
+# Configures, builds (and for the offline sample runs) the sample of `product` against `prefix`.
+function(split_consume prefix work product)
+    set(generator_args "")
+    if(GENERATOR)
+        set(generator_args -G ${GENERATOR})
+    endif()
+    # Passed through the environment: a list does not survive as one command-line argument.
+    set(prefix_path ${prefix} ${EXTRA_PREFIX_PATH})
+    if(NOT CMAKE_HOST_WIN32)
+        string(REPLACE ";" ":" prefix_path "${prefix_path}")
+    endif()
+    set(ENV{CMAKE_PREFIX_PATH} "${prefix_path}")
+    split_run(${CMAKE_COMMAND} -S ${sample_${product}} -B ${work} ${generator_args}
+        -DCMAKE_BUILD_TYPE=${CONFIG}
+        -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
+    split_run(${CMAKE_COMMAND} --build ${work} --config ${CONFIG})
+    # The networked device sample is only compiled: it needs an approved client-side credential and writes
+    # impressions. The offline server sample runs.
+    if(product STREQUAL "server_side")
+        split_run(${CMAKE_CTEST_COMMAND} --test-dir ${work} -C ${CONFIG} --output-on-failure)
+    endif()
+endfunction()
+
+# 1. Everything installed at once: the layout, the licence, the notices, and a consumer of each product.
+set(all_prefix "${ROOT_PREFIX}/all")
+split_install(${all_prefix})
+file(GLOB commons_config ${all_prefix}/lib*/cmake/split-commons/split-commons-config.cmake)
+if(NOT commons_config)
+    message(FATAL_ERROR "package-test: split-commons-config.cmake is not installed")
 endif()
-split_expect(include/split/factory.hpp)
+split_expect(${all_prefix} include/split/factory.hpp)
+foreach(product IN LISTS PRODUCTS)
+    string(REPLACE "_" "-" package "split-${product}")
+    file(GLOB product_config ${all_prefix}/lib*/cmake/${package}/${package}-config.cmake)
+    if(NOT product_config)
+        message(FATAL_ERROR "package-test: ${package}-config.cmake is not installed")
+    endif()
+    split_expect(${all_prefix} include/split/${product}.hpp)
+endforeach()
 if(PROJECT_LICENSE)
-    split_expect(${PROJECT_LICENSE})
-    file(SHA256 "${PREFIX}/${PROJECT_LICENSE}" installed_license_hash)
+    split_expect(${all_prefix} ${PROJECT_LICENSE})
+    file(SHA256 "${all_prefix}/${PROJECT_LICENSE}" installed_license_hash)
     file(SHA256 "${PROJECT_LICENSE_SOURCE}" source_license_hash)
     if(NOT installed_license_hash STREQUAL source_license_hash)
         message(FATAL_ERROR "package-test: the installed project licence differs from LICENSE")
     endif()
 endif()
 if(OPENFEATURE)
-    split_expect(include/split/openfeature.hpp)
-    split_expect(include/openfeature/provider.h)
-elseif(EXISTS ${PREFIX}/include/split/openfeature.hpp)
+    split_expect(${all_prefix} include/split/openfeature.hpp)
+    split_expect(${all_prefix} include/openfeature/provider.h)
+elseif(EXISTS ${all_prefix}/include/split/openfeature.hpp)
     message(FATAL_ERROR "package-test: openfeature.hpp is installed without the provider")
 endif()
+# A non-empty licence directory for every bundled dependency (NOTICES, comma-separated) listed in THIRD-PARTY.txt.
 if(NOTICE_DIR)
-    split_expect(${NOTICE_DIR}/THIRD-PARTY.txt)
-    file(READ ${PREFIX}/${NOTICE_DIR}/THIRD-PARTY.txt listing)
+    split_expect(${all_prefix} ${NOTICE_DIR}/THIRD-PARTY.txt)
+    file(READ ${all_prefix}/${NOTICE_DIR}/THIRD-PARTY.txt listing)
     string(REPLACE "," ";" notices "${NOTICES}")
     foreach(name IN LISTS notices)
-        file(GLOB licence_files ${PREFIX}/${NOTICE_DIR}/${name}/*)
+        file(GLOB licence_files ${all_prefix}/${NOTICE_DIR}/${name}/*)
         if(NOT licence_files)
             message(FATAL_ERROR "package-test: no licence files installed for ${name}")
         endif()
@@ -75,32 +138,33 @@ if(NOTICE_DIR)
         endif()
     endforeach()
 endif()
+foreach(product IN LISTS PRODUCTS)
+    split_consume(${all_prefix} ${ROOT_WORK}/all-${product} ${product})
+endforeach()
 
-set(generator_args "")
-if(GENERATOR)
-    set(generator_args -G ${GENERATOR})
+# 2. One product on its own: the commons and that product (and the provider), as a release archive carries
+# them. The other product must be absent, and the product's sample builds against it.
+set(components_extra "")
+if(OPENFEATURE)
+    list(APPEND components_extra openfeature)
 endif()
-if(NOT OPENFEATURE)
-    set(OPENFEATURE OFF)
-endif()
-# Passed through the environment: a list does not survive as one command-line argument.
-set(prefix_path ${PREFIX} ${EXTRA_PREFIX_PATH})
-if(NOT CMAKE_HOST_WIN32)
-    string(REPLACE ";" ":" prefix_path "${prefix_path}")
-endif()
-set(ENV{CMAKE_PREFIX_PATH} "${prefix_path}")
-split_run(${CMAKE_COMMAND} -S ${SAMPLE_DIR} -B ${WORK_DIR} ${generator_args}
-    -DCMAKE_BUILD_TYPE=${CONFIG}
-    -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
-split_run(${CMAKE_COMMAND} --build ${WORK_DIR} --config ${CONFIG})
-split_run(${CMAKE_CTEST_COMMAND} --test-dir ${WORK_DIR} -C ${CONFIG} --output-on-failure)
-
-# Compile the native networked device consumer against the same installed package.
-# Never run it here: it needs an approved client-side credential and writes impressions.
-get_filename_component(sample_parent "${SAMPLE_DIR}" DIRECTORY)
-split_run(${CMAKE_COMMAND} -S "${sample_parent}/device" -B "${WORK_DIR}/device" ${generator_args}
-    -DCMAKE_BUILD_TYPE=${CONFIG} -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
-split_run(${CMAKE_COMMAND} --build "${WORK_DIR}/device" --config ${CONFIG})
+foreach(product IN LISTS PRODUCTS)
+    set(prefix "${ROOT_PREFIX}/only-${product}")
+    split_install(${prefix} commons ${product} ${components_extra})
+    split_expect(${prefix} include/split/${product}.hpp)
+    foreach(other IN LISTS PRODUCTS)
+        if(NOT other STREQUAL product)
+            string(REPLACE "_" "-" other_package "split-${other}")
+            split_expect_absent(${prefix} include/split/${other}.hpp)
+            split_expect_absent(${prefix} include/split/${other})
+            file(GLOB other_config ${prefix}/lib*/cmake/${other_package})
+            if(other_config)
+                message(FATAL_ERROR "package-test: ${other_package} is installed in the ${product} package")
+            endif()
+        endif()
+    endforeach()
+    split_consume(${prefix} ${ROOT_WORK}/only-${product} ${product})
+endforeach()
 
 # These unique directories were created by this run; never erase the configured parent paths.
-file(REMOVE_RECURSE "${PREFIX}" "${WORK_DIR}")
+file(REMOVE_RECURSE "${ROOT_PREFIX}" "${ROOT_WORK}")

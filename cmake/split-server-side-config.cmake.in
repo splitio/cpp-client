@@ -1,0 +1,15 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+
+# The shared library this product was built against.
+find_dependency(split-commons @SPLIT_COMMONS_VERSION@ CONFIG)
+
+# A static library brings its private dependencies into the consumer's link; a shared one does not.
+if(NOT @SPLIT_SDK_SHARED@)
+@SPLIT_SERVER_PACKAGE_DEPENDENCIES@
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/split-server-side-targets.cmake")
+
+check_required_components(split-server-side)

@@ -6,10 +6,9 @@ project(split-offline-sample LANGUAGES CXX)
 
 option(SPLIT_SAMPLE_OPENFEATURE "Also build the OpenFeature sample (needs the openfeature component)" OFF)
 
+find_package(split-server-side CONFIG REQUIRED)
 if(SPLIT_SAMPLE_OPENFEATURE)
-    find_package(split-sdk CONFIG REQUIRED COMPONENTS openfeature server_side)
-else()
-    find_package(split-sdk CONFIG REQUIRED COMPONENTS server_side)
+    find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature)
 endif()
 
 enable_testing()

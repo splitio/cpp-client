@@ -16,8 +16,26 @@
 
 namespace split {
 
-// Factory configuration. Defaults follow the Python SDK's `client/config.py`. Build one with
-// `Config{}` and change the fields you need.
+// Factory configuration. Build one with `Config{}` and change the fields you need.
+//
+// Defaults. The field names and the server-side defaults come from the Python SDK's `client/config.py`; the
+// client-side defaults (60 s polling, `ready_timeout`, a client_side::SplitFactory's key handling) follow the
+// Dart SDK. Where this SDK deliberately differs from Dart or Java, the field's comment says so:
+//   - polling: a server_side::SplitFactory defaults to 30 s, as the Python SDK does; Dart and Java use 60 s
+//     (a client_side::SplitFactory uses 60 s);
+//   - events_push_rate (10 s) and events_queue_size (10,000) are tuned for short device sessions; Dart pushes
+//     every 60 s;
+//   - connection_timeout (5 s) is shorter than Java's 15 s and there is one timeout, not separate connect and
+//     read timeouts;
+//   - durations are std::chrono::milliseconds, where Dart takes whole seconds.
+// docs/client-side-parity.md lists every difference.
+//
+// Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
+// the library is static unless BUILD_SHARED_LIBS is set. A field may be added in a minor release (it comes with a
+// default, so existing code keeps its behavior) but never removed or reordered within a major version. Adding a
+// field changes the size and layout of the struct, so a shared build of the library is only compatible with code
+// compiled against the same version of these headers; nothing is exported with a stable ABI, and the headers
+// carry no export annotations. Rebuild what links a shared build when the library's version changes.
 
 // How much of the impression stream is sent to Harness. kOptimized skips repeats of the same
 // key, flag and treatment within the current hour and sends their counts. kDebug sends every

@@ -23,3 +23,5 @@ class splitcommonsTestConan(ConanFile):
     def test(self):
         if can_run(self):
             self.run(os.path.join(self.cpp.build.bindir, "consumer"), env="conanrun")
+            if self.dependencies["split-commons"].options.openfeature:
+                self.run(os.path.join(self.cpp.build.bindir, "consumer_openfeature"), env="conanrun")

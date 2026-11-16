@@ -148,7 +148,7 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 
 ### OpenFeature
 
-Built with `-DSPLIT_OPENFEATURE=ON`. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
+Optional, and off by default. Get it with `-DSPLIT_OPENFEATURE=ON` (CMake, needs an installed Abseil to be installable), the Conan option `-o 'split-commons/*:openfeature=True'`, the vcpkg feature `split-commons[openfeature]`, or the release archive made with `--with-openfeature` (see [`packaging/`](packaging)). The OpenFeature C++ SDK itself has no package; the provider bundles its pinned release. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
 
 ```cpp
 #include <split/openfeature.hpp>

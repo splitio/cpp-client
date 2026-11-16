@@ -89,6 +89,6 @@ class SplitServerSideConan(ConanFile):
         self.cpp_info.set_property("cmake_file_name", "split-server-side")
         self.cpp_info.set_property("cmake_target_name", "split::server_side")
         self.cpp_info.libs = ["split_server_side"]
-        self.cpp_info.requires = ["split-commons::split-commons", "hiredis::hiredis"]
+        self.cpp_info.requires = ["split-commons::commons", "hiredis::hiredis"]
         if self.settings.os in ("Linux", "FreeBSD"):
             self.cpp_info.system_libs = ["pthread"]

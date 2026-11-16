@@ -33,6 +33,12 @@ namespace split {
 //     error, so the field types are the same for every period.
 // docs/client-side-parity.md lists every difference.
 //
+// One struct for both flavors, as the Dart SDK has one SplitClientConfig for both (the flavor is the factory
+// you construct, not a field). An option that belongs to the other flavor is not a compile error: a
+// server_side::SplitFactory ignores the device options (device_cache, and the key and IP settings noted
+// below), and a client_side::SplitFactory refuses the server-only ones (redis, storage_wrapper, the localhost
+// key), logging the reason and returning a factory that does nothing, as for any invalid configuration.
+//
 // Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
 // the library is static unless BUILD_SHARED_LIBS is set. A field may be added in a minor release (it comes with a
 // default, so existing code keeps its behavior) but never removed or reordered within a major version. Adding a

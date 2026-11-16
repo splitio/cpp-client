@@ -119,7 +119,7 @@ struct Parent {
                                                                      StandaloneConfig(server.Url()))) {
         factory->BlockUntilReady(5s);
         client = std::make_unique<split::SplitClient>(factory->client());
-        manager = std::make_unique<split::SplitManager>(factory->Manager());
+        manager = std::make_unique<split::SplitManager>(factory->manager());
     }
 
     split_test::MockServer server;

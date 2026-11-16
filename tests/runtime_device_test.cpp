@@ -340,7 +340,7 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
     auto created = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", config);
     CHECK(created.ok() && !created.error);
     created.value->BlockUntilReady(10s);
-    CHECK(created.value->DeviceKey() == std::optional<std::string>("dev-1"));
+    CHECK(created.value->device_key() == std::optional<std::string>("dev-1"));
     CHECK_EQ(LegacyClient(*created.value).GetTreatment("dev-1", "seg"), "on");
     created.value->Destroy();
 
@@ -395,7 +395,7 @@ SPLIT_TEST(device_factory_syncs_memberships_and_enforces_its_key) {
         backend.fail = false;
         factory.BlockUntilReady(10s);
         CHECK(factory.IsReady());
-        CHECK(factory.DeviceKey() == std::optional<std::string>(key));
+        CHECK(factory.device_key() == std::optional<std::string>(key));
         CHECK(WaitUntil([&] { return factory.status().mode == split::SyncMode::kPolling; }));
         auto client = LegacyClient(factory);
         CHECK_EQ(client.GetTreatment(key, "seg"), "on");

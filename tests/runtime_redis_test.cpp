@@ -149,7 +149,7 @@ void RoundTrip(const split::RedisConfig& redis) {
         CHECK_EQ(client.GetTreatment("k2", "rf1"), "off");
         CHECK((client.GetTreatmentsByFlagSet("k1", "s1") == split::Treatments{{"rf1", "on"}}));
         CHECK(client.Track("k1", "user", "click", 1.0));
-        const auto names = factory.Manager().SplitNames();
+        const auto names = factory.manager().SplitNames();
         CHECK(std::find(names.begin(), names.end(), "rf1") != names.end());
         factory.Destroy();
     }

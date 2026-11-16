@@ -318,7 +318,7 @@ SPLIT_TEST(openfeature_device_provider_evaluates_the_configured_target) {
     split_test::MockServer server(MakeDeviceBackend);
     DeviceImpressions impressions;
     auto f = DeviceFactory(server, impressions);
-    CHECK(f.DeviceKey() == std::optional<std::string>(kDevice));
+    CHECK(f.device_key() == std::optional<std::string>(kDevice));
     auto& api = openfeature::OpenFeatureAPI::GetInstance();
     api.SetProviderAndWait("device", std::make_shared<split::SplitProvider>(f));
     auto client = api.GetClient("device");

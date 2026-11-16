@@ -114,9 +114,9 @@ void SplitManager::BlockUntilReady(std::chrono::milliseconds timeout) const { in
 
 SplitClient Factory::client() const { return SplitClient(inner_); }
 
-SplitManager Factory::Manager() const { return SplitManager(inner_); }
+SplitManager Factory::manager() const { return SplitManager(inner_); }
 
-std::optional<std::string> Factory::DeviceKey() const { return inner_->device_key(); }
+std::optional<std::string> Factory::device_key() const { return inner_->device_key(); }
 
 void Factory::SetUserConsent(UserConsent consent) const { inner_->SetUserConsent(consent); }
 

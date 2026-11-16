@@ -148,7 +148,7 @@ static_assert(!std::is_constructible_v<split::Factory, std::string>, "Factory is
 
 SPLIT_TEST(server_side_factory_has_no_device_key_and_shares_the_factory_interface) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
-    CHECK(!factory.DeviceKey());
+    CHECK(!factory.device_key());
     const split::Factory& base = factory;
     CHECK(base.IsReady());
     CHECK(!base.IsDestroyed());
@@ -427,8 +427,8 @@ SPLIT_TEST(sdk_destroyed_factory_returns_control) {
     CHECK(client.GetTreatmentDetails("user-1", "f1").error == split::EvaluationError::kNotReady);
     for (const auto& [_, t] : client.GetTreatments("user-1", {"f1"})) CHECK_EQ(t, "control");
     CHECK(!client.Track("user-1", "user", "checkout"));
-    CHECK(factory.Manager().SplitNames().empty());
-    CHECK(!factory.Manager().Split("f1"));
+    CHECK(factory.manager().SplitNames().empty());
+    CHECK(!factory.manager().Split("f1"));
 }
 
 SPLIT_TEST(sdk_fallback_treatment_replaces_control) {
@@ -603,7 +603,7 @@ SPLIT_TEST(sdk_localhost_refresh_fires_sdk_update_with_the_changed_flags) {
 
 SPLIT_TEST(sdk_manager_exposes_split_views) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
-    auto manager = factory.Manager();
+    auto manager = factory.manager();
     CHECK((manager.SplitNames() == std::vector<std::string>{"f1", "f2"}));
     CHECK_EQ(manager.Splits().size(), 2u);
     const auto view = manager.Split("f1");
@@ -763,7 +763,7 @@ SPLIT_TEST(sdk_standalone_syncs_evaluates_and_flushes_on_destroy) {
         CHECK((client.GetTreatmentsByFlagSet("user-1", "s1") == split::Treatments{{"f1", "on"}}));
         CHECK(client.Track("user-1", "user", "checkout", 2.0));
         CHECK(client.Track("user-1", "nope", "checkout"));
-        CHECK((factory.Manager().SplitNames() == std::vector<std::string>{"f1"}));
+        CHECK((factory.manager().SplitNames() == std::vector<std::string>{"f1"}));
         factory.Destroy();
     }
     const auto impressions = server.Requests("/api/testImpressions/bulk");

@@ -235,16 +235,21 @@ private:
 //
 // Create one with server_side::SplitFactory or client_side::SplitFactory. Code that does not care
 // which flavor it has, such as the OpenFeature provider, takes a Factory.
+//
+// Names. The Dart SDK names everything in lowerCamelCase (client(), manager(), isReady); in C++ the same
+// split is by what the member is: a handle or value the factory just hands back is a snake_case noun
+// (client(), manager(), status(), user_consent(), device_key()), and anything that does work or answers a
+// question is PascalCase (WaitUntilReady(), IsReady(), IsDestroyed(), Destroy()).
 class Factory {
 public:
     // The evaluation and tracking handle.
     SplitClient client() const;
     // Read-only view of the stored flags.
-    SplitManager Manager() const;
+    SplitManager manager() const;
 
     // Matching key a client_side::SplitFactory was created with; nullopt for a server-side factory.
     // To change identity, destroy this factory and create a new one.
-    std::optional<std::string> DeviceKey() const;
+    std::optional<std::string> device_key() const;
 
     // Grants, declines or defers sending impressions and events; see UserConsent. Applies to
     // standalone and device mode; localhost and consumer modes log a warning and ignore it. Once

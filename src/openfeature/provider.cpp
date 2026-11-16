@@ -252,7 +252,7 @@ Reason SuccessReason(const TreatmentDetails& details) {
 SplitProvider::SplitProvider(Factory factory, std::chrono::milliseconds ready_timeout)
     : factory_(std::move(factory)),
       client_(factory_.client()),
-      device_key_(factory_.DeviceKey()),
+      device_key_(factory_.device_key()),
       ready_timeout_(ready_timeout) {}
 
 openfeature::Metadata SplitProvider::GetMetadata() const { return openfeature::Metadata{"Split"}; }

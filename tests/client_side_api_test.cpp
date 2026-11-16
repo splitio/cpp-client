@@ -161,8 +161,8 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(!client.Flush(10ms));
     client.On(split::SdkEvent::kSdkReady, [](split::SdkEvent, const split::EventMetadata*) {});
     CHECK_EQ(client_factory.client("other").GetTreatment("vip"), "control");
-    CHECK(client_factory.Manager().SplitNames().empty());
-    CHECK(!client_factory.Manager().Split("vip"));
+    CHECK(client_factory.manager().SplitNames().empty());
+    CHECK(!client_factory.manager().Split("vip"));
     bool threw = false;
     try {
         client_factory.BlockUntilReady(10ms);

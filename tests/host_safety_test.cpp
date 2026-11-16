@@ -214,7 +214,7 @@ SPLIT_TEST(host_large_flag_lists_are_handled) {
 SPLIT_TEST(host_every_method_is_safe_after_destroy) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     auto client = factory.client();
-    auto manager = factory.Manager();
+    auto manager = factory.manager();
     factory.Destroy();
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("user-1", "f1"); });
@@ -364,7 +364,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     DeviceService service;
     auto factory = ReadyFactory(service);
     auto client = factory.client();
-    auto manager = factory.Manager();
+    auto manager = factory.manager();
     factory.Destroy();
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("f1"); });
@@ -387,7 +387,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { factory.user_consent(); });
     thrown += Throws([&] { factory.IsReady(); });
     thrown += Throws([&] { factory.status(); });
-    thrown += Throws([&] { factory.DeviceKey(); });
+    thrown += Throws([&] { factory.device_key(); });
     thrown += Throws([&] { factory.client("other"); });
     thrown += Throws([&] { manager.SplitNames(); });
     thrown += Throws([&] { manager.Splits(); });

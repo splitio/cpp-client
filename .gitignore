@@ -15,3 +15,6 @@ __pycache__/
 
 # A checkout or link of the shared conformance suite (cmake/conformance.cmake)
 /conformance-suite
+
+# Conan test_package output
+CMakeUserPresets.json

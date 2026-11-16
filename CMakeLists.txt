@@ -102,8 +102,9 @@ include(cmake/redis.cmake)
 #   split_sdk           both of the above, for programs and tools that want everything.
 #
 # A program that links one product does not carry the other's code. Both can be linked into one program.
+# With both off only split_commons is built: what the commons package of a package manager installs.
 if(NOT SPLIT_SERVER_SIDE AND NOT SPLIT_CLIENT_SIDE)
-    message(FATAL_ERROR "split: turn on SPLIT_SERVER_SIDE, SPLIT_CLIENT_SIDE or both")
+    message(STATUS "split: no product selected, building split_commons only")
 endif()
 if(SPLIT_BUILD_TESTS AND NOT (SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE))
     message(STATUS "split: the tests exercise both products, so they are not built when one is off")
@@ -336,6 +337,8 @@ add_executable(split_conformance conformance/runner.cpp conformance/evaluation.c
 target_include_directories(split_conformance PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(split_conformance PRIVATE split_sdk)
 split_configure_target(split_conformance)
+add_test(NAME split_packaging_versions COMMAND ${CMAKE_COMMAND}
+    -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-packaging-versions.cmake)
 endif()  # SPLIT_BUILD_TESTS
 
 include(cmake/openfeature.cmake)

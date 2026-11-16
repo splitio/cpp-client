@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.24)
+project(server_side_test_package LANGUAGES CXX)
+find_package(split-server-side CONFIG REQUIRED)
+add_executable(consumer consumer.cpp)
+target_compile_features(consumer PRIVATE cxx_std_17)
+target_link_libraries(consumer PRIVATE split::server_side)

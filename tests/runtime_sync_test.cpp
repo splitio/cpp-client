@@ -8,12 +8,11 @@
 #include <vector>
 
 #include "check.hpp"
-#include "server_side/segment_definitions.hpp"
-#include "server_side/segment_definitions.hpp"
-#include "server_config.hpp"
 #include "core/evaluator.hpp"
 #include "mock_server.hpp"
 #include "runtime/sync.hpp"
+#include "server_config.hpp"
+#include "server_side/segment_definitions.hpp"
 
 using namespace split::runtime;
 using split::core::Json;

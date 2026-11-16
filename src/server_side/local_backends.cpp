@@ -98,8 +98,7 @@ private:
 
 std::unique_ptr<LocalBackend> MakeLocalFileBackend(LocalhostConfig config, EventSink sink, Logger logger,
                                                    core::ImpressionsMode impressions_mode) {
-    return std::make_unique<LocalFileBackend>(std::move(config), std::move(sink), std::move(logger),
-                                              impressions_mode);
+    return std::make_unique<LocalFileBackend>(std::move(config), std::move(sink), std::move(logger), impressions_mode);
 }
 
 std::unique_ptr<LocalBackend> MakeSharedStoreBackend(RuntimeConfig config, std::shared_ptr<ConsumerBackend> backend,

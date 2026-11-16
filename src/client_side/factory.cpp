@@ -117,7 +117,8 @@ void SplitClient::Destroy() const {
 }
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Key& key, const Config& config)
-    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, key.matching_key, key.bucketing_key)), first_key_(key) {}
+    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, key.matching_key, key.bucketing_key)),
+      first_key_(key) {}
 
 CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, const Key& key, const Config& config) {
     return detail::TryCreate<SplitFactory>([&] { return SplitFactory(sdk_key, key, config); });

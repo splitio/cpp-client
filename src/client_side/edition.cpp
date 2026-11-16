@@ -33,7 +33,8 @@ public:
 
     std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const Config&, const runtime::RuntimeConfig&,
                                                          runtime::EventSink, const runtime::Logger&) const override {
-        throw SdkError(SdkError::Kind::kStart, "factory instantiation: a client-side factory cannot use the localhost key");
+        throw SdkError(SdkError::Kind::kStart,
+                       "factory instantiation: a client-side factory cannot use the localhost key");
     }
 
     std::unique_ptr<runtime::LocalBackend> MakeSharedStore(const Config&, runtime::RuntimeConfig,

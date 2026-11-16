@@ -8,10 +8,10 @@
 #include "runtime/fork.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/inner.hpp"
-#include "split/version.hpp"
 #include "server_side/configs_core.hpp"
-#include "server_side/flavor.hpp"
 #include "server_side/configs_runtime.hpp"
+#include "server_side/flavor.hpp"
+#include "split/version.hpp"
 
 namespace split {
 namespace detail {

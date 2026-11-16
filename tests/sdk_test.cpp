@@ -13,11 +13,11 @@
 #include <vector>
 
 #include "check.hpp"
-#include "server_config.hpp"
 #include "core/json.hpp"
 #include "runtime/http.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
+#include "server_config.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
 #include "split/split.hpp"
@@ -216,7 +216,8 @@ SPLIT_TEST(sdk_flag_filter_by_sets_keeps_the_sets_and_is_optional_in_config) {
     // The service sees the same normalized sets as when the filter was a plain list; a missing filter sends none.
     split::Config config;
     split::core::Logs logs;
-    CHECK(split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs).runtime.flag_sets_filter.empty());
+    CHECK(split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs)
+              .runtime.flag_sets_filter.empty());
     config.flag_filter = split::FlagFilter::BySets({"B", "a", "not valid!"});
     const auto sanitized = split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", logs);
     CHECK((sanitized.runtime.flag_sets_filter == std::vector<std::string>{"a", "b"}));
@@ -225,7 +226,8 @@ SPLIT_TEST(sdk_flag_filter_by_sets_keeps_the_sets_and_is_optional_in_config) {
 
     // Consumer modes discard the filter with a warning.
     split::core::Logs consumer_logs;
-    const auto consumer = split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", consumer_logs, true);
+    const auto consumer =
+        split::detail::Sanitize(split::detail::ServerSideEdition(), config, "key", consumer_logs, true);
     CHECK(consumer.runtime.flag_sets_filter.empty());
     CHECK(!consumer_logs.empty());
 }
@@ -239,7 +241,8 @@ SPLIT_TEST(sdk_client_side_flavor_ignores_ip_addresses_enabled_and_machine_ident
     config.machine_ip = "10.0.0.1";
     split::core::Logs logs;
 
-    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), config, "key", logs, false, std::string("device-1"));
+    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), config, "key", logs, false,
+                                                std::string("device-1"));
     CHECK(!device.runtime.ip_addresses_enabled);
     CHECK(!device.runtime.machine_name && !device.runtime.machine_ip);
     const auto metadata = split::runtime::SdkMetadata::FromConfig(device.runtime);
@@ -257,14 +260,16 @@ SPLIT_TEST(sdk_polling_default_is_60s_on_both_flavors_and_an_explicit_value_wins
     const split::Config unset;
     auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), unset, "key", logs);
     CHECK(server.runtime.features_refresh_rate == 60s && server.runtime.segments_refresh_rate == 60s);
-    auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), unset, "key", logs, false, std::string("device-1"));
+    auto device =
+        split::detail::Sanitize(split::detail::ClientSideEdition(), unset, "key", logs, false, std::string("device-1"));
     CHECK(device.runtime.features_refresh_rate == 60s && device.runtime.segments_refresh_rate == 60s);
 
     // 30 s is a legitimate explicit choice on a device; it must not be mistaken for "unset".
     split::Config explicit_rates;
     explicit_rates.features_refresh_rate = 30s;
     explicit_rates.segments_refresh_rate = 45s;
-    device = split::detail::Sanitize(split::detail::ClientSideEdition(), explicit_rates, "key", logs, false, std::string("device-1"));
+    device = split::detail::Sanitize(split::detail::ClientSideEdition(), explicit_rates, "key", logs, false,
+                                     std::string("device-1"));
     CHECK(device.runtime.features_refresh_rate == 30s && device.runtime.segments_refresh_rate == 45s);
 }
 
@@ -274,12 +279,14 @@ SPLIT_TEST(sdk_impressions_minimum_applies_to_the_server_side_flavor_only) {
     split::core::Logs logs;
     const auto server = split::detail::Sanitize(split::detail::ServerSideEdition(), short_period, "key", logs);
     CHECK(server.runtime.impressions_refresh_rate == 60s);
-    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), short_period, "key", logs, false, std::string("device-1"));
+    const auto device = split::detail::Sanitize(split::detail::ClientSideEdition(), short_period, "key", logs, false,
+                                                std::string("device-1"));
     CHECK(device.runtime.impressions_refresh_rate == 2s);
 
     split::Config zero;
     zero.impressions_refresh_rate = 0s;
-    const auto device_zero = split::detail::Sanitize(split::detail::ClientSideEdition(), zero, "key", logs, false, std::string("device-1"));
+    const auto device_zero =
+        split::detail::Sanitize(split::detail::ClientSideEdition(), zero, "key", logs, false, std::string("device-1"));
     CHECK(device_zero.runtime.impressions_refresh_rate == 300s);
 }
 
@@ -449,7 +456,8 @@ SPLIT_TEST(sdk_block_until_ready_timeout_is_recorded_and_fires_event) {
     config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:9");
     config.streaming_enabled = false;
     config.flush_timeout = 100ms;
-    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "timeout-test-key", config, std::nullopt);
+    auto inner =
+        split::detail::Inner::Create(split::detail::ServerSideEdition(), "timeout-test-key", config, std::nullopt);
     std::mutex mutex;
     std::vector<split::SdkEvent> events;
     inner->On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent e, const split::EventMetadata*) {

@@ -33,10 +33,10 @@
 #include <vector>
 
 #include "core/error.hpp"
-#include "server_config.hpp"
 #include "core/push.hpp"
 #include "runtime/config.hpp"
 #include "runtime/http.hpp"
+#include "server_config.hpp"
 
 namespace {
 

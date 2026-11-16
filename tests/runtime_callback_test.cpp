@@ -11,11 +11,11 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_side/flavor.hpp"
-#include "server_config.hpp"
 #include "mock_server.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/runtime.hpp"
+#include "server_config.hpp"
+#include "server_side/flavor.hpp"
 #include "watchdog.hpp"
 
 using namespace std::chrono_literals;

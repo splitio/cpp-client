@@ -16,11 +16,11 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_config.hpp"
 #include "mock_server.hpp"
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/runtime.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split::core::DecoratedImpression;

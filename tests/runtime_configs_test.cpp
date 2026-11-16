@@ -9,9 +9,9 @@
 #include <vector>
 
 #include "check.hpp"
-#include "server_config.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "server_config.hpp"
 #include "server_side/configs_runtime.hpp"
 
 using namespace std::chrono_literals;

@@ -3,10 +3,10 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_side/flavor.hpp"
-#include "server_config.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/telemetry.hpp"
+#include "server_config.hpp"
+#include "server_side/flavor.hpp"
 
 using namespace split::runtime;
 using split::core::Json;

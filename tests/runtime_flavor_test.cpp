@@ -7,10 +7,10 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_side/flavor.hpp"
 #include "core/impressions.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/senders.hpp"
+#include "server_side/flavor.hpp"
 
 using namespace split::runtime;
 using split::core::Json;

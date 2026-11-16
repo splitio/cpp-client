@@ -4,11 +4,11 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_config.hpp"
 #include "mock_server.hpp"
 #include "runtime/api.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/http.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split_test::MockServer;

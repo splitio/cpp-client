@@ -6,7 +6,6 @@
 
 #include "runtime/config.hpp"
 #include "server_side/flavor.hpp"
-#include "server_side/flavor.hpp"
 #include "split/version.hpp"
 
 // A runtime configuration for the server-side product, which most runtime tests use.

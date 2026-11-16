@@ -34,8 +34,8 @@
 #endif
 
 #include "check.hpp"
-#include "server_config.hpp"
 #include "core/json.hpp"
+#include "server_config.hpp"
 #include "server_side/redis.hpp"
 #include "split/server_side.hpp"
 #include "split/split.hpp"

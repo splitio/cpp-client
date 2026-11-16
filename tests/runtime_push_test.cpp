@@ -11,11 +11,11 @@
 #include <vector>
 
 #include "check.hpp"
-#include "server_config.hpp"
 #include "core/evaluator.hpp"
 #include "core/push.hpp"
 #include "mock_server.hpp"
 #include "runtime/runtime.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split::core::Json;

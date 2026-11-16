@@ -4,12 +4,12 @@
 
 #include "check.hpp"
 #include "client_side/flavor.hpp"
-#include "server_config.hpp"
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/recorder.hpp"
 #include "runtime/senders.hpp"
 #include "runtime/telemetry.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split::core::DecoratedImpression;

@@ -11,7 +11,7 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/pluggable.hpp"
+#include "server_side/pluggable.hpp"
 #include "split/server_side.hpp"
 #include "split/split.hpp"
 #include "split/version.hpp"

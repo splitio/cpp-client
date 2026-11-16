@@ -1,5 +1,5 @@
-#ifndef SPLIT_RUNTIME_KEY_REGISTRY_HPP_
-#define SPLIT_RUNTIME_KEY_REGISTRY_HPP_
+#ifndef SPLIT_CLIENT_SIDE_KEY_REGISTRY_HPP_
+#define SPLIT_CLIENT_SIDE_KEY_REGISTRY_HPP_
 
 #include <cstddef>
 #include <cstdint>

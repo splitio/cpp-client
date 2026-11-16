@@ -1,5 +1,5 @@
-#ifndef SPLIT_CORE_CONFIGS_HPP_
-#define SPLIT_CORE_CONFIGS_HPP_
+#ifndef SPLIT_SERVER_SIDE_CONFIGS_CORE_HPP_
+#define SPLIT_SERVER_SIDE_CONFIGS_CORE_HPP_
 
 #include <cstdint>
 #include <optional>

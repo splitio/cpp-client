@@ -4,9 +4,9 @@
 
 #include "core/labels.hpp"
 #include "runtime/http.hpp"
-#include "runtime/pluggable.hpp"
+#include "server_side/pluggable.hpp"
 #ifdef SPLIT_WITH_REDIS
-#include "runtime/redis.hpp"
+#include "server_side/redis.hpp"
 #endif
 
 namespace split::detail {

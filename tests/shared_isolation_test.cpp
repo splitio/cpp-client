@@ -20,7 +20,7 @@
 #include "core/regex.hpp"
 #endif
 #ifdef SPLIT_ISOLATION_HIREDIS
-#include "runtime/redis.hpp"
+#include "server_side/redis.hpp"
 #endif
 
 extern "C" {

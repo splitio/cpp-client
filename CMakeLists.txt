@@ -88,7 +88,7 @@ add_library(split_sdk
     src/core/input.cpp
     src/core/int128.cpp
     src/core/json.cpp
-    src/core/localhost.cpp
+    src/server_side/localhost_file.cpp
     src/core/matcher.cpp
     src/core/model.cpp
     src/core/push.cpp
@@ -99,17 +99,17 @@ add_library(split_sdk
     src/core/unicode_tables.cpp
     src/core/validation.cpp
     src/runtime/api.cpp
-    src/runtime/cache.cpp
+    src/client_side/cache.cpp
     src/runtime/config.cpp
-    src/runtime/consumer.cpp
+    src/server_side/consumer.cpp
     src/runtime/delivery.cpp
     src/runtime/flavor.cpp
     src/runtime/fork.cpp
     src/runtime/http.cpp
-    src/runtime/key_registry.cpp
-    src/runtime/localhost.cpp
+    src/client_side/key_registry.cpp
+    src/server_side/localhost.cpp
     src/runtime/net.cpp
-    src/runtime/pluggable.cpp
+    src/server_side/pluggable.cpp
     src/runtime/push.cpp
     src/runtime/recorder.cpp
     src/runtime/runtime.cpp
@@ -119,12 +119,12 @@ add_library(split_sdk
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
-    src/sdk/client_side.cpp
+    src/client_side/factory.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
     src/sdk/inner.cpp
     src/sdk/ready_timer.cpp
-    src/sdk/server_side.cpp
+    src/server_side/factory.cpp
     src/sdk/split.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
@@ -133,10 +133,10 @@ set_source_files_properties(src/version.cpp PROPERTIES
     COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_CONFIGS)
-    target_sources(split_sdk PRIVATE src/core/configs.cpp src/runtime/configs.cpp src/sdk/configs.cpp)
+    target_sources(split_sdk PRIVATE src/server_side/configs_core.cpp src/server_side/configs_runtime.cpp src/server_side/configs.cpp)
 endif()
 if(SPLIT_HIREDIS_TARGET)
-    target_sources(split_sdk PRIVATE src/runtime/redis.cpp)
+    target_sources(split_sdk PRIVATE src/server_side/redis.cpp)
     target_compile_definitions(split_sdk PRIVATE SPLIT_WITH_REDIS)
     # hiredis_ssl first: in a static link it needs symbols from hiredis.
     if(SPLIT_HIREDIS_SSL_TARGET)

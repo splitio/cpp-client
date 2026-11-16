@@ -9,7 +9,7 @@
 #include "cases.hpp"
 #include "core/error.hpp"
 #include "core/evaluator.hpp"
-#include "core/localhost.hpp"
+#include "server_side/localhost_file.hpp"
 
 namespace split_conformance {
 

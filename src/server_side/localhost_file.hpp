@@ -1,5 +1,5 @@
-#ifndef SPLIT_CORE_LOCALHOST_HPP_
-#define SPLIT_CORE_LOCALHOST_HPP_
+#ifndef SPLIT_SERVER_SIDE_LOCALHOST_FILE_HPP_
+#define SPLIT_SERVER_SIDE_LOCALHOST_FILE_HPP_
 
 #include <cstdint>
 #include <memory>

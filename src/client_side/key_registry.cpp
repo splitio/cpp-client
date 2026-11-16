@@ -1,4 +1,4 @@
-#include "runtime/key_registry.hpp"
+#include "client_side/key_registry.hpp"
 
 #include <algorithm>
 #include <utility>

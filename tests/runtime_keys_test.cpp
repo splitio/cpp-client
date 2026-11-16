@@ -11,9 +11,9 @@
 #include <vector>
 
 #include "check.hpp"
+#include "client_side/key_registry.hpp"
 #include "mock_server.hpp"
 #include "runtime/flavor.hpp"
-#include "runtime/key_registry.hpp"
 #include "runtime/runtime.hpp"
 
 using namespace std::chrono_literals;

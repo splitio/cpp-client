@@ -13,7 +13,7 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/pluggable.hpp"
+#include "server_side/pluggable.hpp"
 #include "split/split.hpp"
 
 using namespace split::runtime;

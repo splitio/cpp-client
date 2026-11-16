@@ -4,7 +4,7 @@
 
 #include "check.hpp"
 #include "core/error.hpp"
-#include "core/localhost.hpp"
+#include "server_side/localhost_file.hpp"
 
 using split::core::FlagFormat;
 using split::core::LocalhostStore;

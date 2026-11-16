@@ -15,8 +15,8 @@
 #include "core/error.hpp"
 #include "core/evaluator.hpp"
 #include "core/json.hpp"
-#include "core/localhost.hpp"
 #include "core/model.hpp"
+#include "server_side/localhost_file.hpp"
 
 namespace {
 

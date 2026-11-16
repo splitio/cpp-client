@@ -1,4 +1,4 @@
-#include "core/configs.hpp"
+#include "server_side/configs_core.hpp"
 
 #include <cerrno>
 #include <cmath>

@@ -1,5 +1,5 @@
-#ifndef SPLIT_RUNTIME_CONFIGS_HPP_
-#define SPLIT_RUNTIME_CONFIGS_HPP_
+#ifndef SPLIT_SERVER_SIDE_CONFIGS_RUNTIME_HPP_
+#define SPLIT_SERVER_SIDE_CONFIGS_RUNTIME_HPP_
 
 #include <atomic>
 #include <cstddef>
@@ -12,11 +12,11 @@
 #include <vector>
 
 #include "core/client.hpp"
-#include "core/configs.hpp"
 #include "runtime/config.hpp"
 #include "runtime/http.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
+#include "server_side/configs_core.hpp"
 
 namespace split::runtime {
 

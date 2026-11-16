@@ -14,11 +14,11 @@
 #include <string>
 #include <vector>
 
+#include "client_side/cache.hpp"
 #include "core/json.hpp"
-#include "runtime/cache.hpp"
 #include "runtime/config.hpp"
-#include "runtime/consumer.hpp"
 #include "runtime/logger.hpp"
+#include "server_side/consumer.hpp"
 
 namespace {
 

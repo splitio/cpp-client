@@ -4,8 +4,8 @@
 #include <limits>
 #include <memory>
 
+#include "client_side/key_registry.hpp"
 #include "runtime/delivery.hpp"
-#include "runtime/key_registry.hpp"
 #include "runtime/senders.hpp"
 
 namespace split::runtime {

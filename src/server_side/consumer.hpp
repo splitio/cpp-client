@@ -1,5 +1,5 @@
-#ifndef SPLIT_RUNTIME_CONSUMER_HPP_
-#define SPLIT_RUNTIME_CONSUMER_HPP_
+#ifndef SPLIT_SERVER_SIDE_CONSUMER_HPP_
+#define SPLIT_SERVER_SIDE_CONSUMER_HPP_
 
 #include <atomic>
 #include <chrono>

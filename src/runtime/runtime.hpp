@@ -9,8 +9,8 @@
 #include <optional>
 #include <thread>
 
+#include "client_side/cache.hpp"
 #include "core/model.hpp"
-#include "runtime/cache.hpp"
 #include "runtime/config.hpp"
 #include "runtime/recorder.hpp"
 #include "runtime/status.hpp"

@@ -773,7 +773,7 @@ SPLIT_TEST(pins_apply_to_exact_and_single_label_wildcard_hosts) {
 #include <random>
 #include <sstream>
 
-#include "runtime/cache.hpp"
+#include "client_side/cache.hpp"
 
 namespace {
 

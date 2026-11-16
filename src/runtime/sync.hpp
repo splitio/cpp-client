@@ -14,9 +14,9 @@
 #include <unordered_map>
 #include <utility>
 
+#include "client_side/cache.hpp"
 #include "core/model.hpp"
 #include "runtime/api.hpp"
-#include "runtime/cache.hpp"
 #include "runtime/segment_feed.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"

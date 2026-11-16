@@ -11,7 +11,7 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
-#include "runtime/configs.hpp"
+#include "server_side/configs_runtime.hpp"
 
 using namespace std::chrono_literals;
 using namespace split::runtime;

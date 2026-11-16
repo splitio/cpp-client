@@ -1,11 +1,11 @@
-#ifndef SPLIT_RUNTIME_PLUGGABLE_HPP_
-#define SPLIT_RUNTIME_PLUGGABLE_HPP_
+#ifndef SPLIT_SERVER_SIDE_PLUGGABLE_HPP_
+#define SPLIT_SERVER_SIDE_PLUGGABLE_HPP_
 
 #include <memory>
 #include <optional>
 #include <string>
 
-#include "runtime/consumer.hpp"
+#include "server_side/consumer.hpp"
 #include "split/storage.hpp"
 
 namespace split::runtime {

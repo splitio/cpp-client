@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <atomic>
 
-#include "core/configs.hpp"
 #include "core/labels.hpp"
 #include "core/validation.hpp"
-#include "runtime/configs.hpp"
 #include "runtime/fork.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/inner.hpp"
+#include "server_side/configs_core.hpp"
+#include "server_side/configs_runtime.hpp"
 
 namespace split {
 namespace detail {

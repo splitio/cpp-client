@@ -35,7 +35,7 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/redis.hpp"
+#include "server_side/redis.hpp"
 #include "split/server_side.hpp"
 #include "split/split.hpp"
 #include "split/version.hpp"

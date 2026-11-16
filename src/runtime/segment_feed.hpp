@@ -8,8 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "client_side/key_registry.hpp"
 #include "runtime/api.hpp"
-#include "runtime/key_registry.hpp"
 #include "runtime/storage.hpp"
 
 namespace split::runtime {

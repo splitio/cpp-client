@@ -1,5 +1,5 @@
-#ifndef SPLIT_RUNTIME_LOCALHOST_HPP_
-#define SPLIT_RUNTIME_LOCALHOST_HPP_
+#ifndef SPLIT_SERVER_SIDE_LOCALHOST_HPP_
+#define SPLIT_SERVER_SIDE_LOCALHOST_HPP_
 
 #include <atomic>
 #include <functional>
@@ -11,10 +11,10 @@
 #include <string>
 #include <thread>
 
-#include "core/localhost.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 #include "runtime/sync.hpp"
+#include "server_side/localhost_file.hpp"
 
 namespace split::runtime {
 

@@ -1,5 +1,5 @@
-#ifndef SPLIT_RUNTIME_CACHE_HPP_
-#define SPLIT_RUNTIME_CACHE_HPP_
+#ifndef SPLIT_CLIENT_SIDE_CACHE_HPP_
+#define SPLIT_CLIENT_SIDE_CACHE_HPP_
 
 #include <chrono>
 #include <cstdint>

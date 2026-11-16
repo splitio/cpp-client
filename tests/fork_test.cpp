@@ -23,7 +23,6 @@
 #include "mock_server.hpp"
 #include "runtime/fork.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -118,13 +117,13 @@ struct Parent {
           factory(std::make_unique<split::server_side::SplitFactory>("fork-test-parent-key",
                                                                      StandaloneConfig(server.Url()))) {
         factory->BlockUntilReady(5s);
-        client = std::make_unique<split::SplitClient>(factory->client());
+        client = std::make_unique<split::server_side::SplitClient>(factory->client());
         manager = std::make_unique<split::SplitManager>(factory->manager());
     }
 
     split_test::MockServer server;
     std::unique_ptr<split::server_side::SplitFactory> factory;
-    std::unique_ptr<split::SplitClient> client;
+    std::unique_ptr<split::server_side::SplitClient> client;
     std::unique_ptr<split::SplitManager> manager;
 };
 

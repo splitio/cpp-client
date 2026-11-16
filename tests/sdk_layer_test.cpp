@@ -398,18 +398,14 @@ SPLIT_TEST(sdk_layer_a_key_over_250_characters_evaluates_to_control_and_records_
     Backend backend;
     const std::string key(251, 'x');
 
-    // A client-side factory does not serve such a key, so the call is refused with an error.
+    // A client-side factory does not serve such a key: it hands back a client that does nothing.
     auto logs = std::make_shared<Logs>();
     auto impressions = std::make_shared<Impressions>();
     auto factory =
         split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs, impressions));
     CHECK(factory.WaitUntilReady(10s));
-    auto& base = static_cast<const split::Factory&>(factory);
-    const auto details = base.client().GetTreatmentDetails(key, "vip");
-    CHECK_EQ(details.treatment, "control");
-    CHECK(details.error == std::optional<split::EvaluationError>(split::EvaluationError::kInvalidInput));
-    CHECK(logs->Contains("does not serve that key"));
-    CHECK_EQ(base.client().GetTreatment(split::Key("alice", key), "vip"), "control");
+    CHECK_EQ(factory.client(key).GetTreatment("vip"), "control");
+    CHECK_EQ(factory.client(split::Key("alice", key)).GetTreatment("vip"), "control");
     CHECK(logs->Contains("bucketing_key too long"));
     factory.Destroy();
     CHECK(impressions->For(key).empty());

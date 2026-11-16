@@ -154,7 +154,7 @@ add_library(split_commons
     src/sdk/dispatcher.cpp
     src/sdk/inner.cpp
     src/sdk/ready_timer.cpp
-    src/sdk/split.cpp)
+    src/sdk/factory.cpp)
 add_library(split::commons ALIAS split_commons)
 # Each library's version has one source: its file in versions/. Each product's version.cpp builds its own
 # "cpp_st-<version>" or "cpp_mt-<version>" from it (see include/split/version.hpp).
@@ -205,6 +205,7 @@ set(SPLIT_PRODUCT_COMPONENTS "")
 
 if(SPLIT_SERVER_SIDE)
     split_add_product_library(split_server_side server_side
+        src/server_side/client.cpp
         src/server_side/factory.cpp
         src/server_side/flavor.cpp
         src/server_side/edition.cpp

@@ -38,16 +38,27 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include "openfeature/provider.h"
-#include "split/split.hpp"
+#include "split/factory.hpp"
 
 namespace split {
 
 class SplitProvider : public openfeature::FeatureProvider {
 public:
     // Init waits up to `ready_timeout` for the SDK; a timeout fails initialization.
-    explicit SplitProvider(Factory factory, std::chrono::milliseconds ready_timeout = std::chrono::seconds(10));
+    // `factory` is a server_side::SplitFactory or a client_side::SplitFactory; include the product's header
+    // before constructing. Both are served by this one implementation, which only needs the target the
+    // product header describes (MakeEvaluationTarget, found through the factory's namespace).
+    template <typename ProductFactory, typename = decltype(MakeEvaluationTarget(std::declval<const ProductFactory&>()))>
+    explicit SplitProvider(const ProductFactory& factory,
+                           std::chrono::milliseconds ready_timeout = std::chrono::seconds(10))
+        : SplitProvider(MakeEvaluationTarget(factory), ready_timeout) {}
+
+    // The same from an already built target.
+    explicit SplitProvider(EvaluationTarget target, std::chrono::milliseconds ready_timeout = std::chrono::seconds(10));
 
     openfeature::Metadata GetMetadata() const override;
     absl::Status Init(const openfeature::EvaluationContext& ctx) override;
@@ -76,9 +87,7 @@ private:
     std::unique_ptr<openfeature::ResolutionDetails<T>> Evaluate(std::string_view flag, T default_value,
                                                                 const openfeature::EvaluationContext& ctx, Parse parse);
 
-    Factory factory_;
-    SplitClient client_;
-    std::optional<std::string> device_key_;
+    EvaluationTarget target_;
     std::chrono::milliseconds ready_timeout_;
 };
 

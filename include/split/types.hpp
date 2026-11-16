@@ -219,6 +219,9 @@ private:
 //
 // `Create` is the variant that never throws and never returns an error: it logs it and returns a
 // factory that does nothing.
+using Treatments = std::map<std::string, std::string>;
+using TreatmentsWithConfig = std::map<std::string, TreatmentWithConfig>;
+
 template <typename T>
 struct CreateResult {
     std::optional<T> value;

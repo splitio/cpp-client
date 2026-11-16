@@ -17,8 +17,8 @@ namespace split::server_side {
 struct Config : CommonConfig {
     // Server-side only (`IPAddressesEnabled`). When false, machine name and IP are neither sent (the
     // SplitSDKMachineIP and SplitSDKMachineName headers, the consumer-mode metadata) nor put in impressions;
-    // both read "NA". A client_side::SplitFactory has no such setting and never detects or sends a host name or IP address,
-    // since an address identifies a person on a device.
+    // both read "NA". A client_side::SplitFactory has no such setting and never detects or sends a host name or IP
+    // address, since an address identifies a person on a device.
     bool ip_addresses_enabled = true;
     std::optional<std::string> machine_name;
     std::optional<std::string> machine_ip;

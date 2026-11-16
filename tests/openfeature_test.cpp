@@ -129,7 +129,7 @@ struct DeviceImpressions {
 };
 
 split::client_side::SplitFactory DeviceFactory(const split_test::MockServer& server, DeviceImpressions& impressions) {
-    split::server_side::Config cfg;
+    split::client_side::Config cfg;
     cfg.urls = split::ServiceUrls::FromSplitProxy(server.Url());
     cfg.streaming_enabled = false;
     cfg.flush_timeout = std::chrono::milliseconds(100);
@@ -318,7 +318,7 @@ SPLIT_TEST(openfeature_device_provider_evaluates_the_configured_target) {
     split_test::MockServer server(MakeDeviceBackend);
     DeviceImpressions impressions;
     auto f = DeviceFactory(server, impressions);
-    CHECK(f.device_key() == std::optional<std::string>(kDevice));
+    CHECK_EQ(f.client().key().matching_key, kDevice);
     auto& api = openfeature::OpenFeatureAPI::GetInstance();
     api.SetProviderAndWait("device", std::make_shared<split::SplitProvider>(f));
     auto client = api.GetClient("device");

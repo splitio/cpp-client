@@ -22,10 +22,8 @@
 #include "core/hash.hpp"
 #include "core/json.hpp"
 #include "core/push.hpp"
-#include "legacy_client.hpp"
 #include "mock_server.hpp"
 #include "split/client_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -430,7 +428,7 @@ struct Streaming {
         // Streaming took over from polling: the poll requests settle.
         std::this_thread::sleep_for(300ms);
     }
-    std::string Treatment(const std::string& flag) { return LegacyClient(factory).GetTreatment("dev", flag); }
+    std::string Treatment(const std::string& flag) { return factory.client().GetTreatment(flag); }
     void Send(const Json& notification) { backend.hub.Send(SseMessage(notification, ++ts)); }
 };
 
@@ -633,11 +631,11 @@ SPLIT_TEST(device_streaming_falls_back_to_polling_when_authentication_fails) {
     backend.SetMemberships({"s1"}, 1, {}, 1);
     split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
     factory.BlockUntilReady(10s);
-    CHECK_EQ(LegacyClient(factory).GetTreatment("dev", "seg"), "on");
+    CHECK_EQ(factory.client().GetTreatment("seg"), "on");
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     // Polling keeps memberships current.
     backend.SetMemberships({}, 2, {}, 1);
-    CHECK(Until([&] { return LegacyClient(factory).GetTreatment("dev", "seg") == "off"; }));
+    CHECK(Until([&] { return factory.client().GetTreatment("seg") == "off"; }));
     CHECK_EQ(backend.hub.Connections(), std::size_t(0));
 }
 

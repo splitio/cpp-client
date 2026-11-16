@@ -13,15 +13,15 @@
 inline split::detail::Sanitized SanitizeServer(const split::CommonConfig& common, const std::string& sdk_key,
                                                split::core::Logs& logs, bool consumer = false) {
     const split::server_side::Config product;
-    return split::detail::Sanitize(split::detail::ServerSideEdition(), common, split::detail::ServerProductConfig(product),
-                                   sdk_key, logs, consumer);
+    return split::detail::Sanitize(split::detail::ServerSideEdition(), common,
+                                   split::detail::ServerProductConfig(product), sdk_key, logs, consumer);
 }
 
 inline split::detail::Sanitized SanitizeClient(const split::CommonConfig& common, const std::string& sdk_key,
                                                split::core::Logs& logs, const std::string& device_key) {
     const split::client_side::Config product;
-    return split::detail::Sanitize(split::detail::ClientSideEdition(), common, split::detail::ClientProductConfig(product),
-                                   sdk_key, logs, false, device_key);
+    return split::detail::Sanitize(split::detail::ClientSideEdition(), common,
+                                   split::detail::ClientProductConfig(product), sdk_key, logs, false, device_key);
 }
 
 #endif

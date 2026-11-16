@@ -21,7 +21,6 @@
 #include "server_config.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 #include "split/version.hpp"
 
 using namespace std::chrono_literals;
@@ -148,9 +147,8 @@ static_assert(std::is_base_of_v<split::Factory, split::client_side::SplitFactory
 static_assert(!std::is_constructible_v<split::client_side::SplitFactory, std::string>, "a device key is required");
 static_assert(!std::is_constructible_v<split::Factory, std::string>, "Factory is not created directly");
 
-SPLIT_TEST(server_side_factory_has_no_device_key_and_shares_the_factory_interface) {
+SPLIT_TEST(server_side_factory_shares_the_factory_interface) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
-    CHECK(!factory.device_key());
     const split::Factory& base = factory;
     CHECK(base.IsReady());
     CHECK(!base.IsDestroyed());

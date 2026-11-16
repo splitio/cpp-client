@@ -14,6 +14,8 @@ CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, c
     return detail::TryCreate<SplitFactory>([&] { return SplitFactory(sdk_key, config); });
 }
 
+SplitClient SplitFactory::client() const { return SplitClient(inner()); }
+
 SplitFactory SplitFactory::Create(const std::string& sdk_key, const Config& config) {
     auto created = TryCreate(sdk_key, config);
     if (created.value) return std::move(*created.value);

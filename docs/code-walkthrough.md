@@ -12,7 +12,7 @@ packages `splitio_commons`, `splitio_server_side` and `splitio_client_side`.
 
 ```
 include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
-src/openfeature          optional OpenFeature provider (links split_commons only; takes a split::Factory)
+src/openfeature          optional OpenFeature provider (links split_commons only; takes a server_side or client_side factory through `EvaluationTarget`)
 src/server_side          split_server_side: localhost, consumer (Redis, storage wrapper), segment definitions,
                          the server flavor and edition, the Configs client
 src/client_side          split_client_side: memberships per key, key registry, persistent cache, the client flavor
@@ -35,7 +35,7 @@ of the other (checked by the `split_link_*` tests).
 
 ## 1. Creating the SDK (`server_side::SplitFactory` and `client_side::SplitFactory`)
 
-There are two entry points that share one handle type, `split::Factory` (`include/split/split.hpp`):
+There are two entry points that share one handle type, `split::Factory` (`include/split/factory.hpp`):
 
 ```cpp
 // server-side (include <split/server_side.hpp>): any key, passed on every call
@@ -45,7 +45,7 @@ auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY", config);
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 ```
 
-Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` holds the shared lifecycle methods (`client()`, `manager()`, `BlockUntilReady`, `Destroy`, `status`, consent). Code that does not care which flavor it has, such as the OpenFeature provider, takes a `Factory`.
+Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
 
 The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `WaitUntilReady(timeout)` (or `BlockUntilReady`, which throws on timeout).
 
@@ -121,9 +121,9 @@ The interface is `src/runtime/flavor.hpp`; the two implementations are `src/serv
 
 Call: `SplitClient::GetTreatment(key, flag, attributes, options)`.
 
-1. `SplitClient` (`src/sdk/split.cpp`; for a client-side factory `client_side::SplitClient` in `src/sdk/client_side.cpp`, which supplies its bound key) calls `Inner::treatment`.
+1. `SplitClient` (`src/server_side/client.cpp`; for a client-side factory `client_side::SplitClient` in `src/client_side/`, which supplies its bound key) calls `Inner::treatment`.
 2. `Inner::evaluate<>` (`src/sdk/inner.cpp`):
-   - checks `AcceptsKey`. A client-side factory rejects (logs, returns control, records nothing) a key it does not serve: a `client_side::SplitClient` is bound to a served key, so this only happens through the key-per-call handle of `split::Factory::client()`.
+   - checks `AcceptsKey`. A client-side factory rejects (logs, returns control, records nothing) a key it does not serve: a `client_side::SplitClient` is bound to a served key, so this is a safety net inside the runtime.
    - gets the state of that key (not ready, ready, destroyed; `Inner::StateFor`, per key on a client-side factory) and a storage snapshot.
    - builds a short-lived `core::Client` over that snapshot.
    - calls `core::Client::GetTreatmentDetails`.
@@ -267,7 +267,7 @@ Localhost and consumer modes, and the Redis and storage-wrapper code, have no co
 
 ## 15. What I read and what I only skimmed
 
-Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/split.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
+Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/factory.cpp`, `server_side/client.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
 
 Described from structure and earlier work, not re-read line by line this time: the localhost, consumer, Redis, pluggable and OpenFeature sources, `core/validation.cpp`, `core/model.cpp`, the HTTP/curl layer, and the supervisor and SSE session internals.
 

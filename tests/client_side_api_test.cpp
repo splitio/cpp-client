@@ -217,11 +217,6 @@ SPLIT_TEST(client_side_clients_are_bound_to_their_key) {
     CHECK(bob.Track("user", "checkout"));
     CHECK(factory.client("bob").key().matching_key == "bob");
     CHECK_EQ(factory.client("bob").GetTreatment("vip"), "off");
-
-    // The base class handle takes a key per call and serves the keys the factory serves.
-    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("bob", "vip"), "off");
-    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("carol", "vip"), "control");
-    CHECK(logs->Contains("does not serve that key"));
     factory.Destroy();
 }
 

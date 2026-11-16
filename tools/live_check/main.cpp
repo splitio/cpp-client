@@ -34,7 +34,6 @@
 #include <thread>
 #include <vector>
 
-#include <split/split.hpp>
 #include "split/client_side.hpp"
 
 namespace {

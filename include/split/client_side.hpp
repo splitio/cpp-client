@@ -1,7 +1,7 @@
 #ifndef SPLIT_CLIENT_SIDE_HPP_
 #define SPLIT_CLIENT_SIDE_HPP_
 
-// Client-side entry point for a device or user. See <split/split.hpp> for the overview.
+// Client-side entry point for a device or user. See <split/factory.hpp> for the overview.
 //
 //     auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_SIDE_KEY", "device-1");
 //     auto client = factory.client();
@@ -76,7 +76,7 @@
 #include <vector>
 
 #include "split/client_side/config.hpp"
-#include "split/split.hpp"
+#include "split/factory.hpp"
 
 namespace split::client_side {
 
@@ -87,7 +87,7 @@ public:
     // The key this client is bound to.
     const Key& key() const { return key_; }
 
-    // Treatments for the bound key. Evaluation never throws; see <split/split.hpp>.
+    // Treatments for the bound key. Evaluation never throws; see <split/factory.hpp>.
     std::string GetTreatment(const std::string& flag, const Attributes* attributes = nullptr,
                              const EvaluationOptions* options = nullptr) const;
     TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes* attributes = nullptr,
@@ -199,7 +199,7 @@ public:
     }
 
     // Sends the queued impressions, events and counts of the whole factory now (they share one recorder, so
-    // this is not limited to this key); see split::SplitClient::Flush.
+    // this is not limited to this key); see server_side::SplitClient::Flush.
     bool Flush(std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
 
     // Calls `handler` on the events thread when `event` fires for this key. kSdkReady fires when the flags
@@ -280,6 +280,15 @@ private:
         : Factory(std::move(inner)), first_key_(std::move(first_key)) {}
     Key first_key_;
 };
+
+// How an adapter (the OpenFeature provider) evaluates through this product's factory: for its bound key only.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
+    const SplitClient client = factory.client();
+    return EvaluationTarget{factory, client.key().matching_key,
+                            [client](const std::string&, const std::string& flag, const Attributes& attributes) {
+                                return client.GetTreatmentDetails(flag, &attributes);
+                            }};
+}
 
 }  // namespace split::client_side
 

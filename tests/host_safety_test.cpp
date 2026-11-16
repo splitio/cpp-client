@@ -19,7 +19,6 @@
 #include "mock_server.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -387,7 +386,6 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { factory.user_consent(); });
     thrown += Throws([&] { factory.IsReady(); });
     thrown += Throws([&] { factory.status(); });
-    thrown += Throws([&] { factory.device_key(); });
     thrown += Throws([&] { factory.client("other"); });
     thrown += Throws([&] { manager.SplitNames(); });
     thrown += Throws([&] { manager.Splits(); });

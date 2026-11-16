@@ -4,7 +4,6 @@
 #include <iostream>
 #include <string>
 
-#include <split/split.hpp>
 #include "split/client_side.hpp"
 
 #ifdef SPLIT_SAMPLE_OPENFEATURE

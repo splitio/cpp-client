@@ -38,7 +38,6 @@
 #include "server_config.hpp"
 #include "server_side/redis.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 #include "split/version.hpp"
 
 using namespace split::runtime;

@@ -15,7 +15,7 @@
 #include "core/json.hpp"
 #include "server_config.hpp"
 #include "server_side/pluggable.hpp"
-#include "split/split.hpp"
+#include "split/factory.hpp"
 
 using namespace split::runtime;
 using namespace std::chrono_literals;

@@ -1,5 +1,4 @@
 // Evaluates flags from a local file with the SDK key "localhost". Nothing is sent over the network.
-#include <split/split.hpp>
 #include "split/server_side.hpp"
 
 #include <chrono>
@@ -13,7 +12,7 @@ int main(int argc, char** argv) {
     try {
         split::server_side::SplitFactory factory("localhost", config);
         factory.BlockUntilReady(std::chrono::seconds(5));
-        split::SplitClient client = factory.client();
+        split::server_side::SplitClient client = factory.client();
 
         const std::string for_user1 = client.GetTreatment("user-1", "new_checkout");
         const std::string for_user2 = client.GetTreatment("user-2", "new_checkout");

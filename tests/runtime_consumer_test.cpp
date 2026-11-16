@@ -14,7 +14,6 @@
 #include "server_config.hpp"
 #include "server_side/pluggable.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 #include "split/version.hpp"
 #include "watchdog.hpp"
 

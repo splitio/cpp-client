@@ -10,13 +10,11 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "legacy_client.hpp"
 #include "mock_server.hpp"
 #include "runtime/api.hpp"
 #include "runtime/http.hpp"
 #include "runtime/storage.hpp"
 #include "split/client_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -338,8 +336,8 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
     auto created = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", config);
     CHECK(created.ok() && !created.error);
     created.value->BlockUntilReady(10s);
-    CHECK(created.value->device_key() == std::optional<std::string>("dev-1"));
-    CHECK_EQ(LegacyClient(*created.value).GetTreatment("dev-1", "seg"), "on");
+    CHECK_EQ(created.value->client().key().matching_key, "dev-1");
+    CHECK_EQ(created.value->client().GetTreatment("seg"), "on");
     created.value->Destroy();
 
     // Each condition the constructor rejects comes back as an error of the same kind.
@@ -362,20 +360,20 @@ SPLIT_TEST(device_factory_reads_numeric_and_date_attributes_like_the_browser_sdk
     auto factory = MakeDeviceFactory("device-sdk-key", MakeDeviceConfig(backend, "dev-1", logs));
     factory.BlockUntilReady(10s);
     CHECK(factory.IsReady());
-    auto client = LegacyClient(factory);
+    auto client = factory.client();
 
     // A decimal compares as a number.
     const split::Attributes adult{{"age", 21.5}};
     const split::Attributes child{{"age", 17.5}};
-    CHECK_EQ(client.GetTreatment("dev-1", "adult", &adult), "on");
-    CHECK_EQ(client.GetTreatment("dev-1", "adult", &child), "off");
+    CHECK_EQ(client.GetTreatment("adult", &adult), "on");
+    CHECK_EQ(client.GetTreatment("adult", &child), "off");
 
     // A date attribute is in milliseconds, the unit of the rule's own date. 1700000000000 is
     // November 2023 and 1780000000000 is May 2026.
     const split::Attributes before{{"signup", std::int64_t(1700000000000)}};
     const split::Attributes after{{"signup", std::int64_t(1780000000000)}};
-    CHECK_EQ(client.GetTreatment("dev-1", "since", &before), "off");
-    CHECK_EQ(client.GetTreatment("dev-1", "since", &after), "on");
+    CHECK_EQ(client.GetTreatment("since", &before), "off");
+    CHECK_EQ(client.GetTreatment("since", &after), "on");
     factory.Destroy();
 }
 
@@ -393,39 +391,31 @@ SPLIT_TEST(device_factory_syncs_memberships_and_enforces_its_key) {
         backend.fail = false;
         factory.BlockUntilReady(10s);
         CHECK(factory.IsReady());
-        CHECK(factory.device_key() == std::optional<std::string>(key));
+        CHECK_EQ(factory.client().key().matching_key, key);
         CHECK(WaitUntil([&] { return factory.status().mode == split::SyncMode::kPolling; }));
-        auto client = LegacyClient(factory);
-        CHECK_EQ(client.GetTreatment(key, "seg"), "on");
-        CHECK_EQ(client.GetTreatment(key, "other_seg"), "off");
-        CHECK_EQ(client.GetTreatment(key, "large"), "on");
-        CHECK_EQ(client.GetTreatment(key, "not_large"), "on");
+        auto client = factory.client();
+        CHECK_EQ(client.GetTreatment("seg"), "on");
+        CHECK_EQ(client.GetTreatment("other_seg"), "off");
+        CHECK_EQ(client.GetTreatment("large"), "on");
+        CHECK_EQ(client.GetTreatment("not_large"), "on");
         const split::Attributes gold{{"plan", std::string("gold")}};
-        CHECK_EQ(client.GetTreatment(key, "plan", &gold), "on");
-        CHECK_EQ(client.GetTreatment(key, "plan"), "off");
-        CHECK(client.GetTreatmentWithConfig(key, "seg").config == std::optional<std::string>("{\"c\":1}"));
-        CHECK((client.GetTreatments(key, {"seg", "large"}) == split::Treatments{{"seg", "on"}, {"large", "on"}}));
-
-        CHECK_EQ(client.GetTreatment("someone-else", "seg"), "control");
-        CHECK_EQ(client.GetTreatment(split::Key("someone-else", key), "seg"), "control");
-        CHECK(client.GetTreatmentWithConfig("someone-else", "seg").treatment == "control");
-        CHECK((client.GetTreatments("someone-else", {"seg"}) == split::Treatments{{"seg", "control"}}));
-        CHECK(client.GetTreatmentsByFlagSet("someone-else", "s1").empty());
-        CHECK(!client.Track("someone-else", "user", "checkout"));
-        CHECK(client.Track(key, "user", "checkout"));
-        CHECK(logs->Contains("does not serve that key"));
+        CHECK_EQ(client.GetTreatment("plan", &gold), "on");
+        CHECK_EQ(client.GetTreatment("plan"), "off");
+        CHECK(client.GetTreatmentWithConfig("seg").config == std::optional<std::string>("{\"c\":1}"));
+        CHECK((client.GetTreatments({"seg", "large"}) == split::Treatments{{"seg", "on"}, {"large", "on"}}));
+        CHECK(client.Track("user", "checkout"));
 
         backend.fail = true;
         const auto seen = backend.MembershipRequests();
         CHECK(WaitUntil([&] { return backend.MembershipRequests() >= seen + 2; }));
-        CHECK_EQ(client.GetTreatment(key, "seg"), "on");
-        CHECK_EQ(client.GetTreatment(key, "large"), "on");
+        CHECK_EQ(client.GetTreatment("seg"), "on");
+        CHECK_EQ(client.GetTreatment("large"), "on");
         CHECK(factory.IsReady());
 
         backend.set(encoded, MembershipsBody({}, {"L1"}, 2));
         backend.fail = false;
-        CHECK(WaitUntil([&] { return client.GetTreatment(key, "seg") == "off"; }));
-        CHECK_EQ(client.GetTreatment(key, "large"), "on");
+        CHECK(WaitUntil([&] { return client.GetTreatment("seg") == "off"; }));
+        CHECK_EQ(client.GetTreatment("large"), "on");
         factory.Destroy();
         const auto after_destroy = backend.server->requests().size();
         std::this_thread::sleep_for(200ms);
@@ -466,12 +456,10 @@ SPLIT_TEST(device_factories_are_isolated_per_key) {
     auto bob = MakeDeviceFactory("device-sdk-key", MakeDeviceConfig(backend, "bob", logs));
     alice.BlockUntilReady(10s);
     bob.BlockUntilReady(10s);
-    CHECK_EQ(LegacyClient(alice).GetTreatment("alice", "seg"), "on");
-    CHECK_EQ(LegacyClient(alice).GetTreatment("alice", "large"), "off");
-    CHECK_EQ(LegacyClient(bob).GetTreatment("bob", "seg"), "off");
-    CHECK_EQ(LegacyClient(bob).GetTreatment("bob", "large"), "on");
-    CHECK_EQ(LegacyClient(alice).GetTreatment("bob", "large"), "control");
-    CHECK_EQ(LegacyClient(bob).GetTreatment("alice", "seg"), "control");
+    CHECK_EQ(alice.client().GetTreatment("seg"), "on");
+    CHECK_EQ(alice.client().GetTreatment("large"), "off");
+    CHECK_EQ(bob.client().GetTreatment("seg"), "off");
+    CHECK_EQ(bob.client().GetTreatment("large"), "on");
     alice.Destroy();
     bob.Destroy();
 }
@@ -530,9 +518,9 @@ SPLIT_TEST(flush_sends_queued_data_and_keeps_the_sdk_running) {
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(client.Track("dev", "user", "checkout"));
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(client.Track("user", "checkout"));
     CHECK_EQ(PostedImpressions(backend), std::size_t(0));
     CHECK_EQ(PostedEvents(backend), std::size_t(0));
     CHECK(client.Flush(10s));
@@ -542,7 +530,7 @@ SPLIT_TEST(flush_sends_queued_data_and_keeps_the_sdk_running) {
     CHECK(factory.IsReady());
     CHECK(client.Flush(10s));
     CHECK_EQ(PostedImpressions(backend), std::size_t(1));
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Flush(10s));
     CHECK_EQ(PostedImpressions(backend), std::size_t(2));
     factory.Destroy();
@@ -562,8 +550,8 @@ SPLIT_TEST(flush_waits_for_a_send_the_delivery_thread_already_has_in_flight) {
     config.events_push_rate = std::chrono::minutes(10);
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
     // The delivery thread now holds the one impression and its post is open at the server.
     CHECK(WaitUntil([&] { return backend.server->Requests("/api/testImpressions/bulk").size() == 1; }));
 
@@ -590,9 +578,9 @@ SPLIT_TEST(flush_returns_at_its_deadline_when_the_service_does_not_answer) {
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(client.Track("dev", "user", "checkout"));
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(client.Track("user", "checkout"));
     backend.hold_impressions = true;
     backend.hold_events = true;
 
@@ -623,9 +611,9 @@ SPLIT_TEST(flush_sends_the_kinds_at_the_same_time) {
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(client.Track("dev", "user", "checkout"));
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(client.Track("user", "checkout"));
     backend.slow_posts_ms = 1000;
 
     const auto start = std::chrono::steady_clock::now();
@@ -650,8 +638,8 @@ SPLIT_TEST(flush_stops_waiting_for_an_in_flight_send_at_its_deadline) {
     config.events_push_rate = std::chrono::minutes(10);
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(WaitUntil([&] { return backend.server->Requests("/api/testImpressions/bulk").size() == 1; }));
 
     const auto start = std::chrono::steady_clock::now();
@@ -675,15 +663,15 @@ SPLIT_TEST(user_consent_declined_records_nothing_and_the_listener_hears_nothing)
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     factory.BlockUntilReady(10s);
     CHECK(factory.user_consent() == split::UserConsent::kDeclined);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(!client.Track("dev", "user", "checkout"));
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(!client.Track("user", "checkout"));
     CHECK(client.Flush(5s));
     CHECK_EQ(PostedImpressions(backend), std::size_t(0));
     CHECK_EQ(PostedEvents(backend), std::size_t(0));
     // Granting consent starts recording from then on; nothing recorded earlier appears.
     factory.SetUserConsent(split::UserConsent::kGranted);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
+    CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Flush(5s));
     CHECK_EQ(PostedImpressions(backend), std::size_t(1));
     CHECK_EQ(PostedEvents(backend), std::size_t(0));
@@ -702,9 +690,9 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
     config.user_consent = split::UserConsent::kUnknown;
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     factory.BlockUntilReady(10s);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(client.Track("dev", "user", "checkout"));
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(client.Track("user", "checkout"));
     // Data is waiting and may not be sent, so a flush reports it as not delivered.
     CHECK(!client.Flush(2s));
     CHECK_EQ(PostedImpressions(backend), std::size_t(0));
@@ -717,8 +705,8 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
     factory.SetUserConsent(split::UserConsent::kUnknown);
     CHECK(factory.user_consent() == split::UserConsent::kGranted);
     CHECK(logs->Contains("cannot go back to UNKNOWN"));
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK(client.Track("dev", "user", "checkout"));
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK(client.Track("user", "checkout"));
     CHECK(client.Flush(5s));
     CHECK_EQ(PostedEvents(backend), std::size_t(2));
 
@@ -726,7 +714,7 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
     factory.SetUserConsent(split::UserConsent::kDeclined);
     factory.SetUserConsent(split::UserConsent::kUnknown);
     CHECK(factory.user_consent() == split::UserConsent::kDeclined);
-    CHECK(!client.Track("dev", "user", "checkout"));
+    CHECK(!client.Track("user", "checkout"));
     factory.SetUserConsent(split::UserConsent::kGranted);
     CHECK(client.Flush(5s));
     CHECK_EQ(PostedEvents(backend), std::size_t(2));
@@ -836,19 +824,18 @@ SPLIT_TEST(device_cache_serves_the_next_start_before_the_network_is_ready) {
     std::atomic<int> from_cache{0};
     std::atomic<int> ready{0};
     auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, "dev", logs, dir));
-    LegacyClient(factory).On(split::SdkEvent::kSdkReadyFromCache,
-                             [&](split::SdkEvent, const split::EventMetadata*) { ++from_cache; });
-    LegacyClient(factory).On(split::SdkEvent::kSdkReady,
-                             [&](split::SdkEvent, const split::EventMetadata*) { ++ready; });
+    factory.client().On(split::SdkEvent::kSdkReadyFromCache,
+                        [&](split::SdkEvent, const split::EventMetadata*) { ++from_cache; });
+    factory.client().On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) { ++ready; });
     CHECK(WaitUntil([&] { return from_cache.load() == 1; }));
     CHECK(!factory.IsReady());
     CHECK(factory.status().ready_from_cache);
     CHECK_EQ(ready.load(), 0);
-    auto client = LegacyClient(factory);
-    CHECK_EQ(client.GetTreatment("dev", "seg"), "on");
-    CHECK_EQ(client.GetTreatment("dev", "other_seg"), "off");
-    CHECK_EQ(client.GetTreatment("dev", "large"), "off");
-    CHECK_EQ(client.GetTreatment("dev", "missing"), "control");
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    CHECK_EQ(client.GetTreatment("other_seg"), "off");
+    CHECK_EQ(client.GetTreatment("large"), "off");
+    CHECK_EQ(client.GetTreatment("missing"), "control");
     backend.fail = false;
     factory.BlockUntilReady(15s);
     CHECK(WaitUntil([&] { return ready.load() == 1; }));
@@ -1001,11 +988,11 @@ SPLIT_TEST(device_cache_event_fires_with_ready_when_there_is_no_cache) {
     std::mutex mutex;
     std::vector<std::string> order;
     auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, "dev", logs, dir));
-    LegacyClient(factory).On(split::SdkEvent::kSdkReadyFromCache, [&](split::SdkEvent, const split::EventMetadata*) {
+    factory.client().On(split::SdkEvent::kSdkReadyFromCache, [&](split::SdkEvent, const split::EventMetadata*) {
         std::lock_guard<std::mutex> lock(mutex);
         order.push_back("cache");
     });
-    LegacyClient(factory).On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) {
+    factory.client().On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) {
         std::lock_guard<std::mutex> lock(mutex);
         order.push_back("ready");
     });
@@ -1036,7 +1023,7 @@ SPLIT_TEST(device_cache_is_ignored_for_another_key_expiry_and_damage) {
         auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, "other", logs, dir));
         std::this_thread::sleep_for(300ms);
         CHECK(!factory.status().ready_from_cache);
-        CHECK_EQ(LegacyClient(factory).GetTreatment("other", "seg"), "control");
+        CHECK_EQ(factory.client().GetTreatment("seg"), "control");
         factory.Destroy();
     }
     // The SDK key is part of the identity as well.
@@ -1063,7 +1050,7 @@ SPLIT_TEST(device_cache_is_ignored_for_another_key_expiry_and_damage) {
         auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, "dev", logs, dir));
         std::this_thread::sleep_for(200ms);
         CHECK(!factory.status().ready_from_cache);
-        CHECK_EQ(LegacyClient(factory).GetTreatment("dev", "seg"), "control");
+        CHECK_EQ(factory.client().GetTreatment("seg"), "control");
         factory.Destroy();
     }
     // A good file is accepted again.

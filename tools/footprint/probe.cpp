@@ -13,7 +13,6 @@
 #include <iostream>
 #include <string>
 
-#include <split/split.hpp>
 #include "split/client_side.hpp"
 
 namespace {

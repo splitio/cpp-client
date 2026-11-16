@@ -19,6 +19,20 @@ namespace {
 thread_local bool g_fail_allocations = false;
 }  // namespace
 
+// ThreadSanitizer's runtime defines every operator new and delete itself, so replacing them here is a duplicate
+// definition at link time. Under it the replacements are left out and the out-of-memory case is skipped.
+#if defined(__SANITIZE_THREAD__)
+#define SPLIT_REPLACE_ALLOCATOR 0
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SPLIT_REPLACE_ALLOCATOR 0
+#endif
+#endif
+#ifndef SPLIT_REPLACE_ALLOCATOR
+#define SPLIT_REPLACE_ALLOCATOR 1
+#endif
+
+#if SPLIT_REPLACE_ALLOCATOR
 // Every form of allocation and deallocation is replaced together, all on malloc and free. Replacing only some
 // of them leaves the others on the sanitizer's allocator, and memory from one allocator freed by the other is an
 // alloc-dealloc-mismatch under AddressSanitizer (std::stable_sort allocates through the nothrow form).
@@ -79,6 +93,7 @@ void operator delete[](void* p, std::size_t, std::align_val_t) noexcept { std::f
 void operator delete(void* p, std::align_val_t, const std::nothrow_t&) noexcept { std::free(p); }
 void operator delete[](void* p, std::align_val_t, const std::nothrow_t&) noexcept { std::free(p); }
 #endif
+#endif  // SPLIT_REPLACE_ALLOCATOR
 
 namespace {
 
@@ -138,6 +153,9 @@ SPLIT_TEST(try_create_catches_what_is_not_even_an_exception) {
 // SdkError copies its message into heap storage (it is a std::runtime_error), so building one inside a
 // handler can itself throw when memory is gone. The handlers must not allocate.
 SPLIT_TEST(try_create_handlers_do_not_allocate_when_memory_is_gone) {
+#if !SPLIT_REPLACE_ALLOCATOR
+    SKIP_TEST("allocation cannot be replaced under ThreadSanitizer");
+#endif
     const std::runtime_error disk_gone("disk gone");
     const auto from_bad_alloc = RunWithoutMemory([]() -> int {
         g_fail_allocations = true;

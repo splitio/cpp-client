@@ -47,12 +47,16 @@ echo "== totals"
 ./build/split_tests | tail -1
 ./build/split_conformance /conformance | tail -1
 echo "== sizes (bytes)"
-ls -l build/libsplit_sdk.a | awk "{print \$5, \$9}"
-strip --strip-unneeded -o /tmp/libsplit_sdk.a build/libsplit_sdk.a 2>/dev/null && ls -l /tmp/libsplit_sdk.a | awk "{print \$5, \"stripped\", \$9}"
+for lib in commons server_side client_side; do
+    ls -l build/libsplit_$lib.a | awk "{print \$5, \$9}"
+    strip --strip-unneeded -o /tmp/libsplit_$lib.a build/libsplit_$lib.a 2>/dev/null && ls -l /tmp/libsplit_$lib.a | awk "{print \$5, \"stripped\", \$9}"
+done
 cmake -S . -B build-shared -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_CXX_STANDARD=20 \
     -DSPLIT_DEVICE_PROFILE=ON -DBUILD_SHARED_LIBS=ON -DSPLIT_BUILD_TESTS=OFF >/dev/null
-cmake --build build-shared --target split_sdk
-so=$(ls build-shared/libsplit_sdk.so* | head -1)
-strip --strip-unneeded -o /tmp/split.so "$so" && ls -l /tmp/split.so | awk "{print \$5, \"shared, stripped\"}"
+cmake --build build-shared --target split_commons split_client_side
+for lib in commons client_side; do
+    so=$(ls build-shared/libsplit_$lib.so* | head -1)
+    strip --strip-unneeded -o /tmp/split_$lib.so "$so" && ls -l /tmp/split_$lib.so | awk "{print \$5, \"shared, stripped\"}"
+done
 echo "== DEVICE-CHECK-OK"
 '

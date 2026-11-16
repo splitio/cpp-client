@@ -172,27 +172,31 @@ cmake --install build --prefix /opt/split-sdk
 ```
 
 ```cmake
-find_package(split-sdk CONFIG REQUIRED)
-target_link_libraries(my_service PRIVATE split::sdk)
+find_package(split-sdk CONFIG REQUIRED COMPONENTS server_side)   # or client_side
+target_link_libraries(my_service PRIVATE split::server_side)   # or split::client_side
 ```
 
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. The package installs the headers in `include/split`, the library and the CMake files in `lib/cmake/split-sdk`.
+The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions and the Configs client. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too, and `split::sdk` is shorthand for both. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
+
+Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. The package installs the headers in `include/split`, the libraries and the CMake files in `lib/cmake/split-sdk`. `find_package(split-sdk CONFIG REQUIRED COMPONENTS server_side)` (or `client_side`) fails when that product was not built.
 
 - **Static** (the default). Consumers also link the SDK's dependencies; the package config finds libcurl, zlib and Threads (and OpenSSL with Redis TLS) on the consumer's machine. PCRE2 and hiredis, when the build downloaded them, are installed with the package in `lib/split-sdk/` so they cannot shadow a system copy; when the build used installed copies, the package config finds those again.
 - **Shared** (`-DBUILD_SHARED_LIBS=ON`). The dependencies are linked into the library, and consumers need nothing else at build time. Linux and macOS only: the public API has no Windows export annotations yet.
 - **OpenFeature** (`-DSPLIT_OPENFEATURE=ON`). `find_package(split-sdk CONFIG REQUIRED COMPONENTS openfeature)` and link `split::openfeature`. The OpenFeature C++ SDK is installed with the package (headers in `include/openfeature`, library in `lib/split-sdk/`). Abseil must be an installed package found by `find_package(absl CONFIG)` both when building the SDK and in the consumer; a build that downloads Abseil builds the provider but does not install it.
-- **Without installing**, `add_subdirectory` or `FetchContent` of this repository gives the same `split::sdk` target.
+- **Without installing**, `add_subdirectory` or `FetchContent` of this repository gives the same `split::commons`, `split::server_side`, `split::client_side` and `split::sdk` targets.
 - **Third-party notices** are installed in `share/doc/split-sdk/third-party`. Each dependency the build downloaded and put in the package (nlohmann/json, PCRE2, hiredis, the OpenFeature C++ SDK) gets its upstream licence files, unchanged, in a directory of its own. `THIRD-PARTY.txt` lists those and the dependencies used from the system (libcurl, zlib, OpenSSL, Abseil, and nlohmann/json, PCRE2 or hiredis when an installed copy was used). The package does not include notices for system dependencies, so whoever distributes a build must supply them.
 - **Shared dependency symbols:** on Linux and macOS, statically linked PCRE2 and hiredis (including hiredis SSL and SDS) remain private to the shared SDK. Their symbols are not exported or rebound to another copy loaded by the application. Dynamically linked system dependencies remain separate shared libraries; this isolation does not apply to them.
 
-For an offline OpenFeature build, install the other dependencies and set `SPLIT_FETCH_DEPENDENCIES=OFF` plus `FETCHCONTENT_SOURCE_DIR_OPENFEATURE_CPP_SDK` to the absolute path of extracted OpenFeature C++ SDK v0.1.4 sources (including `LICENSE` and `openfeature/`). There is no upstream CMake package for those sources. Without a valid explicit source directory, configuration fails before attempting their download. Building only the `split_sdk` target does not build an enabled provider; build all targets as above, or both `split_sdk` and `split_openfeature`, before installing.
+For an offline OpenFeature build, install the other dependencies and set `SPLIT_FETCH_DEPENDENCIES=OFF` plus `FETCHCONTENT_SOURCE_DIR_OPENFEATURE_CPP_SDK` to the absolute path of extracted OpenFeature C++ SDK v0.1.4 sources (including `LICENSE` and `openfeature/`). There is no upstream CMake package for those sources. Without a valid explicit source directory, configuration fails before attempting their download. Building only the library targets does not build an enabled provider; build all targets as above, or the libraries and `split_openfeature`, before installing.
 
 The SDK's CMake options:
 
 | Option | Default | Effect |
 |---|---|---|
 | `BUILD_SHARED_LIBS` | `OFF` | Shared instead of static library |
-| `SPLIT_REDIS` | `ON` | Redis consumer mode (hiredis) |
+| `SPLIT_SERVER_SIDE` | `ON` | The server-side SDK (`split::server_side`); the tests need both products |
+| `SPLIT_CLIENT_SIDE` | `ON` | The client-side SDK (`split::client_side`) |
+| `SPLIT_REDIS` | `ON` | Redis consumer mode (hiredis), part of the server-side SDK |
 | `SPLIT_REDIS_TLS` | `AUTO` | Redis over TLS (hiredis_ssl and OpenSSL): `ON`, `OFF`, or `AUTO` when OpenSSL is found |
 | `SPLIT_OPENFEATURE` | `OFF` | The OpenFeature provider (Abseil and the OpenFeature C++ SDK) |
 | `SPLIT_FETCH_DEPENDENCIES` | `ON` | Download pinned dependencies that are not installed; `OFF` requires installed dependencies and explicit OpenFeature sources when enabled |
@@ -219,7 +223,7 @@ The `split_package` test does the whole round trip in fresh test-owned subdirect
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPLIT_PACKAGE_TEST_PREFIX=/tmp/split-prefix
-cmake --build build --target split_sdk
+cmake --build build --target split_commons split_server_side split_client_side
 ctest --test-dir build -R split_package --output-on-failure
 ```
 

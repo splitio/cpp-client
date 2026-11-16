@@ -155,7 +155,7 @@ jobs:
           -DSPLIT_REQUIRE_OPENFEATURE_INSTALL=${{ matrix.openfeature }}
           -DSPLIT_PACKAGE_TEST_PREFIX=${{ runner.temp }}/split-prefix
       - name: Build
-        run: cmake --build build --target ${{ matrix.openfeature == 'ON' && 'split_sdk split_openfeature' || 'split_sdk' }}
+        run: cmake --build build --target ${{ matrix.openfeature == 'ON' && 'split_commons split_server_side split_client_side split_openfeature' || 'split_commons split_server_side split_client_side' }}
       - name: Build shared dependency isolation checks
         if: ${{ matrix.shared == 'ON' }}
         run: cmake --build build --target split_shared_isolation_preloaded split_shared_isolation_application

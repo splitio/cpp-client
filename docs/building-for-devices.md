@@ -10,7 +10,7 @@ RDK or EntOS toolchain, because no such toolchain or sysroot has been supplied.
 cmake -S . -B build-device -G Ninja \
   -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_CXX_STANDARD=20 \
   -DSPLIT_DEVICE_PROFILE=ON
-cmake --build build-device --target split_sdk
+cmake --build build-device --target split_commons split_client_side
 cmake --install build-device --prefix /opt/split-sdk
 ```
 
@@ -46,12 +46,13 @@ Nothing here is evidence for a specific RDK or EntOS image.
 
 ## Footprint / size
 
-Both flavors live in one library (`libsplit_sdk`, target `split::sdk`). You link the same library whichever of
-`<split/client_side.hpp>` or `<split/server_side.hpp>` you include. Which product runs is decided when the factory is
-created, not at link time, so the shared runtime refers to both flavors and the linker cannot drop the flavor you do
-not use; only code reachable from neither entry point (for example the server-side `server_side.cpp` object in a
-static link, or Redis when `SPLIT_DEVICE_PROFILE=ON`) can go. How much that saves was not measured. The saving that is
-certain is the device profile, which leaves out Redis, hiredis and OpenSSL.
+The library is split into `split::commons` (shared evaluation, synchronization, streaming and recording),
+`split::server_side` and `split::client_side`. A device links `split::client_side` only, which brings the commons;
+localhost mode, consumer mode (Redis and storage wrappers), segment definitions and the Configs client are in
+`split::server_side` and are not linked. The `split_link_client_only_symbols` test checks that none of those classes
+is in a program that links only the client-side library. The saving in bytes was not measured in a Release build
+(`tools/device-check.sh` prints the size of each library); the device profile additionally leaves out Redis, hiredis and
+OpenSSL, which are part of the server-side library.
 
 **Link for size.** The SDK's CMake does not add section flags itself, so ask for them in your own build:
 

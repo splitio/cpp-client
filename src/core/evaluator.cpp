@@ -148,14 +148,28 @@ bool LocalEvaluator::ConditionMatches(const Ctx& ctx, const Condition& condition
     return true;
 }
 
+namespace {
+
+// What a matcher evaluates: the matching key, or the attribute it selects. nullopt when it selects an attribute
+// that is missing, null, or absent because the request carries no attributes object.
+std::optional<MatchValue> InputFor(const Matcher& m, std::string_view key, const Json* attrs) {
+    if (!m.attribute) return MatchValue::OfKey(key);
+    if (attrs == nullptr || !attrs->is_object()) return std::nullopt;
+    const auto it = attrs->find(*m.attribute);
+    if (it == attrs->end() || it->is_null()) return std::nullopt;
+    return MatchValue::OfAttribute(*it);
+}
+
+}  // namespace
+
 bool LocalEvaluator::MatcherMatches(const Ctx& ctx, const Matcher& m) const {
-    std::optional<MatchValue> input;
-    if (!m.attribute) {
-        input = MatchValue::OfKey(ctx.key);
-    } else if (ctx.attrs != nullptr && ctx.attrs->is_object()) {
-        const auto it = ctx.attrs->find(*m.attribute);
-        if (it != ctx.attrs->end() && !it->is_null()) input = MatchValue::OfAttribute(*it);
-    }
+    const std::optional<MatchValue> input = InputFor(m, ctx.key, ctx.attrs);
+    // A rule on an attribute the request does not carry is false, negated or not (Harness Developer Hub,
+    // "Missing attribute values"; the Dart and Java SDKs). Negation inverts only a rule that could be
+    // evaluated, so "is not in list" is not true for a user who has no such attribute. Without negation a
+    // missing attribute already matches nothing below. A value of the wrong type is not a missing one: it
+    // matches nothing and negation inverts that, as in the Dart and Java SDKs.
+    if (m.negate && m.attribute && !input) return false;
     bool matched = false;
     if (std::holds_alternative<kind::AllKeys>(m.kind)) {
         matched = true;

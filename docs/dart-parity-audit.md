@@ -73,6 +73,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 | C9 | `SplitManager` names, splits and split return `SplitView` with the documented fields. After factory destroy it returns empty or null and logs an ERROR. | §7.1; `factory_hardening` | `Inner::ToView`, `ManagerUsable` | `sdk_test: sdk_manager_exposes_split_views`; `host_safety_test` (non-throw) | IMPL-ONLY | Assert the destroyed-manager log text. The C++ message has no per-method prefix, unlike Dart. P3 |
 | C10 | `SplitView.treatments` lists the treatments of the first ROLLOUT condition, in order. | §7.1 | `ToView` takes the sorted union over all conditions (to be confirmed against JS `collectTreatments`). | `sdk_manager_exposes_split_views` | GAP | Compare against Dart and JS `objectToView`. Test with a flag whose targeting rule uses a treatment the default rule lacks. P3 |
 | C11 | Client-bound attributes (`setAttribute`, …). | Dart: MUST NOT exist | Not present on the new API. | n/a | N/A | none |
+| C12 | A matcher on a missing or null attribute is false even when negated. A wrong-type attribute is not missing: negation still applies. | §4.1, §5.4; `matchers_suite` case 55 | `LocalEvaluator::MatcherMatches` returns false before applying `negate`. | `core_evaluator_test: evaluator_negated_matcher_on_a_missing_attribute_is_false`, `evaluator_negated_matcher_on_a_wrong_type_attribute_still_negates`; Dart fixtures `matchers_suite` case 55 (59/59) | COVERED | none. Python and Rust negate the miss; the shared conformance case `negated_missing_attr-missing-attr-negated` is a documented `cpp` difference. |
 
 ## 4. Validation
 
@@ -177,11 +178,11 @@ The summary counts are at the end, followed by the prioritised run-next list.
 
 | Status | Rows |
 | --- | --- |
-| COVERED | 52 |
+| COVERED | 53 |
 | IMPL-ONLY | 12 |
 | GAP | 25 (6 of them "by design") |
 | N/A | 8 |
-| Total | 97 |
+| Total | 98 |
 
 P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
 

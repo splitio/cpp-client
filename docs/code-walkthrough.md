@@ -135,7 +135,8 @@ Call: `SplitClient::GetTreatment(key, flag, attributes, options)`.
    - The input is the key, or `attributes[matcher.attribute]`.
    - Special kinds: `AllKeys` (always true), `InSegment`, `InLargeSegment`, `Dependency` (evaluates another flag), `InRuleBasedSegment` (key exclusion, excluded segments, then its own conditions).
    - Everything else goes to `core::MatchInput` (`src/core/matcher.cpp`): whitelist, numeric and date comparisons (128-bit integers, with date truncation), sets, string starts/ends/contains, boolean, regex, and semver (equal, >=, <=, between, in list).
-   - `negate` is applied last.
+   - A rule on an attribute the request does not carry (missing, null, or no attributes at all) is false, negated or not, so "is not in list" is not true for a user without that attribute (Harness Developer Hub "Missing attribute values"; Dart spec §4.1/§5.4; Java `AttributeMatcher`). A value of the wrong type is not missing: it matches nothing and `negate` inverts that, as in Dart and Java.
+   - Otherwise `negate` is applied last.
    - A matcher that cannot decide returns nullopt, which throws `Fault`.
 
 Parsing happens once, when flags arrive (`CompileMatcher`), so evaluation only walks compiled structures. An unsupported matcher type makes the flag use a fallback template rather than breaking the whole response.

@@ -236,8 +236,6 @@ struct KnownDifference {
 // SDKs' (Python, Rust, JavaScript), follows the wire format and drops what it cannot read.
 constexpr const char* kStringMatcherObject =
     "fixture writes stringMatcherData as {\"value\": ...}; the wire format is a plain string, so C++ drops the flag";
-constexpr const char* kNegateMissingAttribute =
-    "negated matcher on a missing attribute: Dart returns false (spec 5.4), C++ negates the miss like Python/Rust";
 constexpr const char* kRbsWithoutTrafficType =
     "fixture's rule-based segment has no trafficTypeName; C++ rejects the segment, so the flag errors to control";
 constexpr const char* kPrerequisiteShape =
@@ -249,7 +247,6 @@ const KnownDifference kKnown[] = {
     {"matchers_suite", "flag_greater_than_or_equal_to_semver", kStringMatcherObject, true},
     {"matchers_suite", "flag_less_than_or_equal_to_semver", kStringMatcherObject, true},
     {"matchers_suite", "flag_negate_matches_string", kStringMatcherObject, true},
-    {"matchers_suite", "flag_negate_matches_string", kNegateMissingAttribute, false},
     {"matchers_suite", "flag_in_rule_based_segment", kRbsWithoutTrafficType, true},
     {"engine_features_suite", "flag_with_prerequisite", kPrerequisiteShape, true},
 };

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -525,6 +526,38 @@ SPLIT_TEST(device_streaming_covers_every_served_key_and_routes_updates_by_key) {
     CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 3; }));
     const auto renewed = backend.server->Requests("/v2/auth");
     if (renewed.size() >= 3) CHECK_EQ(renewed.back().raw_query, "s=1.3&users=dev");
+}
+
+// Adding or dropping a key renews the token by stopping the connection that is being opened. That is the SDK's
+// own doing, so it must not be reported as a rejected connection (it was an ERROR line before), and a
+// Destroy() while connecting must not report one either.
+SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    auto config = StreamingConfig(backend, "dev");
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    config.logger = [&](split::LogLevel level, const std::string& message) {
+        if (level != split::LogLevel::kError) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        errors.push_back(message);
+    };
+    {
+        split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+        factory.BlockUntilReady(10s);
+        CHECK(Until([&] { return backend.hub.Connections() == 1; }));
+        for (int i = 0; i < 3; ++i) {
+            auto other = factory.client("dev-extra-" + std::to_string(i));
+            CHECK(other.WaitUntilReady(10s));
+            other.Destroy();
+        }
+        CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 2; }));
+        std::this_thread::sleep_for(500ms);
+        factory.Destroy();
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(errors.size(), std::size_t(0));
+    for (const std::string& line : errors) std::cerr << "unexpected error line: " << line << "\n";
 }
 
 // A large-segment notification names key hashes, so it moves only the key it lists, and nothing is fetched. A

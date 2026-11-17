@@ -7,7 +7,8 @@
 //   discover   wait for ready, list the flags, evaluate every one
 //   evaluate   FLAG=EXPECTED...   fail unless each flag evaluates to the expected treatment
 //   watch      SECONDS            print every update and the sync mode as it happens; with
-//                                 SPLIT_LIVE_WATCH_FLAG=name also every change of that flag's treatment
+//                                 SPLIT_LIVE_WATCH_FLAG=a,b also every change of those flags' treatments
+//   multikey   several keys on one factory: per-key readiness, memberships, whitelist and config
 //   track      deliver an event and the impressions, wait for the service to accept them
 //   rules      evaluate the attribute, semver, whitelist and rule-based-segment flags with inputs chosen to
 //              match (and not match); prints "flag|inputs|treatment|expected|label" and fails on a mismatch
@@ -20,6 +21,7 @@
 // SPLIT_LIVE_ENV=prod switches to the production URLs; the default is staging (split-stage.io).
 // SPLIT_LIVE_TIMEOUT_MS sets Config::connection_timeout (the default is 5000).
 // SPLIT_LIVE_PROXY=http://host:port sends every request through that HTTP proxy.
+// SPLIT_LIVE_{SDK,EVENTS,AUTH,TELEMETRY,STREAMING}_URL replace one staging URL (fallback tests).
 // SPLIT_LIVE_STREAMING=0 turns streaming off. SPLIT_LIVE_POLL_SECONDS sets the polling period.
 #include <algorithm>
 #include <atomic>
@@ -75,6 +77,12 @@ split::ServiceUrls Urls() {
     urls.auth = "https://auth.split-stage.io/api";
     urls.telemetry = "https://telemetry.split-stage.io/api";
     urls.streaming = "https://streaming.split-stage.io";
+    // Point one service somewhere else to test the fallbacks (for example an unreachable streaming host).
+    if (const char* v = std::getenv("SPLIT_LIVE_SDK_URL")) urls.sdk = v;
+    if (const char* v = std::getenv("SPLIT_LIVE_EVENTS_URL")) urls.events = v;
+    if (const char* v = std::getenv("SPLIT_LIVE_AUTH_URL")) urls.auth = v;
+    if (const char* v = std::getenv("SPLIT_LIVE_TELEMETRY_URL")) urls.telemetry = v;
+    if (const char* v = std::getenv("SPLIT_LIVE_STREAMING_URL")) urls.streaming = v;
     return urls;
 }
 
@@ -230,7 +238,16 @@ int Rules(split::client_side::SplitFactory& factory, const std::string& device) 
 
 int Watch(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     const int duration = argc > 4 ? std::atoi(argv[4]) : 120;
-    const char* flag = std::getenv("SPLIT_LIVE_WATCH_FLAG");
+    // SPLIT_LIVE_WATCH_FLAG is one flag name or a comma-separated list.
+    std::vector<std::string> flags;
+    if (const char* list = std::getenv("SPLIT_LIVE_WATCH_FLAG")) {
+        std::string rest = list;
+        for (size_t at; !rest.empty(); rest = at == std::string::npos ? "" : rest.substr(at + 1)) {
+            at = rest.find(',');
+            const std::string name = rest.substr(0, at);
+            if (!name.empty()) flags.push_back(name);
+        }
+    }
     factory.client().On(split::SdkEvent::kSdkUpdate, [](split::SdkEvent, const split::EventMetadata* metadata) {
         std::string names;
         for (const auto& name : metadata->names) names += (names.empty() ? "" : ",") + name;
@@ -239,20 +256,78 @@ int Watch(split::client_side::SplitFactory& factory, [[maybe_unused]] const std:
     });
     Say("watching for " + std::to_string(duration) + " s; change something in the staging UI now");
     split::SyncMode last = factory.status().mode;
-    std::string treatment = flag ? factory.client().GetTreatment(flag) : "";
+    std::map<std::string, std::string> treatments;
     Say(std::string("mode: ") + ModeName(last));
-    if (flag) Say(std::string(flag) + " = " + treatment);
+    for (const std::string& flag : flags) {
+        treatments[flag] = factory.client().GetTreatment(flag);
+        Say(flag + " = " + treatments[flag]);
+    }
     for (int i = 0; i < duration * 5; ++i) {
         std::this_thread::sleep_for(milliseconds(200));
         const split::SyncMode mode = factory.status().mode;
         if (mode != last) Say(std::string("mode: ") + ModeName(mode));
         last = mode;
-        if (!flag) continue;
-        const std::string now = factory.client().GetTreatment(flag);
-        if (now != treatment) Say(std::string(flag) + " changed: " + treatment + " -> " + now);
-        treatment = now;
+        for (const std::string& flag : flags) {
+            const std::string now = factory.client().GetTreatment(flag);
+            if (now != treatments[flag]) Say(flag + " changed: " + treatments[flag] + " -> " + now);
+            treatments[flag] = now;
+        }
     }
     return 0;
+}
+
+// Several keys on one factory: every key has its own memberships and readiness; the flags are shared.
+int MultiKey(split::client_side::SplitFactory& factory) {
+    int failures = 0;
+    const auto expect = [&](const std::string& name, bool ok) {
+        Say(std::string(ok ? "PASS " : "FAIL ") + name);
+        failures += ok ? 0 : 1;
+    };
+    struct Case {
+        std::string key;
+        std::string segment, whitelist, config;
+    };
+    // rsdk_beta_users holds seg-1 and seg-2; "mayank" is whitelisted; cfg-on has the rsdk_config treatment.
+    const std::vector<Case> cases = {{"seg-1", "on", "off", "off"},     {"seg-2", "on", "off", "off"},
+                                     {"seg-9", "off", "off", "off"},    {"mayank", "off", "on", "off"},
+                                     {"cfg-on", "off", "off", "on"}};
+    std::vector<std::pair<std::string, split::client_side::SplitClient>> clients;
+    for (const Case& c : cases) {
+        const auto started = Clock::now();
+        auto client = factory.client(c.key);
+        const bool ready = client.WaitUntilReady(seconds(10));
+        const long ms = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - started).count());
+        expect("key " + c.key + " ready (" + std::to_string(ms) + " ms)", ready);
+        clients.emplace_back(c.key, std::move(client));
+    }
+    for (size_t i = 0; i < cases.size(); ++i) {
+        const Case& c = cases[i];
+        const auto& client = clients[i].second;
+        expect("key " + c.key + " rsdk_segment=" + c.segment, client.GetTreatment("rsdk_segment") == c.segment);
+        expect("key " + c.key + " rsdk_whitelist=" + c.whitelist, client.GetTreatment("rsdk_whitelist") == c.whitelist);
+        const auto config = client.GetTreatmentWithConfig("rsdk_config");
+        expect("key " + c.key + " rsdk_config=" + c.config, config.treatment == c.config);
+        if (c.config == "on")
+            expect("key cfg-on config string", config.config && *config.config == "{\"color\":\"blue\",\"size\":3}");
+        else
+            expect("key " + c.key + " has no config", !config.config);
+    }
+    // Same flags, same answer as a single-key factory would give for the shared rollout flag.
+    expect("rsdk_rollout identical for one key through two clients",
+           factory.client("seg-1").GetTreatment("rsdk_rollout") == clients[0].second.GetTreatment("rsdk_rollout"));
+    // Destroying one client leaves the others working.
+    clients[0].second.Destroy();
+    expect("other keys keep evaluating after one client is destroyed", clients[1].second.GetTreatment("rsdk_segment") == "on");
+    // A few more keys at once: each becomes ready on its own memberships.
+    int ready_count = 0;
+    std::vector<split::client_side::SplitClient> extra;
+    const auto started = Clock::now();
+    for (int i = 0; i < 20; ++i) extra.push_back(factory.client("mk-extra-" + std::to_string(i)));
+    for (auto& client : extra) ready_count += client.WaitUntilReady(seconds(20)) ? 1 : 0;
+    Say("20 extra keys ready: " + std::to_string(ready_count) + " in " +
+        std::to_string(static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - started).count())) + " ms");
+    expect("20 extra keys all ready", ready_count == 20);
+    return failures == 0 ? 0 : 1;
 }
 
 int Track(split::client_side::SplitFactory& factory, const std::string& device) {
@@ -490,6 +565,7 @@ int main(int argc, char** argv) {
         if (mode == "rules") code = Rules(*factory, device);
         if (mode == "watch") code = Watch(*factory, device, argc, argv);
         if (mode == "track") code = Track(*factory, device);
+        if (mode == "multikey") code = MultiKey(*factory);
         if (mode == "soak") code = Soak(*factory, device, argc, argv);
         factory->Destroy();
         return code;

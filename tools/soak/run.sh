@@ -13,7 +13,13 @@
 #   RSS_SLOPE_MB_PER_HOUR   fail above this memory growth; 0 reports it without failing (default 0)
 #   THREADS_GROWTH          fail when threads grow by more than this after warm-up (default 8)
 #   FDS_GROWTH              fail when open files grow by more than this after warm-up (default 8)
+#   WALL_LIMIT_SECONDS      stop the soak this many seconds after this script started (build included) and still
+#                           analyze what was sampled; 0 means no limit. Set it below the CI stage timeout, which
+#                           discards everything when it kills a run.
 set -euo pipefail
+script_start=$(date +%s)
+wall_limit=${WALL_LIMIT_SECONDS:-0}
+truncated=0
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 key_file=${1:?path to a file holding the client-side SDK key}
@@ -43,13 +49,20 @@ while kill -0 "$pid" 2>/dev/null; do
     threads=$(awk '/^Threads:/ {print $2}' "/proc/$pid/status" 2>/dev/null || true)
     fds=$(find "/proc/$pid/fd" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' ')
     if [ -n "$rss" ]; then echo "$((now - start)),$now,$rss,$threads,$fds" >>"$out/samples.csv"; fi
+    if [ "$wall_limit" -gt 0 ] && [ "$truncated" -eq 0 ] && [ $((now - script_start)) -ge "$wall_limit" ]; then
+        echo "soak: wall limit of ${wall_limit}s reached, stopping live_check and analyzing what was sampled"
+        truncated=1
+        kill -TERM "$pid" 2>/dev/null || true
+    fi
     sleep "$sample"
 done
 status=0
 wait "$pid" || status=$?
 echo "soak: live_check exited with $status"
 tail -n 5 "$out/live.log" | sed 's/^/  /'
+# A run stopped on purpose is judged on its last progress line, since live_check prints PASS or FAIL only at the end.
+if [ "$truncated" -eq 1 ]; then status=0; fi
 
 analyze=0
-python3 "$here/analyze.py" "$out" "$duration" "$status" || analyze=$?
+python3 "$here/analyze.py" "$out" "$duration" "$status" "$truncated" || analyze=$?
 [ "$status" -eq 0 ] && [ "$analyze" -eq 0 ]

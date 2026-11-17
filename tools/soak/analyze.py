@@ -44,6 +44,7 @@ def last_progress(log):
 
 def main():
     out, duration, status = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+    truncated = len(sys.argv) > 4 and sys.argv[4] == "1"
     limit_slope = float(os.environ.get("RSS_SLOPE_MB_PER_HOUR", "0"))
     limit_threads = int(os.environ.get("THREADS_GROWTH", "8"))
     limit_fds = int(os.environ.get("FDS_GROWTH", "8"))
@@ -65,8 +66,15 @@ def main():
     }
     checks = []
 
+    summary["truncated"] = truncated
     final_line = next((l for l in reversed(log.splitlines()) if " soakkeys: " in l), "")
-    checks.append(("live_check_reports_pass", status == 0 and " PASS soakkeys" in final_line, final_line or "no final line"))
+    if truncated:
+        # Stopped on purpose at the wall limit: live_check never printed its verdict, so judge the last progress line.
+        progress = summary["progress"]
+        clean = bool(progress) and all(progress.get(k, 1) == 0 for k in ("controls", "slow", "not_ready"))
+        checks.append(("live_check_clean_until_stopped", clean, f"stopped at the wall limit; last progress {json.dumps(progress)}"))
+    else:
+        checks.append(("live_check_reports_pass", status == 0 and " PASS soakkeys" in final_line, final_line or "no final line"))
 
     if len(after) >= 3:
         slope = slope_per_hour([(r["elapsed_s"], r["rss_kb"] / 1024.0) for r in after])

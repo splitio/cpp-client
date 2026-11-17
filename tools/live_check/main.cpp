@@ -1079,6 +1079,7 @@ int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::
 int SoakKeys(split::client_side::SplitFactory& factory, int argc, char** argv) {
     const int duration = argc > 4 ? std::atoi(argv[4]) : 3600;
     const int live = argc > 5 ? std::atoi(argv[5]) : 50;
+    const bool churn = !(argc > 6 && std::string(argv[6]) == "nochurn");
     std::vector<std::string> flags;
     for (const auto& view : factory.manager().Splits()) flags.push_back(view.name);
     std::mutex mutex;
@@ -1125,7 +1126,7 @@ int SoakKeys(split::client_side::SplitFactory& factory, int argc, char** argv) {
             for (auto& entry : clients) entry.second.Track("user", "soak_event", 1.0);
             tracked += static_cast<int>(clients.size());
         }
-        if ((elapsed / 10) % 2 == 1) {
+        if (churn && (elapsed / 10) % 2 == 1) {
             std::optional<std::pair<std::string, split::client_side::SplitClient>> oldest;
             {
                 std::lock_guard<std::mutex> lock(mutex);

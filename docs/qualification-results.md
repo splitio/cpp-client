@@ -732,6 +732,61 @@ Not covered by this round: a server-side key (so no server-side flavor on stagin
 staging (the Python SDK needs a server-side key), proxy authentication and TLS inspection, a partial outage (some hosts
 reachable, others not), and real devices.
 
+## Client-side live run, part 2: parity, flag sets, events, network, many keys (17 November 2026)
+
+Same staging environment and tools as the section above (`parity`, `flagsets`, `events`, `network`, `soakkeys`, with
+`tools/live_check/events_tap.py` and `tools/live_check/auth_proxy.py`). Linux runs are Ubuntu 24.04 in a container
+(OpenSSL libcurl); macOS uses the system libcurl (Secure Transport).
+
+| Area | Result |
+|---|---|
+| Parity with the Dart SDK | 200 keys x 6 attribute sets x 19 flags = 22,800 evaluations through the C++ SDK and through the Dart SDK (`dart:stable`, same staging data): 0 differences in treatment, config, label and change number. |
+| Flag sets | 21 checks, 0 failed: sets `backend` and `frontend`, a padded, an invalid and a duplicate name in the filter, flags outside the filter are `control`, and `Manager` lists only the filtered flags. |
+| Events | Interval flush, flush on `Destroy`, event queue full (`eD=50` in the usage metrics) and impression queue full (`iDr=4000`) behave as specified. |
+| Proxy authentication | Basic and Bearer work. Wrong or missing credentials: never ready, evaluation does not block, `Destroy` returns in 5 s. |
+| Public-key pinning | A pin that matches the SDK host: ready. A wrong pin: refused (`SSL public key does not match pinned public key`), not ready, evaluation returns control. macOS and Linux. |
+| Custom CA bundle | Linux: only an unrelated CA trusted gives "unable to get local issuer certificate" and the SDK stays not ready; the system bundle as the custom CA gives ready. macOS (Secure Transport): refused with a configuration error. See the finding below. |
+| Events and telemetry hosts down | Refused connections and a server that accepts and never answers: the SDK stays ready, evaluation is never blocked (20 to 97 microseconds), `Flush(3 s)` returns in 1 ms and 3.0 s, `Destroy` in 5.0 s and 6.5 s. |
+
+Findings, fixed:
+
+- **A custom CA bundle did not replace the default trust.** libcurl keeps its compiled-in CA file and directory when only
+  an in-memory bundle is set, so with `tls.ca_pem` set to an unrelated CA the SDK still connected to staging (Linux and
+  macOS). Fixed in `src/runtime/http.cpp`: the defaults are cleared first. The Secure Transport backend ignores an
+  in-memory bundle, so it is refused with a configuration error instead of silently trusting the system store. The Linux
+  behaviour is covered by the live check only (the unit tests have no HTTPS server); the refusal has the unit test
+  `http_custom_ca_is_refused_where_the_backend_would_ignore_it`.
+- **`Flush` chased data queued while it ran.** With constant evaluation the queue never emptied, so `Flush` (and the
+  flush inside destroying one client) ran to the full timeout, cut the last request off and logged a delivery error on a
+  healthy network. Fixed in `src/runtime/delivery.cpp`: a flush sends what was queued when it started. Test
+  `flush_does_not_chase_data_queued_while_it_runs` (failed before the fix).
+
+Many keys over time: `live_check soakkeys` holds 50 keys on one factory, evaluates them from four threads, tracks one event
+per key every 10 s and, in the churn run, destroys the oldest key's client and adds a new key every 20 s (which renews
+the streaming token). Linux, Ubuntu 24.04 in a container, both runs against staging with streaming on.
+
+| Run | Length | Evaluations | Control | Slow (over 50 ms) | Keys not ready | Threads | Resident memory |
+|---|---|---|---|---|---|---|---|
+| With churn (180 keys added and dropped) | 1 hour | 1,322,704 | 1,368 | 6 | 3 | 14 | 27 MB at 1 min, 29 MB at 5 min, 35 MB at 20 min, 46 MB at 30 min, 52 MB at 60 min |
+| Without churn | 50 minutes | 907,630 | 0 | 9 | 0 | 13 | 26 MB at 5 min, 30 MB at 30 min, 32 MB at 50 min |
+
+Both runs are marked FAIL by the tool because its checks are strict (no control, no slow evaluation, no key not ready).
+What they showed:
+
+- Evaluation stayed fast and threads did not grow. The slow evaluations (6 and 9 in over a million) were not explained;
+  the containers shared the machine with builds and the other run, and each is a single call over 50 ms.
+- The 1,368 control answers and the 3 keys not ready come from one event: about 32 minutes in, the container's network
+  dropped for about 2 minutes (timeouts, and one TLS handshake failure on a default-trust connection). The SDK
+  recovered on its own and went back to streaming; three keys added during the drop did not become ready within 30 s,
+  and evaluations for them returned control until they did. No evaluation after that returned control.
+- **Open: resident memory grows slowly in both runs.** Without churn it rose about 6 MB in 50 minutes, in steps with long
+  flat stretches (about 0.1 MB a minute, slowing). With churn it rose about 25 MB in an hour (about 0.4 MB a minute
+  before the network drop, and a 9 MB step during it), which is roughly 100 kB per key added and dropped. It is not
+  known whether this is retained data, allocator fragmentation or a bounded cache filling. A longer run under a heap
+  profiler is needed before the SDK is called leak-free over days. The impression queue also reported being full about
+  every 28 s (1 impression dropped each time): the soak evaluates 300 times a second against a default queue of 10,000
+  and a 30 s period, which is more than a device does.
+
 ## Not covered yet
 
 - x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).

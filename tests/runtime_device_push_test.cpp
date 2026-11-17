@@ -333,6 +333,7 @@ struct Backend {
     std::int64_t segments_cn = 1;
     std::int64_t large_cn = 1;
     int auth_status = 200;
+    std::atomic<int> membership_delay_ms{0};
     std::vector<split_test::Request> memberships_requests;
     std::unique_ptr<split_test::MockServer> server;
 
@@ -364,7 +365,8 @@ struct Backend {
                 Json ls = Json::array();
                 for (const auto& n : large) ls.push_back({{"n", n}});
                 return {200,
-                        Json{{"ms", {{"k", ms}, {"cn", segments_cn}}}, {"ls", {{"k", ls}, {"cn", large_cn}}}}.dump()};
+                        Json{{"ms", {{"k", ms}, {"cn", segments_cn}}}, {"ls", {{"k", ls}, {"cn", large_cn}}}}.dump(),
+                        membership_delay_ms.load()};
             }
             return {200, ""};
         });
@@ -555,6 +557,32 @@ SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
         std::this_thread::sleep_for(500ms);
         factory.Destroy();
     }
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(errors.size(), std::size_t(0));
+    for (const std::string& line : errors) std::cerr << "unexpected error line: " << line << "\n";
+}
+
+// Destroy() cuts a membership request that is still out. That is the SDK stopping, not a failed fetch, so it
+// must not be reported as an error.
+SPLIT_TEST(device_destroy_during_a_membership_fetch_logs_no_error) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    auto config = StreamingConfig(backend, "dev");
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    config.logger = [&](split::LogLevel level, const std::string& message) {
+        if (level != split::LogLevel::kError) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        errors.push_back(message);
+    };
+    split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+    factory.BlockUntilReady(10s);
+    backend.membership_delay_ms = 3000;
+    const auto fetches = backend.MembershipFetches();
+    auto slow = factory.client("slow-key");
+    CHECK(Until([&] { return backend.MembershipFetches() > fetches; }));
+    std::this_thread::sleep_for(200ms);  // the request is now waiting on the server
+    factory.Destroy();
     std::lock_guard<std::mutex> lock(mutex);
     CHECK_EQ(errors.size(), std::size_t(0));
     for (const std::string& line : errors) std::cerr << "unexpected error line: " << line << "\n";

@@ -558,9 +558,10 @@ R Inner::Evaluate(core::Method method, const std::string& key, const Attributes*
 
 bool Inner::AcceptsKey(const std::string& matching_key, const char* op) const {
     if (!device_key_ || flavor_->Serves(matching_key)) return true;
-    logger_.Error(std::string(op) +
-                  ": this factory does not serve that key (ask for factory.client(key) first); nothing is evaluated "
-                  "or recorded");
+    logger_.Error(
+        std::string(op) +
+        ": this factory does not serve that key (its client was destroyed, or it was never requested: ask for "
+        "factory.client(key) first); nothing is evaluated or recorded");
     return false;
 }
 

@@ -74,6 +74,8 @@ private:
                 options.till = till;
                 fetched = api_->Fetch(key_, options);
             } catch (const ApiError& e) {
+                // Destroy() or a removed key cut the request short: that is not a failure to report.
+                if (sync_.stop().StopRequested() || retired_.load()) return false;
                 sync_.logger().Error("Exception raised while fetching memberships");
                 sync_.logger().Debug(std::string("Exception information: ") + e.what());
                 return false;

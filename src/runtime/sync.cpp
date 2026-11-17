@@ -107,8 +107,11 @@ FlagsFetch SyncContext::FetchPage(std::int64_t cn, std::int64_t rbs_cn, const Fe
             logger_.Error("Exception caught: the amount of flag sets provided are big causing uri length error.");
             throw SyncError(SyncError::Kind::kUriTooLong, "URI is too long due to FlagSets count");
         }
-        logger_.Error("Exception raised while fetching feature flags");
-        logger_.Debug(std::string("Exception information: ") + e.what());
+        // Destroy() cut the request short: the sync ends, and there is nothing to report.
+        if (!stop().StopRequested()) {
+            logger_.Error("Exception raised while fetching feature flags");
+            logger_.Debug(std::string("Exception information: ") + e.what());
+        }
         const bool client_error = e.status() && IsClientErrorStatus(*e.status());
         throw SyncError(client_error ? SyncError::Kind::kClientError : SyncError::Kind::kApi, e.what());
     }

@@ -56,6 +56,8 @@ std::mutex g_out;
 std::mutex g_seen;
 std::vector<std::pair<split::LogLevel, std::string>> g_logs;
 std::vector<split::ImpressionData> g_impressions;
+// Only the modes that assert on impressions keep them: a long soak must not grow with every evaluation.
+bool g_capture_impressions = false;
 const Clock::time_point g_start = Clock::now();
 
 long Elapsed() { return static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - g_start).count()); }
@@ -118,6 +120,7 @@ split::client_side::Config BaseConfig() {
     };
     config.impression_listener = [](const split::ImpressionData& data) {
         std::lock_guard<std::mutex> lock(g_seen);
+        if (!g_capture_impressions) return;
         g_impressions.push_back(data);
     };
     return config;
@@ -893,6 +896,7 @@ int main(int argc, char** argv) {
         std::cerr << "cannot read the SDK key file\n";
         return 2;
     }
+    g_capture_impressions = mode == "validate" || mode == "impressions";
     try {
         Say("environment: " + std::string(Urls().sdk.find("split-stage") != std::string::npos ? "staging" : "prod") +
             ", streaming " + (BaseConfig().streaming_enabled ? "on" : "off"));

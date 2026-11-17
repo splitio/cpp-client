@@ -688,6 +688,50 @@ initializer in the new Configs runtime test); it was fixed before the runs above
 The first GCC 11 attempt failed to compile `core_int128_test.cpp`: `-Wpedantic` rejects the compiler's `__int128` as a
 type name. The test now declares it with `__extension__`. As with the earlier case, the macOS build did not catch it.
 
+## Client-side live run: validation, impressions, outage, Linux soak (17 November 2026)
+
+Staging, the client-side key of the `Staging-onboarding` environment, `tools/live_check` modes `validate`, `impressions`,
+`multikey` and `outage`. The impressions runs went through `tools/live_check/events_tap.py`, a local tap that forwards
+every request to the real events service and prints what it carried (structure only, never the key), so what the
+service received is read from the wire and not only from the SDK's listener. Flags were not changed for these runs.
+
+| Area | Result |
+|---|---|
+| Validation (Rust plan V-1 to V-19, T-2 to T-6) | 61 checks, 0 failed, macOS and Linux. Empty, 251-character and 250-character keys; empty, padded and mixed flag lists; event types of 80 and 81 characters and with `:`; traffic types empty and upper-case; NaN value; string, bool, int, double, null and list properties; 301 properties; properties over 32768 bytes; manager `Split("")`; calls after a client and after a factory `Destroy`. Each invalid call returns the safe value, logs the documented text at the documented level and records no impression. |
+| Impressions in DEBUG | 5 calls, 5 impressions on the wire, each `pt` the time of the one before. A flush is accepted by the service. |
+| Impressions in OPTIMIZED | 5 calls, the listener hears 5, the wire gets 1 impression and a count of `rc=4`. 100 calls give 1 impression and `rc=99`. |
+| Impressions in NONE | The listener hears 5, no impression is posted, a count (`rc=5`) is, and the key is posted to `v1/keys/cs` on the telemetry host. |
+| Labels | `default rule`, `whitelisted`, `in segment rsdk_beta_users` match the service's rules. A flag that does not exist records no impression and warns. With `labels_enabled=false` the label is absent in the listener and on the wire. |
+| Properties | Carried to the listener and to the wire as a JSON string. |
+| Interval | With a 2 s impressions period and no `Flush`, the post reached the service 2.4 s after the call. |
+| Bulk size | 12,000 impressions with a bulk size of 5000 are posted as 5000, 5000 and 2000 (checked against a tap that does not forward). |
+| `impressionsDisabled` flag | `rsdk_imp_off`: not in the impressions bulk, counted (`rc=3`), and the listener still hears it. |
+| Outage, warm and cold | As on 11 November (see above), repeated after today's changes: 11,008 and 4,807 evaluations, 0 changed, 0 slow (slowest pass 520 and 628 microseconds), no exception, no flush overrun. The SDK keeps serving the flags it has, becomes ready by itself in the cold case (58 s, after the path is back), and returns to streaming without a restart. After a silent link it notices the dead stream after the 70 s idle timeout, goes to polling, and streaming comes back when the path does. |
+| Linux soak | Ubuntu 24.04 in a container, 10 minutes, 211,508 evaluations of all flags, streaming: resident memory 18,684 kB at 32 s and 18,808 kB at 572 s, 10 threads throughout. |
+| Multi-key | 5 keys on one factory with the right treatments and configs, 20 more keys ready in 1.2 s to 1.5 s, one client destroyed without harming the others (macOS and Linux, 28 checks). |
+
+OPTIMIZED counts only the impressions that were deduped (`rc` is the number of calls minus the one sent), as in the
+JavaScript SDK, Python and the Dart specification (13.2). The Rust test plan expects `rc` to equal the number of calls
+(I-16); that is a Rust difference, not a C++ one.
+
+Findings, fixed:
+
+- A stream stopped by the SDK itself (a key added or dropped, or `Destroy`) logged `Streaming connection rejected with
+  status 0` at error level and went through backoff. Fixed in `src/runtime/push.cpp`; test
+  `device_streaming_renewing_the_token_for_a_key_logs_no_error` (2 error lines before the fix, none after).
+- A membership or flag request that was still out when `Destroy` ran logged `Exception raised while fetching ...` at
+  error level. Fixed in `src/client_side/memberships.cpp` and `src/runtime/sync.cpp`; test
+  `device_destroy_during_a_membership_fetch_logs_no_error` (1 error line before, none after).
+- The message for a call on a destroyed key's client now says that a destroyed client is one way to reach it.
+
+A first Linux soak showed memory growing 8 MB a minute. It was the test tool: `live_check` kept every impression the
+listener heard for its checks. It now keeps them only in the `validate` and `impressions` modes; the soak above is the
+re-run, and the library was not changed for it.
+
+Not covered by this round: a server-side key (so no server-side flavor on staging), the Python and Dart parity grid against
+staging (the Python SDK needs a server-side key), proxy authentication and TLS inspection, a partial outage (some hosts
+reachable, others not), and real devices.
+
 ## Not covered yet
 
 - x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).

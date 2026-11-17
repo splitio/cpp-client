@@ -2,6 +2,8 @@
 #include <string>
 #include <thread>
 
+#include <curl/curl.h>
+
 #include "check.hpp"
 #include "client_side/flavor.hpp"
 #include "mock_server.hpp"
@@ -322,4 +324,23 @@ SPLIT_TEST(auth_errors_never_echo_response_bodies) {
             CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
         }
     }
+}
+
+// A custom CA bundle is either enforced or refused, never silently ignored: the Secure Transport backend
+// would trust the system store instead, so it answers with a configuration error.
+SPLIT_TEST(http_custom_ca_is_refused_where_the_backend_would_ignore_it) {
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    if (info == nullptr || info->ssl_version == nullptr ||
+        std::string(info->ssl_version).find("SecureTransport") == std::string::npos) {
+        return;
+    }
+    auto c = MakeConfig();
+    c.tls.ca_pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    bool refused = false;
+    try {
+        HttpClient(c).Get("https://127.0.0.1:9/api", "x", {}, {});
+    } catch (const HttpError& e) {
+        refused = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(refused);
 }

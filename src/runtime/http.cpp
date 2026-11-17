@@ -6,6 +6,7 @@
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <string_view>
 
 #include <curl/curl.h>
 
@@ -483,9 +484,25 @@ void ApplyProxy(Easy& easy, const ProxyConfig& proxy) {
     }
 }
 
+// A custom CA bundle replaces the default trust: libcurl keeps its compiled-in CA file and
+// directory (for example /etc/ssl/certs on Debian) unless they are cleared, which would make the
+// custom bundle only an addition. Apple's Secure Transport backend ignores an in-memory bundle
+// without reporting it, so it is refused rather than silently trusting the system store.
+void ApplyCustomCa(CURL* h, const std::string& pem) {
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    if (info != nullptr && info->ssl_version != nullptr &&
+        std::string_view(info->ssl_version).find("SecureTransport") != std::string_view::npos) {
+        throw HttpError(HttpError::Kind::kConfig,
+                        "a custom CA bundle is not supported by this libcurl TLS backend (Secure Transport)");
+    }
+    curl_easy_setopt(h, CURLOPT_CAINFO, nullptr);
+    curl_easy_setopt(h, CURLOPT_CAPATH, nullptr);
+    SetBlob(h, CURLOPT_CAINFO_BLOB, pem, "a custom CA bundle");
+}
+
 // Custom CA bundle, public key pins and the client certificate.
 void ApplyTls(CURL* h, const TlsConfig& tls, const std::string& url) {
-    if (tls.ca_pem) SetBlob(h, CURLOPT_CAINFO_BLOB, *tls.ca_pem, "a custom CA bundle");
+    if (tls.ca_pem) ApplyCustomCa(h, *tls.ca_pem);
     if (const std::string pins = PinsForUrl(tls, url); !pins.empty()) {
         if (curl_easy_setopt(h, CURLOPT_PINNEDPUBLICKEY, pins.c_str()) != CURLE_OK) {
             throw HttpError(HttpError::Kind::kConfig,

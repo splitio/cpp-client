@@ -86,7 +86,9 @@ struct ProxyConfig {
 
 // Custom TLS trust, client certificate and public-key pinning for every HTTPS request.
 struct TlsConfig {
-    // Trusted CA certificates (PEM). Replaces libcurl's default bundle. Needs libcurl 7.77.
+    // Trusted CA certificates (PEM). Replaces libcurl's default trust: nothing else is trusted. Needs
+    // libcurl 7.77 and a TLS backend that supports it (OpenSSL, GnuTLS, mbedTLS, wolfSSL, Schannel);
+    // Apple's Secure Transport is refused with a configuration error.
     std::optional<std::string> ca_pem;
     // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
     std::optional<std::string> client_identity_pem;

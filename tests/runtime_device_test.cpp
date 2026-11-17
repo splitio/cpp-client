@@ -570,6 +570,39 @@ SPLIT_TEST(flush_waits_for_a_send_the_delivery_thread_already_has_in_flight) {
     factory.Destroy();
 }
 
+// A busy application keeps queueing impressions while it flushes. Flush sends what was queued when it was
+// called, not whatever keeps arriving: chasing the queue until it is empty never ends under constant load, so
+// the caller would wait for the whole timeout and be told the delivery failed. The load here does not depend on
+// how fast the machine is: every post takes 150 ms and a new impression arrives every 5 ms, so there are always
+// about 30 more in the queue when a post returns.
+SPLIT_TEST(flush_does_not_chase_data_queued_while_it_runs) {
+    DeviceBackend backend;
+    backend.set("dev", MembershipsBody({"s1"}, {}));
+    auto logs = std::make_shared<Logs>();
+    auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
+    factory.BlockUntilReady(10s);
+    auto client = factory.client();
+    for (int i = 0; i < 20; ++i) client.GetTreatment("seg");
+    backend.slow_posts_ms = 150;
+    std::atomic<bool> stop{false};
+    std::thread busy([&] {
+        while (!stop) {
+            client.GetTreatment("seg");
+            std::this_thread::sleep_for(5ms);
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    const bool delivered = client.Flush(3s);
+    const auto took = std::chrono::steady_clock::now() - start;
+    stop = true;
+    busy.join();
+    CHECK(delivered);
+    CHECK(took < 1500ms);
+    CHECK(PostedImpressions(backend) >= std::size_t(20));
+    backend.slow_posts_ms = 0;
+    factory.Destroy();
+}
+
 // Flush(timeout) is a promise to the caller about how long it blocks. The config's own connect and
 // read timeouts are 5 s here, so a service that never answers must still be given up on at 500 ms.
 SPLIT_TEST(flush_returns_at_its_deadline_when_the_service_does_not_answer) {

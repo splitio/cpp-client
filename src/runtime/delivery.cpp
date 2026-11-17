@@ -345,19 +345,24 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
 }
 
 bool DataSync::FlushNow(Clock::time_point deadline) {
-    auto drain_until = [&](auto&& sync) {
+    // What is queued now is what this flush owes: data recorded while it runs belongs to the next one, or
+    // a busy application would keep it draining until the deadline.
+    const std::pair<std::size_t, std::size_t> queued = recorder_->Pending();
+    auto drain_until = [&](auto&& sync, std::size_t owed) {
+        std::size_t sent = 0;
         while (Clock::now() < deadline) {
             const std::optional<std::size_t> n = sync();
             if (!n) return false;
-            if (*n == 0) return true;
+            sent += *n;
+            if (*n == 0 || sent >= owed) return true;
         }
         return false;
     };
     // The four kinds go out side by side, so one that stalls cannot use up the time of the others,
     // and each runs under the deadline, so a stalled request ends when the caller's time is up.
     const std::array<std::function<bool()>, 4> kinds = {
-        [&] { return drain_until([&] { return SyncImpressions(); }); },
-        [&] { return drain_until([&] { return SyncEvents(); }); },
+        [&] { return drain_until([&] { return SyncImpressions(); }, queued.first); },
+        [&] { return drain_until([&] { return SyncEvents(); }, queued.second); },
         [&] { return SyncCounts(); },
         [&] { return SyncUniqueKeys(); },
     };

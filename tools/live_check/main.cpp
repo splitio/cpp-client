@@ -17,6 +17,17 @@
 //   impressions SCENARIO   debug|optimized|none|nolabels|labels|props|interval|bulk|count100|disabled: evaluate
 //              with that impressions setup and print what the listener saw (send SPLIT_LIVE_EVENTS_URL to
 //              tools/live_check/events_tap.py to see what reaches the service)
+//   parity     OUTFILE [KEYS]   evaluate parity-key-1..KEYS with six attribute sets over every flag and write
+//              key|attributes|flag|treatment|config|label|changeNumber, the format of the Dart reference
+//              (use SPLIT_LIVE_STREAMING=0 and point SPLIT_LIVE_EVENTS_URL/TELEMETRY_URL at a closed port)
+//   flagsets   flag sets: the by-set evaluation calls, set-name validation and the sync filter (flag_filter)
+//   events SCENARIO   interval|destroy|queue|impqueue: when events and impressions are delivered, and what happens
+//              when a queue is full (watch the service side with tools/live_check/events_tap.py on both the
+//              events and the telemetry URL)
+//   network KIND ARGS... ready|notready   one network setup, and whether the SDK may become ready with it:
+//              proxy PORT basic USER PASSWORD | proxy PORT bearer TOKEN | proxy PORT none (tools/live_check/
+//              auth_proxy.py), pin PIN (sha256//... for the staging SDK host), ca PEM_FILE (the only trusted CA),
+//              sinks (events and telemetry URLs from the environment point at dead or silent servers)
 //   negative   bad key, unreachable service, wrong host: nothing may throw or hang
 //   soak       SECONDS            evaluate and poll for a while, print resident memory and threads
 //   outage     SECONDS            evaluate every 250 ms while the network path is cut and restored (see
@@ -36,6 +47,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -687,6 +699,289 @@ int Impressions(const std::string& key, const std::string& device, const std::st
     return failures == 0 ? 0 : 1;
 }
 
+// "plan=free;age=30" -> {plan: "free", age: 30}. A value is read as JSON when it parses (a whole number, a list of
+// strings), otherwise it is a string: the same reading as the Dart and Python references.
+split::Attributes ParseAttributes(const std::string& text) {
+    split::Attributes out;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find(';', start);
+        if (end == std::string::npos) end = text.size();
+        const std::string pair = text.substr(start, end - start);
+        start = end + 1;
+        const size_t eq = pair.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string name = pair.substr(0, eq), raw = pair.substr(eq + 1);
+        const bool digits = !raw.empty() && raw.find_first_not_of("0123456789") == std::string::npos;
+        if (digits) {
+            out[name] = static_cast<std::int64_t>(std::stoll(raw));
+        } else if (raw.size() >= 2 && raw.front() == '[' && raw.back() == ']') {
+            std::vector<std::string> items;
+            size_t at = 1;
+            while (at < raw.size() - 1) {
+                size_t comma = raw.find(',', at);
+                if (comma == std::string::npos || comma > raw.size() - 1) comma = raw.size() - 1;
+                std::string item = raw.substr(at, comma - at);
+                item.erase(std::remove(item.begin(), item.end(), '"'), item.end());
+                items.push_back(item);
+                at = comma + 1;
+            }
+            out[name] = items;
+        } else {
+            out[name] = raw;
+        }
+    }
+    return out;
+}
+
+int Parity(split::client_side::SplitFactory& factory, int argc, char** argv) {
+    if (argc < 5) {
+        Say("usage: parity OUTFILE [KEYS]");
+        return 2;
+    }
+    const int keys = argc > 5 ? std::atoi(argv[5]) : 20;
+    const std::vector<std::string> sets = {"", "plan=premium", "plan=free;age=30", "country=DE", "roles=[\"admin\"]",
+                                           "app_version=2.1.0"};
+    std::vector<std::string> flags;
+    for (const auto& view : factory.manager().Splits()) flags.push_back(view.name);
+    std::sort(flags.begin(), flags.end());
+    std::ofstream out(argv[4]);
+    size_t lines = 0;
+    for (int n = 1; n <= keys; ++n) {
+        const std::string key = "parity-key-" + std::to_string(n);
+        const auto client = factory.client(key);
+        if (!client.WaitUntilReady(seconds(30))) {
+            Say("key " + key + " not ready");
+            return 1;
+        }
+        for (const std::string& set : sets) {
+            const split::Attributes attributes = ParseAttributes(set);
+            for (const std::string& flag : flags) {
+                const auto d = client.GetTreatmentDetails(flag, &attributes);
+                out << key << '|' << set << '|' << flag << '|' << d.treatment << '|' << d.config.value_or("") << '|'
+                    << d.label.value_or("") << '|' << (d.change_number ? std::to_string(*d.change_number) : "") << '\n';
+                ++lines;
+            }
+        }
+        client.Destroy();  // a factory serves at most 100 keys at once
+    }
+    Say("wrote " + std::to_string(lines) + " lines for " + std::to_string(flags.size()) + " flags");
+    return 0;
+}
+
+std::vector<std::string> SortedNames(const split::client_side::SplitFactory& factory) {
+    std::vector<std::string> names;
+    for (const auto& view : factory.manager().Splits()) names.push_back(view.name);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+std::vector<std::string> Keys(const split::Treatments& treatments) {
+    std::vector<std::string> keys;
+    for (const auto& [name, treatment] : treatments) keys.push_back(name);
+    return keys;  // a std::map: already sorted
+}
+
+// Flag sets against staging: rsdk_set_be1 and rsdk_set_be2 are in "backend", rsdk_set_fe1 in "frontend".
+int FlagSets(const std::string& key, const std::string& device) {
+    using split::LogLevel;
+    int failures = 0;
+    const auto expect = [&](const std::string& name, bool ok, const std::string& detail = "") {
+        Say(std::string(ok ? "PASS " : "FAIL ") + name + (ok || detail.empty() ? "" : "  <- " + detail));
+        failures += ok ? 0 : 1;
+    };
+    const std::vector<std::string> backend = {"rsdk_set_be1", "rsdk_set_be2"};
+    const std::vector<std::string> both = {"rsdk_set_be1", "rsdk_set_be2", "rsdk_set_fe1"};
+    {  // no filter: everything is synchronized and every set can be asked for
+        std::optional<split::client_side::SplitFactory> factory;
+        if (!Open(key, device, BaseConfig(), &factory)) return 1;
+        const auto client = factory->client();
+        expect("unfiltered: all 19 flags synchronized", SortedNames(*factory).size() == 19);
+        expect("set backend -> be1, be2", Keys(client.GetTreatmentsByFlagSet("backend")) == backend);
+        expect("set frontend -> fe1", Keys(client.GetTreatmentsByFlagSet("frontend")) ==
+                                          std::vector<std::string>{"rsdk_set_fe1"});
+        expect("sets backend+frontend -> all three", Keys(client.GetTreatmentsByFlagSets({"backend", "frontend"})) == both);
+        expect("treatments are 'on'", client.GetTreatmentsByFlagSet("backend").at("rsdk_set_be1") == "on");
+        expect("padded and upper-case set name is normalized", Keys(client.GetTreatmentsByFlagSet(" BackEnd ")) == backend);
+        expect("with-config variants agree",
+               client.GetTreatmentsWithConfigByFlagSets({"backend", "frontend"}).size() == 3 &&
+                   client.GetTreatmentsWithConfigByFlagSet("backend").size() == 2);
+        {
+            const size_t log = LogMark();
+            expect("unknown set -> empty", client.GetTreatmentsByFlagSet("nope").empty());
+            expect("unknown set: warning logged", LoggedAtLeast(log, LogLevel::kWarning) >= 1, LastLog(log));
+        }
+        {
+            const size_t log = LogMark();
+            expect("invalid set name -> empty", client.GetTreatmentsByFlagSet("bad name!").empty());
+            expect("invalid set name: error logged", Logged(log, LogLevel::kError, "flag set"), LastLog(log));
+        }
+        {
+            const size_t log = LogMark();
+            expect("empty set name -> empty", client.GetTreatmentsByFlagSet("").empty());
+            expect("empty set name: error logged", LoggedAtLeast(log, LogLevel::kError) >= 1, LastLog(log));
+        }
+        expect("no sets -> empty", client.GetTreatmentsByFlagSets({}).empty());
+        {
+            const size_t log = LogMark(), imp = ImpressionMark();
+            client.GetTreatmentsByFlagSet("backend");
+            std::this_thread::sleep_for(milliseconds(300));
+            Say("INFO impressions recorded by a set call: " + std::to_string(ImpressionMark() - imp) + " (2 expected)");
+            (void)log;
+        }
+        factory->Destroy();
+    }
+    const auto filtered = [&](const std::vector<std::string>& sets, const std::string& name,
+                              const std::vector<std::string>& expected_names) {
+        auto config = BaseConfig();
+        config.flag_filter = split::FlagFilter::BySets(sets);
+        std::optional<split::client_side::SplitFactory> factory;
+        if (!Open(key, device, config, &factory)) {
+            expect(name + ": ready", false);
+            return;
+        }
+        const auto client = factory->client();
+        expect(name + ": synchronized exactly " + Join(expected_names), SortedNames(*factory) == expected_names,
+               Join(SortedNames(*factory)));
+        expect(name + ": a flag outside the filter is control", client.GetTreatment("rsdk_basic") == "control");
+        expect(name + ": a flag inside the filter evaluates", client.GetTreatment("rsdk_set_be1") == "on");
+        const size_t log = LogMark();
+        const auto other = client.GetTreatmentsByFlagSet("frontend");
+        Say("INFO " + name + ": set frontend -> " + Join(Keys(other)) + " | last log: " + LastLog(log));
+        if (sets == std::vector<std::string>{"backend"})
+            expect(name + ": a set outside the filter is empty and warned about",
+                   other.empty() && LoggedAtLeast(log, LogLevel::kWarning) >= 1);
+        factory->Destroy();
+    };
+    filtered({"backend"}, "filter backend", backend);
+    filtered({"backend", "frontend"}, "filter backend+frontend", both);
+    filtered({" Backend ", "bad name!", "backend"}, "filter with a padded, an invalid and a duplicate name", backend);
+    return failures == 0 ? 0 : 1;
+}
+
+int Events(const std::string& key, const std::string& device, const std::string& scenario) {
+    int failures = 0;
+    const auto expect = [&](const std::string& name, bool ok, const std::string& detail = "") {
+        Say(std::string(ok ? "PASS " : "FAIL ") + name + (ok || detail.empty() ? "" : "  <- " + detail));
+        failures += ok ? 0 : 1;
+    };
+    auto config = BaseConfig();
+    config.streaming_enabled = false;
+    if (scenario == "interval") config.events_push_rate = seconds(5);
+    if (scenario == "queue") config.events_queue_size = 100;
+    if (scenario == "impqueue") {
+        config.impressions_mode = split::ImpressionsMode::kDebug;
+        config.impressions_queue_size = 1000;
+    }
+    std::optional<split::client_side::SplitFactory> factory;
+    if (!Open(key, device, config, &factory)) return 1;
+    const auto client = factory->client();
+    const auto wall = [] {
+        return std::chrono::duration_cast<milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    if (scenario == "interval") {
+        const split::Properties props = {{"sku", std::string("abc")}, {"vip", true}, {"qty", std::int64_t{3}}};
+        expect("Track queued", client.Track("user", "rsdk_purchase", 42.5, props));
+        Say("INFO tracked at wall-clock ms " + std::to_string(wall()) + " (push rate 5 s, no Flush)");
+        std::this_thread::sleep_for(seconds(9));
+        Say("INFO the tap must show the event within about 5 s of the call");
+    } else if (scenario == "destroy") {
+        expect("Track queued", client.Track("user", "rsdk_purchase", 1.0));
+        client.GetTreatment("rsdk_basic");
+        Say("INFO destroying at wall-clock ms " + std::to_string(wall()) + " (push rate is the default 10 s)");
+    } else if (scenario == "queue") {
+        int accepted = 0, refused = 0;
+        for (int i = 0; i < 150; ++i) (client.Track("user", "rsdk_purchase", static_cast<double>(i)) ? accepted : refused)++;
+        Say("INFO accepted " + std::to_string(accepted) + ", refused " + std::to_string(refused));
+        expect("T-8 the queue takes 100 and refuses the rest", accepted == 100 && refused == 50);
+        expect("flush accepted", client.Flush(seconds(20)));
+        expect("T-8 after the flush the queue takes events again", client.Track("user", "rsdk_purchase", 1.0));
+    } else if (scenario == "impqueue") {
+        const size_t from = ImpressionMark();
+        for (int i = 0; i < 5000; ++i) client.GetTreatment("rsdk_basic");
+        std::this_thread::sleep_for(seconds(1));
+        Say("INFO listener heard " + std::to_string(ImpressionMark() - from) + " of 5000 calls");
+        expect("I-14 flush accepted", client.Flush(seconds(30)));
+        Say("INFO the tap must show 1000 impressions; the usage metrics at Destroy count the rest as dropped");
+    } else {
+        Say("unknown scenario " + scenario);
+        return 2;
+    }
+    factory->Destroy();
+    return failures == 0 ? 0 : 1;
+}
+
+int Network(const std::string& key, const std::string& device, int argc, char** argv) {
+    int failures = 0;
+    const auto expect = [&](const std::string& name, bool ok, const std::string& detail = "") {
+        Say(std::string(ok ? "PASS " : "FAIL ") + name + (ok || detail.empty() ? "" : "  <- " + detail));
+        failures += ok ? 0 : 1;
+    };
+    if (argc < 6) {
+        Say("usage: network KIND ARGS... ready|notready");
+        return 2;
+    }
+    const std::string kind = argv[4], want = argv[argc - 1];
+    auto config = BaseConfig();
+    config.streaming_enabled = false;
+    config.connection_timeout = std::chrono::milliseconds(3000);
+    if (kind == "proxy") {
+        const std::string url = std::string("http://127.0.0.1:") + argv[5];
+        const std::string how = argc > 6 ? argv[6] : "none";
+        split::ProxyConfig proxy{url, std::nullopt, {}};
+        if (how == "basic" && argc > 8) proxy.basic_auth = std::make_pair(std::string(argv[7]), std::string(argv[8]));
+        if (how == "bearer" && argc > 7) {
+            const std::string token = argv[7];
+            proxy.bearer_token = [token] { return token; };
+        }
+        config.proxy = proxy;
+    } else if (kind == "pin") {
+        config.tls.pinned_public_keys["sdk.split-stage.io"] = {argv[5]};
+    } else if (kind == "ca") {
+        std::ifstream pem(argv[5]);
+        std::string text((std::istreambuf_iterator<char>(pem)), std::istreambuf_iterator<char>());
+        config.tls.ca_pem = text;
+    }
+    auto created = split::client_side::SplitFactory::TryCreate(key, device, config);
+    if (!created.ok()) {
+        Say(std::string("create failed: ") + Redact(created.error->what()));
+        expect("factory creation returns an error value only for 'notready' setups", want == "notready");
+        return failures == 0 ? 0 : 1;
+    }
+    auto factory = *created.value;
+    const auto started = Clock::now();
+    bool ready = true;
+    try {
+        factory.BlockUntilReady(seconds(want == "ready" ? 30 : 12));
+    } catch (const split::SdkError& error) {
+        ready = false;
+        Say(std::string("not ready: ") + Redact(error.what()));
+    }
+    const long ms = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - started).count());
+    Say(std::string("ready=") + (ready ? "yes" : "no") + " after " + std::to_string(ms) + " ms");
+    expect("readiness is " + want, ready == (want == "ready"));
+    const auto client = factory.client();
+    const auto begun = Clock::now();
+    const std::string t = client.GetTreatment("rsdk_basic");
+    const long eval_us = static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begun).count());
+    expect("evaluation never blocks (" + std::to_string(eval_us) + " us)", eval_us < 50000);
+    expect(ready ? "a ready SDK gives a real treatment" : "an unready SDK gives control", ready ? t != "control" : t == "control", t);
+    if (kind == "sinks") {
+        expect("Track is queued", client.Track("user", "rsdk_purchase", 1.0));
+        const auto f0 = Clock::now();
+        const bool delivered = client.Flush(seconds(3));
+        const long flush_ms = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - f0).count());
+        Say("INFO Flush(3 s) delivered=" + std::string(delivered ? "yes" : "no") + " in " + std::to_string(flush_ms) + " ms");
+        expect("Flush returns within about its timeout", flush_ms < 4500);
+    }
+    const auto d0 = Clock::now();
+    factory.Destroy();
+    const long destroy_ms = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - d0).count());
+    Say("INFO Destroy took " + std::to_string(destroy_ms) + " ms");
+    expect("Destroy returns within the flush timeout plus a margin", destroy_ms < 9000);
+    return failures == 0 ? 0 : 1;
+}
+
 int Negative(const std::string& key, const std::string& device) {
     int failures = 0;
     const auto expect = [&](const char* name, bool ok) {
@@ -776,6 +1071,85 @@ int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::
     stop = true;
     worker.join();
     return 0;
+}
+
+// Many keys for a long time: 50 live keys evaluated by four threads, one Track per key every 10 s, and every 20 s
+// the oldest key's client is destroyed and a new key added (a new key renews the streaming token). Anything that
+// returns control for a ready key, a key that never becomes ready, or growth in memory or threads shows up here.
+int SoakKeys(split::client_side::SplitFactory& factory, int argc, char** argv) {
+    const int duration = argc > 4 ? std::atoi(argv[4]) : 3600;
+    const int live = argc > 5 ? std::atoi(argv[5]) : 50;
+    std::vector<std::string> flags;
+    for (const auto& view : factory.manager().Splits()) flags.push_back(view.name);
+    std::mutex mutex;
+    std::deque<std::pair<std::string, split::client_side::SplitClient>> clients;
+    int next_key = 0;
+    std::atomic<long> evaluations{0}, controls{0}, churns{0}, slow{0}, not_ready{0};
+    const auto add_key = [&] {
+        const std::string key = "soak-key-" + std::to_string(next_key++);
+        auto client = factory.client(key);
+        if (!client.WaitUntilReady(seconds(30))) ++not_ready;
+        std::lock_guard<std::mutex> lock(mutex);
+        clients.emplace_back(key, std::move(client));
+    };
+    for (int i = 0; i < live; ++i) add_key();
+    Say("opened " + std::to_string(live) + " keys, " + std::to_string(flags.size()) + " flags");
+    std::atomic<bool> stop{false};
+    std::vector<std::thread> workers;
+    for (int t = 0; t < 4; ++t) {
+        workers.emplace_back([&, t] {
+            size_t turn = static_cast<size_t>(t);
+            while (!stop) {
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    if (!clients.empty()) {
+                        const auto& client = clients[turn++ % clients.size()].second;
+                        for (const std::string& flag : flags) {
+                            const auto started = Clock::now();
+                            const auto treatment = client.GetTreatment(flag);
+                            if (Clock::now() - started > milliseconds(50)) ++slow;
+                            if (treatment == "control") ++controls;
+                            ++evaluations;
+                        }
+                    }
+                }
+                std::this_thread::sleep_for(milliseconds(250));
+            }
+        });
+    }
+    int tracked = 0;
+    for (int elapsed = 0; elapsed < duration; elapsed += 10) {
+        std::this_thread::sleep_for(seconds(10));
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            for (auto& entry : clients) entry.second.Track("user", "soak_event", 1.0);
+            tracked += static_cast<int>(clients.size());
+        }
+        if ((elapsed / 10) % 2 == 1) {
+            std::optional<std::pair<std::string, split::client_side::SplitClient>> oldest;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                oldest.emplace(std::move(clients.front()));
+                clients.pop_front();
+            }
+            oldest->second.Destroy();
+            add_key();
+            ++churns;
+        }
+        if ((elapsed / 10) % 6 == 5) {
+            Say("t=" + std::to_string(elapsed + 10) + "s evaluations=" + std::to_string(evaluations.load()) +
+                " controls=" + std::to_string(controls.load()) + " slow=" + std::to_string(slow.load()) +
+                " churns=" + std::to_string(churns.load()) + " not_ready=" + std::to_string(not_ready.load()) +
+                " tracked=" + std::to_string(tracked) + " " + Rss() + " mode=" + ModeName(factory.status().mode));
+        }
+    }
+    stop = true;
+    for (auto& worker : workers) worker.join();
+    const bool ok = controls == 0 && slow == 0 && not_ready == 0;
+    Say(std::string(ok ? "PASS" : "FAIL") + " soakkeys: " + std::to_string(evaluations.load()) + " evaluations, " +
+        std::to_string(controls.load()) + " control, " + std::to_string(slow.load()) + " slow, " +
+        std::to_string(not_ready.load()) + " keys not ready");
+    return ok ? 0 : 1;
 }
 
 // Evaluates all the time while something else (tools/live_check/outage.sh) cuts and restores the network path
@@ -896,12 +1270,15 @@ int main(int argc, char** argv) {
         std::cerr << "cannot read the SDK key file\n";
         return 2;
     }
-    g_capture_impressions = mode == "validate" || mode == "impressions";
+    g_capture_impressions = mode == "validate" || mode == "impressions" || mode == "flagsets" || mode == "events";
     try {
         Say("environment: " + std::string(Urls().sdk.find("split-stage") != std::string::npos ? "staging" : "prod") +
             ", streaming " + (BaseConfig().streaming_enabled ? "on" : "off"));
         if (mode == "negative") return Negative(g_secret, device);
         if (mode == "outage") return Outage(g_secret, device, argc, argv);
+        if (mode == "network") return Network(g_secret, device, argc, argv);
+        if (mode == "events") return Events(g_secret, device, argc > 4 ? argv[4] : "interval");
+        if (mode == "flagsets") return FlagSets(g_secret, device);
         if (mode == "impressions") return Impressions(g_secret, device, argc > 4 ? argv[4] : "debug");
         std::optional<split::client_side::SplitFactory> factory;
         if (!Open(g_secret, device, BaseConfig(), &factory)) return 1;
@@ -913,7 +1290,9 @@ int main(int argc, char** argv) {
         if (mode == "track") code = Track(*factory, device);
         if (mode == "multikey") code = MultiKey(*factory);
         if (mode == "validate") code = Validate(*factory, device);
+        if (mode == "parity") code = Parity(*factory, argc, argv);
         if (mode == "soak") code = Soak(*factory, device, argc, argv);
+        if (mode == "soakkeys") code = SoakKeys(*factory, argc, argv);
         factory->Destroy();
         return code;
     } catch (const std::exception& error) {

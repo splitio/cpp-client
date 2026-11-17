@@ -42,6 +42,9 @@ def summarize(path, body):
         for e in data:
             types[e["eventTypeId"]] = types.get(e["eventTypeId"], 0) + 1
         return "events=%d %s" % (len(data), types)
+    if path.endswith("/metrics/usage"):
+        keep = {k: v for k, v in data.items() if k in ("iQ", "iDe", "iDr", "eQ", "eD", "spC", "seC", "skC", "sL", "tR")}
+        return "usage " + json.dumps(keep)
     if "/keys/" in path:
         return "unique keys: " + json.dumps(data)[:300]
     return "%s %s" % (type(data).__name__, json.dumps(data)[:200])
@@ -87,5 +90,5 @@ if __name__ == "__main__":
         FORWARD = False
     if "--upstream" in sys.argv:
         UPSTREAM = sys.argv[sys.argv.index("--upstream") + 1]
-    print("tap on %d, forwarding=%s" % (port, FORWARD), flush=True)
+    print("tap on %d, forwarding=%s upstream=%s" % (port, FORWARD, UPSTREAM), flush=True)
     ThreadingHTTPServer(("127.0.0.1", port), Tap).serve_forever()

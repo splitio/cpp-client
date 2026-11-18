@@ -33,11 +33,10 @@ namespace split {
 //     error, so the field types are the same for every period.
 // docs/client-side-parity.md lists every difference.
 //
-// One struct for both flavors, as the Dart SDK has one SplitClientConfig for both (the flavor is the factory
-// you construct, not a field). An option that belongs to the other flavor is not a compile error: a
-// server_side::SplitFactory ignores the device options (device_cache, and the key and IP settings noted
-// below), and a client_side::SplitFactory refuses the server-only ones (redis, storage_wrapper, the localhost
-// key), logging the reason and returning a factory that does nothing, as for any invalid configuration.
+// Two config types, one per product. `server_side::Config` adds the server-only options (redis, storage_wrapper,
+// the localhost file, the machine name and IP settings) and `client_side::Config` adds the device options
+// (device_cache, the response size limit). Each derives from the CommonConfig below, and a factory takes only
+// its own product's Config, so an option that belongs to the other product cannot be set: it does not compile.
 //
 // Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
 // the library is static unless BUILD_SHARED_LIBS is set. A field may be added in a minor release (it comes with a
@@ -176,7 +175,7 @@ struct CommonConfig {
     bool sync_enabled = true;
     // Retry the initial synchronization in the background until it succeeds.
     bool retry_enabled = true;
-    // How long `destroy` may spend flushing impressions, events and telemetry.
+    // How long `Destroy()` may spend flushing impressions, events and telemetry.
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the

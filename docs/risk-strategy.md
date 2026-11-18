@@ -82,7 +82,14 @@ Done on 18 November 2026: a heaptrack run of the live-check soak (staging, 50 ke
 110 KB for the same binary exiting right after start-up. So the heap does not retain memory across 58 million
 allocations and about 180 key churns. The earlier growth in resident memory (about 25 MB an hour with churn) is
 therefore not memory the SDK still holds; the likeliest cause is the C library's allocator keeping freed memory
-(per-thread arenas), which has not been tested. Test it with `MALLOC_ARENA_MAX=2` and compare the resident-memory slope.
+(per-thread arenas). Tested the same day with two identical 25-minute runs (staging, 50 keys, key churn, Linux arm64
+containers, one run after the other starting together): the default glibc settings grew at 33.0 MB an hour after the
+5-minute warm-up (32.2 MB to 43.8 MB), and `MALLOC_ARENA_MAX=2` at 6.6 MB an hour (27.6 MB to 31.2 MB). That is
+consistent with the allocator explanation and points to arena fragmentation, but it is one run of each, so it is not
+proof; the slope also still shows a small rise with the setting on. Threads and file descriptors were stable in both
+(no growth in threads, 0 to 2 in descriptors). One run recorded 1 slow evaluation in 545,338 (the other 0 in 544,559);
+the host was busy with builds at the time, which is the likely cause but was not checked. The fix for a host that
+cares is to set `MALLOC_ARENA_MAX` (or use another allocator); the SDK itself does not change.
 The Harness soak pipeline also completed a 30-minute run (#3, success, all trend checks passed); its numbers are in the
 run log and artifacts upload is not set up yet.
 

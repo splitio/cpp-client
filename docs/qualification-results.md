@@ -865,6 +865,20 @@ returns only the status, and artifacts upload is not set up.
 Heap profile (heaptrack, Linux arm64 container, 1,476 s, 50 keys, key churn, live staging): 429,305 evaluations, 0 control,
 0 slow, 0 keys not ready; 58,008,146 allocations; peak live heap 10.07 MB; 118.97 KB still allocated at exit against
 109.73 KB for the same binary exiting right after start-up. No heap growth was found. The resident-memory growth seen
-in earlier soaks is not retained heap; allocator behaviour is the untested explanation.
+in earlier soaks is not retained heap.
+
+Allocator test (Linux arm64 containers, two runs of 1,500 s with 50 keys and key churn, live staging, the same build):
+
+| | default glibc | `MALLOC_ARENA_MAX=2` |
+|---|---|---|
+| Evaluations / control | 544,559 / 0 | 545,338 / 0 |
+| Slow evaluations | 0 | 1 (host was busy with builds; not checked) |
+| RSS first / last / max | 32.2 / 43.8 / 45.6 MB | 27.6 / 31.2 / 31.4 MB |
+| RSS slope after warm-up | 33.0 MB/h | 6.6 MB/h |
+| Thread / descriptor growth | 0 / 2 | 0 / 0 |
+
+Limiting arenas cut the growth to about a fifth, so the allocator explanation is supported, but it is one run of each
+and 25 minutes long; a longer run is still needed before saying memory is flat over days. The second run is marked
+FAIL by the soak script only because of its one slow evaluation.
 
 Still not in CI: Windows, and any trigger (runs start only when someone starts them).

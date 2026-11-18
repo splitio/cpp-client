@@ -17,8 +17,8 @@
 // definitions are downloaded. Streaming (Config::streaming_enabled) delivers flag and membership
 // changes as they happen, and polling is the fallback. The machine name and IP are never sent.
 // Config::device_cache keeps the first key's flags and memberships between runs, so the next start can
-// evaluate at once (kSdkReadyFromCache). The localhost key, redis and storage_wrapper are not
-// supported.
+// evaluate at once (kSdkReadyFromCache). The "localhost" SDK key is not supported; Redis and a storage
+// wrapper exist only in server_side::Config.
 //
 // Defaults. A device is not a phone, so some defaults follow the Dart and JavaScript client SDKs and differ
 // from the Harness mobile (Android and iOS) SDKs: flags and memberships poll every 60 s (Android: 3600 s and
@@ -251,8 +251,8 @@ class SplitFactory : public split::Factory {
 public:
     // Validates the keys and configuration, then starts synchronization in the background. Does not wait
     // for readiness. `key` is the first key the factory serves: it is the one the factory waits for,
-    // persists and reports readiness by. Throws SdkError for an invalid SDK key or key, the localhost key,
-    // redis or storage_wrapper (not supported on a device), a zero Config::device_max_response_bytes, or a
+    // persists and reports readiness by. Throws SdkError for an invalid SDK key or key, the "localhost" SDK
+    // key (not supported on a device), a zero Config::device_max_response_bytes, or a
     // background thread or HTTP configuration that cannot start. For a host that does not use exceptions,
     // use Create or TryCreate.
     SplitFactory(const std::string& sdk_key, const Key& key, const Config& config = {});

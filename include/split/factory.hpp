@@ -31,7 +31,7 @@
 // Every method is safe to call from any thread. Evaluation never throws: invalid input, a
 // destroyed factory or an internal error is logged and yields control (or the configured
 // fallback treatment). In standalone and localhost modes evaluation reads memory only and never
-// blocks on the network; in consumer modes (Config::redis, Config::storage_wrapper) it reads
+// blocks on the network; in consumer modes (server_side::Config::redis, server_side::Config::storage_wrapper) it reads
 // the store, bounded by RedisConfig::socket_timeout or by the StorageWrapper itself. Event
 // handlers and the impression listener run on a dedicated events thread.
 

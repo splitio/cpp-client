@@ -199,7 +199,7 @@ public:
     // kInvalidSdkKey: the key is empty or malformed. kTimeout: BlockUntilReady ran out of time.
     // kLocalhost: the localhost definitions file could not be read. kStorage: the consumer-mode
     // store (Redis or a StorageWrapper) is misconfigured or unreachable. kStart: any other failure to start,
-    // such as an invalid device_key, an option the chosen factory cannot use, or a call made after
+    // such as an invalid client-side Key, an option the chosen factory cannot use, or a call made after
     // Destroy() or in a forked child.
     enum class Kind { kInvalidSdkKey, kTimeout, kLocalhost, kStorage, kStart };
     SdkError(Kind kind, const std::string& message) : std::runtime_error(message), kind_(kind) {}

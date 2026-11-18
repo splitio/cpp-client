@@ -52,8 +52,7 @@ int main(int argc, char** argv) {
             api.Shutdown();
 #else
             factory.BlockUntilReady(std::chrono::seconds(10));
-            const auto result = factory.client().GetTreatmentDetails(argv[1]);
-            const bool succeeded = !result.error.has_value();
+            const bool succeeded = factory.client().GetTreatment(argv[1]) != "control";
 #endif
             std::cout << (succeeded ? "Evaluation succeeded.\n" : "Evaluation used a safe fallback.\n");
             factory.Destroy();

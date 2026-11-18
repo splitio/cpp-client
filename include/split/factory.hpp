@@ -40,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "split/config.hpp"
@@ -50,7 +51,18 @@ namespace split {
 
 namespace detail {
 class Inner;
-}
+
+// Internal. Both products' clients keep GetTreatmentDetails (treatment, config, label, change number and
+// error kind) private, because no other Split SDK has it and the public API follows the Dart client. The
+// OpenFeature adapter, the tests and tools/live_check reach it through this struct. Not part of the API:
+// it can change or go without notice.
+struct DetailsAccess {
+    template <typename Client, typename... Args>
+    static TreatmentDetails Get(const Client& client, Args&&... args) {
+        return client.GetTreatmentDetails(std::forward<Args>(args)...);
+    }
+};
+}  // namespace detail
 
 // Read-only view of the stored flags. Cheap to copy.
 class SplitManager {

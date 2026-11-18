@@ -92,8 +92,6 @@ public:
                              const EvaluationOptions* options = nullptr) const;
     TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes* attributes = nullptr,
                                                const EvaluationOptions* options = nullptr) const;
-    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes* attributes = nullptr,
-                                         const EvaluationOptions* options = nullptr) const;
     Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes* attributes = nullptr,
                              const EvaluationOptions* options = nullptr) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags,
@@ -128,14 +126,6 @@ public:
     TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
                                                const EvaluationOptions& options) const {
         return GetTreatmentWithConfig(flag, &attributes, &options);
-    }
-    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes& attributes,
-                                         const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentDetails(flag, &attributes, options);
-    }
-    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes& attributes,
-                                         const EvaluationOptions& options) const {
-        return GetTreatmentDetails(flag, &attributes, &options);
     }
     Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
                              const EvaluationOptions* options = nullptr) const {
@@ -242,6 +232,12 @@ public:
 
 private:
     friend class SplitFactory;
+    // Treatment, configuration, label, change number and error kind, logged and recorded like
+    // GetTreatmentWithConfig. Not public: no other Split SDK has it, so the public surface stays that of the
+    // Dart client. The OpenFeature adapter reaches it through detail::DetailsAccess (see <split/factory.hpp>).
+    friend struct detail::DetailsAccess;
+    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes* attributes = nullptr,
+                                         const EvaluationOptions* options = nullptr) const;
     SplitClient(std::shared_ptr<detail::Inner> inner, Key key) : inner_(std::move(inner)), key_(std::move(key)) {}
     std::shared_ptr<detail::Inner> inner_;
     Key key_;
@@ -286,7 +282,7 @@ inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
     const SplitClient client = factory.client();
     return EvaluationTarget{factory, client.key().matching_key,
                             [client](const std::string&, const std::string& flag, const Attributes& attributes) {
-                                return client.GetTreatmentDetails(flag, &attributes);
+                                return detail::DetailsAccess::Get(client, flag, &attributes);
                             }};
 }
 

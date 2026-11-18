@@ -179,7 +179,7 @@ SPLIT_TEST(host_hostile_input_never_throws_from_evaluation) {
                 thrown += Throws([&] { client.GetTreatment(as_key, "f1", attrs, opts); });
                 thrown += Throws([&] { client.GetTreatment(with_bucket, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentDetails(as_key, text, attrs, opts); });
+                thrown += Throws([&] { split::detail::DetailsAccess::Get(client, as_key, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatments(as_key, {text, "f1", "f1"}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsWithConfig(as_key, {text}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsByFlagSet(as_key, text, attrs, opts); });
@@ -218,7 +218,7 @@ SPLIT_TEST(host_every_method_is_safe_after_destroy) {
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("user-1", "f1"); });
     thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", "f1"); });
-    thrown += Throws([&] { client.GetTreatmentDetails("user-1", "f1"); });
+    thrown += Throws([&] { split::detail::DetailsAccess::Get(client, "user-1", "f1"); });
     thrown += Throws([&] { client.GetTreatments("user-1", {"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsWithConfig("user-1", {"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsByFlagSet("user-1", "s1"); });
@@ -338,7 +338,7 @@ SPLIT_TEST(host_client_hostile_input_never_throws) {
             for (const split::EvaluationOptions* opts : option_choices) {
                 thrown += Throws([&] { client.GetTreatment(text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentWithConfig(text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentDetails(text, attrs, opts); });
+                thrown += Throws([&] { split::detail::DetailsAccess::Get(client, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatments({text, "f1", "f1"}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsWithConfig({text}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsByFlagSet(text, attrs, opts); });
@@ -368,7 +368,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("f1"); });
     thrown += Throws([&] { client.GetTreatmentWithConfig("f1"); });
-    thrown += Throws([&] { client.GetTreatmentDetails("f1"); });
+    thrown += Throws([&] { split::detail::DetailsAccess::Get(client, "f1"); });
     thrown += Throws([&] { client.GetTreatments({"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsWithConfig({"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsByFlagSet("s1"); });

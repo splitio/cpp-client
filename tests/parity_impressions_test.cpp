@@ -146,7 +146,7 @@ SPLIT_TEST(none_mode_not_ready_key_sends_no_impression_but_counts_and_tracks_its
     CHECK(!slow.IsReady());
 
     // A not-ready evaluation: control, and the listener hears an impression labeled "not ready".
-    const auto before = slow.GetTreatmentDetails("vip");
+    const auto before = split::detail::DetailsAccess::Get(slow, "vip");
     CHECK_EQ(before.treatment, "control");
     CHECK(before.label == std::optional<std::string>("not ready"));
     CHECK_EQ(factory.client().GetTreatment("vip"), "on");

@@ -184,7 +184,7 @@ int Discover(split::client_side::SplitFactory& factory, [[maybe_unused]] const s
     const auto views = factory.manager().Splits();
     Say("flags synchronized: " + std::to_string(views.size()));
     for (const auto& view : views) {
-        const auto result = factory.client().GetTreatmentDetails(view.name);
+        const auto result = split::detail::DetailsAccess::Get(factory.client(), view.name);
         Say("  " + view.name + " [" + view.traffic_type + (view.killed ? ", killed" : "") +
             "] treatments=" + Join(view.treatments) + " default=" + view.default_treatment + " -> " + result.treatment +
             " (label: " + result.label.value_or("-") + ", cn " + std::to_string(result.change_number.value_or(0)) +
@@ -254,7 +254,7 @@ std::vector<RuleCase> RuleCases() {
 int Rules(split::client_side::SplitFactory& factory, const std::string& device) {
     int failures = 0;
     for (const RuleCase& rule : RuleCases()) {
-        const auto details = factory.client().GetTreatmentDetails(rule.flag, &rule.attributes);
+        const auto details = split::detail::DetailsAccess::Get(factory.client(), rule.flag, &rule.attributes);
         const std::string& actual = details.treatment;
         const bool ok = rule.expected == "?" || actual == rule.expected;
         failures += ok ? 0 : 1;
@@ -640,7 +640,7 @@ int Impressions(const std::string& key, const std::string& device, const std::st
             const auto bound = factory->client(c.key);
             bound.WaitUntilReady(seconds(15));
             const size_t from = ImpressionMark();
-            const auto details = bound.GetTreatmentDetails(c.flag);
+            const auto details = split::detail::DetailsAccess::Get(bound, c.flag);
             const auto got = heard(from);
             const std::string label = got.empty() ? "(no impression)" : got[0].impression.label.value_or("(none)");
             Say("INFO I-6 " + c.key + " / " + c.flag + " -> " + details.treatment + ", impression label: " + label);
@@ -757,7 +757,7 @@ int Parity(split::client_side::SplitFactory& factory, int argc, char** argv) {
         for (const std::string& set : sets) {
             const split::Attributes attributes = ParseAttributes(set);
             for (const std::string& flag : flags) {
-                const auto d = client.GetTreatmentDetails(flag, &attributes);
+                const auto d = split::detail::DetailsAccess::Get(client, flag, &attributes);
                 out << key << '|' << set << '|' << flag << '|' << d.treatment << '|' << d.config.value_or("") << '|'
                     << d.label.value_or("") << '|' << (d.change_number ? std::to_string(*d.change_number) : "") << '\n';
                 ++lines;

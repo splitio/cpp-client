@@ -151,7 +151,7 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(!client_factory.WaitUntilReady(10ms));
     auto client = client_factory.client();
     CHECK_EQ(client.GetTreatment("vip"), "control");
-    CHECK(client.GetTreatmentDetails("vip").error ==
+    CHECK(split::detail::DetailsAccess::Get(client, "vip").error ==
           std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
     CHECK((client.GetTreatments({"a", "b"}) == split::Treatments{{"a", "control"}, {"b", "control"}}));
     CHECK(client.GetTreatmentsByFlagSet("set").empty());
@@ -246,7 +246,7 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     CHECK(!slow.IsReady());
     // The first key was not held back.
     CHECK_EQ(factory.client().GetTreatment("vip"), "on");
-    const auto before = slow.GetTreatmentDetails("vip");
+    const auto before = split::detail::DetailsAccess::Get(slow, "vip");
     CHECK_EQ(before.treatment, "control");
     CHECK(before.error == std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
     CHECK(before.label == std::optional<std::string>("not ready"));

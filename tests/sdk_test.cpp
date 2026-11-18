@@ -377,15 +377,15 @@ SPLIT_TEST(sdk_localhost_client_evaluates_and_tracks) {
     const auto with_config = client.GetTreatmentWithConfig(split::Key("user-1", "bucket"), "f1");
     CHECK((with_config == split::TreatmentWithConfig{"on", std::string("{\"color\":\"blue\"}")}));
 
-    const auto details = client.GetTreatmentDetails("user-1", "f1");
+    const auto details = split::detail::DetailsAccess::Get(client, "user-1", "f1");
     CHECK(details.label == std::optional<std::string>("default rule"));
     CHECK(details.change_number == std::optional<std::int64_t>(10));
     CHECK(!details.error);
-    const auto missing = client.GetTreatmentDetails("user-1", "nope");
+    const auto missing = split::detail::DetailsAccess::Get(client, "user-1", "nope");
     CHECK_EQ(missing.treatment, "control");
     CHECK(missing.label == std::optional<std::string>("definition not found"));
     CHECK(missing.error == split::EvaluationError::kFlagNotFound);
-    const auto invalid = client.GetTreatmentDetails("", "f1");
+    const auto invalid = split::detail::DetailsAccess::Get(client, "", "f1");
     CHECK(invalid.treatment == "control" && invalid.error == split::EvaluationError::kInvalidInput);
 
     CHECK((client.GetTreatments("user-1", {"f1", "f2"}) == split::Treatments{{"f1", "on"}, {"f2", "off"}}));
@@ -426,7 +426,7 @@ SPLIT_TEST(sdk_destroyed_factory_returns_control) {
     factory.Destroy();
     CHECK(factory.IsDestroyed());
     CHECK_EQ(client.GetTreatment("user-1", "f1"), "control");
-    CHECK(client.GetTreatmentDetails("user-1", "f1").error == split::EvaluationError::kNotReady);
+    CHECK(split::detail::DetailsAccess::Get(client, "user-1", "f1").error == split::EvaluationError::kNotReady);
     for (const auto& [_, t] : client.GetTreatments("user-1", {"f1"})) CHECK_EQ(t, "control");
     CHECK(!client.Track("user-1", "user", "checkout"));
     CHECK(factory.manager().SplitNames().empty());

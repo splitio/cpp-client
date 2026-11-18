@@ -51,7 +51,7 @@ inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
     return EvaluationTarget{
         factory, std::nullopt,
         [client = factory.client()](const std::string& key, const std::string& flag, const Attributes& attributes) {
-            return client.GetTreatmentDetails(Key(key), flag, attributes);
+            return detail::DetailsAccess::Get(client, Key(key), flag, &attributes);
         }};
 }
 

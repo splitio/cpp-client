@@ -16,7 +16,8 @@ namespace split {
 
 namespace detail {
 class Inner;
-}
+struct DetailsAccess;  // <split/factory.hpp>
+}  // namespace detail
 
 namespace server_side {
 
@@ -30,11 +31,6 @@ public:
     TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag,
                                                const Attributes* attributes = nullptr,
                                                const EvaluationOptions* options = nullptr) const;
-    // Treatment, configuration, label, change number and error kind. Logged and recorded like
-    // GetTreatmentWithConfig.
-    TreatmentDetails GetTreatmentDetails(const Key& key, const std::string& flag,
-                                         const Attributes* attributes = nullptr,
-                                         const EvaluationOptions* options = nullptr) const;
     Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags,
                              const Attributes* attributes = nullptr, const EvaluationOptions* options = nullptr) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const Key& key, const std::vector<std::string>& flags,
@@ -70,14 +66,6 @@ public:
     TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag, const Attributes& attributes,
                                                const EvaluationOptions& options) const {
         return GetTreatmentWithConfig(key, flag, &attributes, &options);
-    }
-    TreatmentDetails GetTreatmentDetails(const Key& key, const std::string& flag, const Attributes& attributes,
-                                         const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentDetails(key, flag, &attributes, options);
-    }
-    TreatmentDetails GetTreatmentDetails(const Key& key, const std::string& flag, const Attributes& attributes,
-                                         const EvaluationOptions& options) const {
-        return GetTreatmentDetails(key, flag, &attributes, &options);
     }
     Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags, const Attributes& attributes,
                              const EvaluationOptions* options = nullptr) const {
@@ -170,6 +158,13 @@ public:
 
 private:
     friend class SplitFactory;
+    // Treatment, configuration, label, change number and error kind, logged and recorded like
+    // GetTreatmentWithConfig. Not public: no other Split SDK has it, so the public surface stays that of the
+    // Dart client. The OpenFeature adapter reaches it through detail::DetailsAccess (see <split/factory.hpp>).
+    friend struct detail::DetailsAccess;
+    TreatmentDetails GetTreatmentDetails(const Key& key, const std::string& flag,
+                                         const Attributes* attributes = nullptr,
+                                         const EvaluationOptions* options = nullptr) const;
     explicit SplitClient(std::shared_ptr<detail::Inner> inner) : inner_(std::move(inner)) {}
     std::shared_ptr<detail::Inner> inner_;
 };

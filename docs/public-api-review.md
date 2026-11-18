@@ -84,3 +84,4 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 | 5 | Clamp / reject / log table for config fields | maintainer | open |
 | 6-9 | Comment fixes (also the same stale "redis / storage_wrapper" wording in `client_side.hpp`) | anyone | done, 18 Nov 2026 |
 | 10 | One sentence on the cache key at `DeviceCacheConfig` | anyone | open |
+| 11 | `GetTreatmentDetails` (no other Split SDK has it; manager review B11) made private; the OpenFeature adapter, tests and `live_check` use `detail::DetailsAccess` | maintainer | done, 18 Nov 2026 |

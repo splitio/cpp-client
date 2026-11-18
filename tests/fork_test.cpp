@@ -138,7 +138,7 @@ int ChildBody(Parent& parent) {
 
     // 1-4: the inherited handles answer at once, without a thread or a lock of the parent.
     if (client.GetTreatment("user-1", "f1") != "control") return 1;
-    if (client.GetTreatmentDetails("user-1", "f1").error != split::EvaluationError::kException) return 2;
+    if (split::detail::DetailsAccess::Get(client, "user-1", "f1").error != split::EvaluationError::kException) return 2;
     if (!client.GetTreatments("user-1", {"f1", "f2"}).count("f1")) return 3;
     if (client.Track("user-1", "user", "checkout", 1.0)) return 4;
 

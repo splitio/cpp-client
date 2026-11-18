@@ -44,7 +44,7 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     const split::Properties properties{{"note", kProperty}};
     const split::EvaluationOptions options{properties};
     first.GetTreatment("vip", &attributes, &options);
-    first.GetTreatmentDetails("vip", &attributes);
+    split::detail::DetailsAccess::Get(first, "vip", &attributes);
     first.GetTreatments({"vip", "missing"}, &attributes);
     first.GetTreatmentsByFlagSet("set", &attributes);
     second.GetTreatment("vip", &attributes);

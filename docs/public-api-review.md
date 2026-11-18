@@ -1,0 +1,85 @@
+# Public API review: client side
+
+Review of 18 November 2026, as `CONTRIBUTING.md` asks before a first release ("Public API changes"). It covers the
+headers a client-side customer includes: `split/client_side.hpp`, `split/client_side/config.hpp`, `split/factory.hpp`,
+`split/config.hpp`, `split/types.hpp`, `split/version.hpp`. The server-side headers (`server_side*.hpp`,
+`server_side/*.hpp`) and `openfeature.hpp` were not reviewed. This is a read of the headers, not a measurement: nothing
+here was compiled or run for it.
+
+Two kinds of finding. **Fix before the headers are frozen** changes a signature, a default or a name, which is
+cheap now and a major version later. **Comment or doc fix** changes no behaviour.
+
+## What is good and should stay
+
+- One shape for both products, close to Dart: `SplitFactory::Create(sdk_key, key, config)`, `factory.client()`,
+  `factory.client(key)`, `client.GetTreatment(flag)`, `Track`, `On`, `Destroy`.
+- Nothing throws after creation. `Create` never throws and `TryCreate` returns the reason by value, so a host built
+  without exceptions can use the SDK (the headers compile with `-fno-exceptions`).
+- Durations are `std::chrono`, so a unit mistake is a compile error.
+- `Config` is a plain struct with defaults, so a field can be added in a minor release without breaking callers.
+- Handles (`Factory`, `SplitClient`, `SplitManager`) are cheap to copy and share the SDK, and the lifetime and
+  callback-cycle rules are written down.
+- Every behavioural difference from Dart, JavaScript and the mobile SDKs is written next to the thing it affects.
+
+## Fix before the headers are frozen
+
+1. **`[[nodiscard]]` is missing everywhere.** Nothing in the headers is marked, so `SplitFactory::TryCreate(...)`,
+   `client.WaitUntilReady(...)`, `client.IsReady()`, `client.Track(...)` and `client.Flush(...)` can have their
+   result dropped without a warning. The dangerous ones are `TryCreate` (the error is lost), `WaitUntilReady` and
+   `Flush` (a timeout is lost). Add it to those five, and to `Create`. This is source-compatible except for callers
+   built with `-Werror`.
+2. **`SdkError::Kind` can grow, and a `switch` over it will then break.** `kStart` already stands for several
+   causes. Say in the header that the list may be extended and that callers need a `default:`, or add a
+   `kUnknown` now. Changing the enum later is a behaviour change for every caller with `-Wswitch -Werror`.
+3. **Three overloads on each of the nine evaluation calls.** Each `GetTreatment*` takes `const Attributes*`
+   (nullable), and also `const Attributes&` with `options` as a pointer or as a reference: 27 overloads to freeze and
+   document. Calls such as `GetTreatment("f", {})`, `GetTreatment("f", {{"plan", "pro"}})` and
+   `GetTreatment("f", nullptr)` all compile (checked with GCC syntax-only), but which overload a bare `{}` picks is a
+   rule most readers do not know. Decide now whether to keep the pointer forms or keep only the reference forms plus
+   a call without attributes. Dropping a form later is a break.
+4. **`Status::last_segments_sync_ms` is named for server-side segments.** On a client-side factory it holds the
+   memberships sync time. Rename to a neutral name (for example `last_segments_or_memberships_sync_ms`) or document
+   it in `Status`. Renaming later is a break.
+5. **`CommonConfig::events_first_push_window` and `events_push_rate` interact** (the window only counts when shorter
+   than the period; the default 0 disables it) and `impressions_refresh_rate` has silent minimums (1 s and 60 s).
+   A value below a minimum is clamped or rejected depending on the field. List in one place which fields clamp, which
+   are rejected and which are logged, so the behaviour is part of the contract. (Documentation, but it fixes a
+   behaviour.)
+
+## Comment or doc fix (no behaviour change)
+
+6. `types.hpp` (`SdkError::Kind`, kStart): "such as an invalid device_key" refers to a field that no longer exists;
+   it is the `Key` now.
+7. `config.hpp`, header comment ("One struct for both flavors"): out of date. `client_side::Config` and
+   `server_side::Config` are separate types over `CommonConfig`, and a `client_side::Config` has no `redis`,
+   `storage_wrapper` or localhost key to refuse, so "a client_side::SplitFactory refuses the server-only ones" cannot
+   happen. Rewrite it.
+8. `factory.hpp` line 34 names `Config::redis` and `Config::storage_wrapper`; they are `server_side::Config` members.
+9. `CommonConfig::flush_timeout` says "`destroy`"; the method is `Destroy()`.
+10. `client_side.hpp` says the first key is the one persisted to the cache and reported by `Factory::IsReady()`, and
+    `SplitClient::IsReady()` says cache-served data does not make it true. Put those two facts in one sentence at the
+    top of `Config::DeviceCacheConfig`, where a customer sets it up.
+
+## Questions that need an owner, not a code change
+
+- **ABI.** A shared build is only compatible with code built against the same headers, and nothing is exported with a
+  stable ABI (stated in `config.hpp`). That is fine for a source-distributed SDK. If Comcast ships the library as a
+  system `.so` separate from applications, this is a constraint on them, so confirm with them.
+- **Exceptions.** Whether Comcast builds with exceptions is still unanswered (`docs/comcast-questions.md`); the
+  constructors and `BlockUntilReady` throw by design.
+- **Version string.** `versions/client_side` is `0.0.0`, so the service sees `cpp_st-0.0.0`. The first release needs a
+  real number, and the backend must accept the new language tag (release gate 8 in the README).
+- **Semver for `Config`.** `config.hpp` promises fields are added, never removed or reordered within a major version.
+  Aggregate initialization with positional values (`Config{...}`) would break on a new field; say that callers must
+  set fields by name.
+
+## Decision log
+
+| # | Decision | Owner | State |
+|---|---|---|---|
+| 1 | Add `[[nodiscard]]` | maintainer | open |
+| 2 | `SdkError::Kind` is extensible; add `default:` note | maintainer | open |
+| 3 | Keep or drop the pointer overloads | maintainer, with Comcast | open |
+| 4 | Rename `last_segments_sync_ms` | maintainer | open |
+| 5 | Clamp / reject / log table for config fields | maintainer | open |
+| 6-10 | Comment fixes | anyone | open |

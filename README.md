@@ -244,10 +244,10 @@ The historical results below cover the server SDK before device support. They ar
 | macOS arm64 | Apple clang 17 (Xcode 26 command line tools) | Current blocker fixes pass unit, OpenFeature, full conformance, shared dependency isolation and shared/provider installed-package checks. Fatal AddressSanitizer/UndefinedBehaviorSanitizer checks pass with the startup shim and leak detection disabled; six external Redis fixture cases skipped. Earlier static/provider package checks also passed |
 | Linux arm64 (Ubuntu 24.04 container on Apple silicon) | GCC 13, Clang 18 | Current blocker fixes pass unit, OpenFeature, full conformance, shared dependency isolation, static/shared installed consumers and fatal AddressSanitizer/UndefinedBehaviorSanitizer checks, including required single-node/Sentinel/Cluster/TLS Redis fixtures. Comma-decimal locale subcheck skipped. Earlier Clang ThreadSanitizer audit passed; not rerun for these build-only fixes |
 | Linux arm64 (`gcc:11` container on Apple silicon) | GCC 11, C++20 | Audited runtime source passes unit, OpenFeature and full conformance checks. Final isolation-test helpers also compile under C++17/20 |
-| Linux x86_64 | GCC, Clang | Not built yet. CI has jobs for it |
-| Windows x86_64 | MSVC 2022 | Not built yet. CI has a job for it; static library only |
+| Linux x86_64 (Harness Cloud CI, Ubuntu 22.04 and 24.04) | GCC 11 and 13, Clang 18 | Unit, conformance, OpenFeature, installed-package checks, ASan + UBSan and ThreadSanitizer pass (runs #10 and #11 of the Harness pipeline `cpp_client_ci`, 17 November 2026) |
+| Windows x86_64 | MSVC 2022 | Not built. `.github/workflows/ci.yml` describes a job, but it has never run and the Harness pipeline has no Windows stage |
 
-The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. CI (`.github/workflows/ci.yml`) defines x86_64 Linux, arm64 macOS and x64 Windows jobs, but the repository has no remote yet, so CI has never run.
+The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` is the CI that has run; it has no automatic trigger yet, so a person starts it. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
 
 The current conformance corpus contains 354 behavior cases and 310,423 hash-vector lines. Their combined total is not a count of distinct SDK feature scenarios. Redis integration coverage requires actual fixtures, not just a successful unit-test process without them.
 

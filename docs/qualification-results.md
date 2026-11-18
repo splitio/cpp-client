@@ -789,9 +789,10 @@ What they showed:
 
 ## Not covered yet
 
-- x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).
-- The Redis build.
-- Soak runs of many hours, outage or reconnect behaviour over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
+- The customer's x86-64 hardware and toolchain. x86-64 itself is covered: see "Hosted CI on Harness (17 November 2026)" below.
+- The Redis build in CI (every CI job uses `SPLIT_REDIS=OFF`; Redis is checked by hand with fixtures only).
+- Automatic CI runs: `cpp_client_ci` has no pull request trigger and no nightly schedule.
+- Soak runs of many hours (no completed Harness soak yet), outage or reconnect behaviour over hours, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
 - Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
 - Python `repr()` of non-printable code points above U+00A0 (found by mutation testing, not fixed).
 - Mutation survivors left in `localhost.cpp`, `model.cpp`, the consumer and recorder runtime files (see the mutation section).
@@ -833,6 +834,24 @@ conversion is exercised, but it is a translation layer and not hardware, and it 
 Finding: the Clang build failed with `-Werror` on the new `Flush` deadline code (`try_lock_until` result ignored, marked
 nodiscard in libstdc++). The Apple Clang build on the Mac did not flag it. Fixed by discarding the result explicitly.
 
-Not covered: ThreadSanitizer on x86-64 (so the parallel `Flush` is not yet checked for races; the arm64 TSan runs
-predate it and the Mac TSan binary crashes at start-up), GCC 13 and C++17 on x86-64, and real x86-64 hardware.
-`tools/x86-check.sh` runs the whole matrix on a native machine.
+Superseded on 17 November 2026: ThreadSanitizer, GCC 13 and C++17 on x86-64 now run on native x86-64 CI runners (next
+section). Not covered by either: the customer's own x86-64 hardware. `tools/x86-check.sh` runs the whole matrix on any
+native machine.
+
+## Hosted CI on Harness (17 November 2026)
+
+Pipeline `cpp_client_ci` (project `Harness_Split`) runs on Harness Cloud VMs: Linux `Amd64` (x86-64 CPUs in virtual
+machines, not emulated), Linux `Arm64`, and macOS arm64. The runner CPU model is not recorded in the logs. Both runs
+below passed, using the cpp known-difference entry for the negated missing-attribute case in the conformance suite
+(rust-client commit `200b92b`, not yet merged to its main branch).
+
+| Run | Profile | What ran | Result |
+|---|---|---|---|
+| #10 | default (`pr`) | quality; Linux debug matrix (Ubuntu 22.04 and 24.04, GCC and Clang, none and ASan + UBSan); Clang with libc++; OpenFeature; 4 installed-package jobs; device size; TSan on amd64 and arm64 | success |
+| #11 | full (`nightly`, with the arm64, macOS and Dart-fixtures inputs switched on; whether the Dart-fixtures step ran has not been checked in the log) | everything in #10 plus the nightly matrices on amd64 and arm64, and macOS arm64 Debug and Release | success |
+
+Before these passed, run #9 failed for two reasons that were in the pipeline and the suite, not the SDK: the package
+job built `split_sdk` (an INTERFACE target that builds nothing) instead of the three libraries, and `split_conformance`
+failed the negated missing-attribute case (the C++ SDK follows Dart and Java there, the suite follows Python and Rust).
+
+Still not in CI: the Redis build, Windows, a soak, and any trigger (runs start only when someone starts them).

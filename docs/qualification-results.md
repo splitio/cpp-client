@@ -790,7 +790,6 @@ What they showed:
 ## Not covered yet
 
 - The customer's x86-64 hardware and toolchain. x86-64 itself is covered: see "Hosted CI on Harness (17 November 2026)" below.
-- The Redis build in CI (every CI job uses `SPLIT_REDIS=OFF`; Redis is checked by hand with fixtures only).
 - Automatic CI runs: `cpp_client_ci` has no pull request trigger and no nightly schedule.
 - Soak runs of many hours (no completed Harness soak yet), outage or reconnect behaviour over hours, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
 - Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
@@ -854,4 +853,18 @@ Before these passed, run #9 failed for two reasons that were in the pipeline and
 job built `split_sdk` (an INTERFACE target that builds nothing) instead of the three libraries, and `split_conformance`
 failed the negated missing-attribute case (the C++ SDK follows Dart and Java there, the suite follows Python and Rust).
 
-Still not in CI: the Redis build, Windows, a soak, and any trigger (runs start only when someone starts them).
+Run #12 (default profile, 18 November 2026, after adding the `redis_consumer` stage) also passed in 8 m 26 s. The new
+stage builds with `SPLIT_REDIS=ON` and `SPLIT_REDIS_TLS=ON`, starts the single-node, sentinel, cluster and TLS fixtures
+with `tools/redis-fixtures.sh`, runs `split_tests redis` and fails on a skipped fixture test (2 m 49 s). The same script and
+tests also passed in an Ubuntu 24.04 arm64 container (15 tests, none skipped).
+
+Soak: `cpp_client_soak` run #3 (default inputs: 1,800 s, 50 keys, key churn) completed successfully in 35 m 42 s on a
+Harness Cloud Linux amd64 VM. Its resource numbers are in the run log (`summary.md`, `samples.csv`); the API used here
+returns only the status, and artifacts upload is not set up.
+
+Heap profile (heaptrack, Linux arm64 container, 1,476 s, 50 keys, key churn, live staging): 429,305 evaluations, 0 control,
+0 slow, 0 keys not ready; 58,008,146 allocations; peak live heap 10.07 MB; 118.97 KB still allocated at exit against
+109.73 KB for the same binary exiting right after start-up. No heap growth was found. The resident-memory growth seen
+in earlier soaks is not retained heap; allocator behaviour is the untested explanation.
+
+Still not in CI: Windows, and any trigger (runs start only when someone starts them).

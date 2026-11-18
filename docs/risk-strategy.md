@@ -77,10 +77,20 @@ Done: memory measured at 13 MB (100 flags), 30 MB (1,000) and 104 MB (5,000), ab
 allocator slack; five threads while running, one after `Destroy()`; every queue is bounded by `Config`; a device
 profile build exists with size and polling defaults.
 
+Done on 18 November 2026: a heaptrack run of the live-check soak (staging, 50 keys, key churn, Linux arm64 container,
+25 minutes, 429,305 evaluations, 0 control) shows a peak live heap of 10 MB and 119 KB still allocated at exit, against
+110 KB for the same binary exiting right after start-up. So the heap does not retain memory across 58 million
+allocations and about 180 key churns. The earlier growth in resident memory (about 25 MB an hour with churn) is
+therefore not memory the SDK still holds; the likeliest cause is the C library's allocator keeping freed memory
+(per-thread arenas), which has not been tested. Test it with `MALLOC_ARENA_MAX=2` and compare the resident-memory slope.
+The Harness soak pipeline also completed a 30-minute run (#3, success, all trend checks passed); its numbers are in the
+run log and artifacts upload is not set up yet.
+
 Open:
 
 - The measurement is one run on arm64 Linux in a container. No measurement on the real device, and none after the
   latest changes.
+- No soak longer than 30 minutes has completed on Harness; the stage timeout there is still 1 hour.
 - Disk use of the persistent cache has not been measured over time.
 - CPU and battery cost of polling and streaming are not measured.
 
@@ -125,11 +135,13 @@ Open:
   their device.
 - Windows and big-endian are not supported or tested; 32-bit and musl are untested. `.github/workflows/ci.yml`
   describes a Windows job, but that workflow has never run and the Harness pipeline has no Windows stage.
-- The Redis consumer is not built in any CI job (every job uses `SPLIT_REDIS=OFF`); it is only checked by hand with
-  fixtures.
 
-Mitigation: ask Comcast for compiler, libc and a sample build; add a cross-compile check; add a Redis fixture job to
-CI; record `uname -m` and the CPU model in the CI logs.
+The Redis consumer is built and tested in CI by the `redis_consumer` stage (single node, sentinel, cluster and TLS
+fixtures from `tools/redis-fixtures.sh`; run #12 passed in 2 m 49 s). The other jobs still use `SPLIT_REDIS=OFF`, and
+Redis is a server-side feature that the client-side product does not use.
+
+Mitigation: ask Comcast for compiler, libc and a sample build; add a cross-compile check; record `uname -m` and the CPU
+model in the CI logs.
 
 ## 6. Release and support
 
@@ -196,8 +208,9 @@ Mitigation: fix S1 to S3, then get a review of the rest by someone who did not w
 ## Decisions needed from the owner
 
 1. Whether to prepare the 24-hour soak now.
-2. Which of risks 5, 6 and 10 to take on before the first customer build (CI triggers, a Redis CI job and a
-   security review are now the cheapest large reductions; x86-64 and hosted CI themselves are done).
+2. Which of risks 5, 6 and 10 to take on before the first customer build (CI triggers and the
+   fixes for security findings S1 to S3 are now the cheapest large reductions; x86-64, hosted CI and a Redis CI job
+   are done).
 3. Whether the `repr()` gap in risk 2 is worth fixing or only documenting.
 4. The stalled-sync signal and the destroy log wording (risk 4), and the "not ready" cap (open question 3), which need
    an answer from Comcast.

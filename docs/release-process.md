@@ -34,7 +34,7 @@ service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>` (server side
 | 4 | `versions/` holds the release version | manual | open: all `0.0.0` |
 | 5 | Licence included | `LICENSE` in the repository and installed package | met; distribution approval is separate |
 | 6 | Third-party notices complete | `THIRD-PARTY.txt` is generated at install; system dependencies are listed only | open: nobody reviewed completeness |
-| 7 | Redis tests with every fixture | `redis_consumer` stage (`tools/redis-fixtures.sh`) | met once the stage has passed in Harness |
+| 7 | Redis tests with every fixture | `redis_consumer` stage (`tools/redis-fixtures.sh`); run #12 passed | met |
 | 8 | Backend accepts the SDK version and telemetry; customer integration validated | none | open |
 
 README gate 1 also names MSVC, and gate 2 names macOS and Windows installs. The Harness pipeline has no Windows

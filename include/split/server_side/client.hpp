@@ -26,110 +26,45 @@ class SplitFactory;
 // Evaluates flags and tracks events. Cheap to copy; every copy shares the factory.
 class SplitClient {
 public:
-    std::string GetTreatment(const Key& key, const std::string& flag, const Attributes* attributes = nullptr,
-                             const EvaluationOptions* options = nullptr) const;
+    // Treatments for `key`. Evaluation never throws; see <split/factory.hpp>.
+    //
+    // Every call takes the same two optional arguments, by reference, so a temporary can be passed inline:
+    //   client.GetTreatment("user-1", "flag");
+    //   client.GetTreatment("user-1", "flag", {{"plan", "pro"}});
+    //   client.GetTreatment("user-1", "flag", attributes, {.properties = props});  // designated initializer: C++20
+    // An empty `attributes` or an `options` without properties means "none". There is one form of each call and
+    // no pointer form, so there is nothing to choose between and no nullptr to pass.
+    std::string GetTreatment(const Key& key, const std::string& flag,
+                             const Attributes& attributes = {},
+                             const EvaluationOptions& options = {}) const;
     TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag,
-                                               const Attributes* attributes = nullptr,
-                                               const EvaluationOptions* options = nullptr) const;
+                                               const Attributes& attributes = {},
+                                               const EvaluationOptions& options = {}) const;
     Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags,
-                             const Attributes* attributes = nullptr, const EvaluationOptions* options = nullptr) const;
+                             const Attributes& attributes = {},
+                             const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const Key& key, const std::vector<std::string>& flags,
-                                                 const Attributes* attributes = nullptr,
-                                                 const EvaluationOptions* options = nullptr) const;
+                                                 const Attributes& attributes = {},
+                                                 const EvaluationOptions& options = {}) const;
     Treatments GetTreatmentsByFlagSet(const Key& key, const std::string& flag_set,
-                                      const Attributes* attributes = nullptr,
-                                      const EvaluationOptions* options = nullptr) const;
+                                      const Attributes& attributes = {},
+                                      const EvaluationOptions& options = {}) const;
     Treatments GetTreatmentsByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                       const Attributes* attributes = nullptr,
-                                       const EvaluationOptions* options = nullptr) const;
+                                       const Attributes& attributes = {},
+                                       const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const Key& key, const std::string& flag_set,
-                                                          const Attributes* attributes = nullptr,
-                                                          const EvaluationOptions* options = nullptr) const;
+                                                          const Attributes& attributes = {},
+                                                          const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                                           const Attributes* attributes = nullptr,
-                                                           const EvaluationOptions* options = nullptr) const;
+                                                           const Attributes& attributes = {},
+                                                           const EvaluationOptions& options = {}) const;
 
-    // The same calls with the attributes (and options) passed by reference, so that a temporary can be passed
-    // inline: GetTreatment("user-1", "flag", {{"plan", "pro"}}). Each forwards to the pointer form above.
-    std::string GetTreatment(const Key& key, const std::string& flag, const Attributes& attributes,
-                             const EvaluationOptions* options = nullptr) const {
-        return GetTreatment(key, flag, &attributes, options);
-    }
-    std::string GetTreatment(const Key& key, const std::string& flag, const Attributes& attributes,
-                             const EvaluationOptions& options) const {
-        return GetTreatment(key, flag, &attributes, &options);
-    }
-    TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag, const Attributes& attributes,
-                                               const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentWithConfig(key, flag, &attributes, options);
-    }
-    TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag, const Attributes& attributes,
-                                               const EvaluationOptions& options) const {
-        return GetTreatmentWithConfig(key, flag, &attributes, &options);
-    }
-    Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags, const Attributes& attributes,
-                             const EvaluationOptions* options = nullptr) const {
-        return GetTreatments(key, flags, &attributes, options);
-    }
-    Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags, const Attributes& attributes,
-                             const EvaluationOptions& options) const {
-        return GetTreatments(key, flags, &attributes, &options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfig(const Key& key, const std::vector<std::string>& flags,
-                                                 const Attributes& attributes,
-                                                 const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentsWithConfig(key, flags, &attributes, options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfig(const Key& key, const std::vector<std::string>& flags,
-                                                 const Attributes& attributes, const EvaluationOptions& options) const {
-        return GetTreatmentsWithConfig(key, flags, &attributes, &options);
-    }
-    Treatments GetTreatmentsByFlagSet(const Key& key, const std::string& flag_set, const Attributes& attributes,
-                                      const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentsByFlagSet(key, flag_set, &attributes, options);
-    }
-    Treatments GetTreatmentsByFlagSet(const Key& key, const std::string& flag_set, const Attributes& attributes,
-                                      const EvaluationOptions& options) const {
-        return GetTreatmentsByFlagSet(key, flag_set, &attributes, &options);
-    }
-    Treatments GetTreatmentsByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                       const Attributes& attributes, const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentsByFlagSets(key, flag_sets, &attributes, options);
-    }
-    Treatments GetTreatmentsByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                       const Attributes& attributes, const EvaluationOptions& options) const {
-        return GetTreatmentsByFlagSets(key, flag_sets, &attributes, &options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const Key& key, const std::string& flag_set,
-                                                          const Attributes& attributes,
-                                                          const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentsWithConfigByFlagSet(key, flag_set, &attributes, options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const Key& key, const std::string& flag_set,
-                                                          const Attributes& attributes,
-                                                          const EvaluationOptions& options) const {
-        return GetTreatmentsWithConfigByFlagSet(key, flag_set, &attributes, &options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                                           const Attributes& attributes,
-                                                           const EvaluationOptions* options = nullptr) const {
-        return GetTreatmentsWithConfigByFlagSets(key, flag_sets, &attributes, options);
-    }
-    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                                           const Attributes& attributes,
-                                                           const EvaluationOptions& options) const {
-        return GetTreatmentsWithConfigByFlagSets(key, flag_sets, &attributes, &options);
-    }
-
-    // Queues an event. False when the input is invalid, the factory is destroyed or the event
-    // could not be queued.
+    // Queues an event. False when the input is invalid, the factory is destroyed or the event could not be
+    // queued. `properties` is optional and by reference, so a temporary can be passed inline:
+    // client.Track("user-1", "user", "checkout", 42.0, {{"plan", "pro"}}). Empty means none; there is no
+    // pointer form.
     bool Track(const std::string& key, const std::string& traffic_type, const std::string& event_type,
-               std::optional<double> value = std::nullopt, const Properties* properties = nullptr) const;
-    // Same as above with the properties by reference, so a temporary can be passed inline.
-    bool Track(const std::string& key, const std::string& traffic_type, const std::string& event_type,
-               std::optional<double> value, const Properties& properties) const {
-        return Track(key, traffic_type, event_type, value, &properties);
-    }
+               std::optional<double> value = std::nullopt, const Properties& properties = {}) const;
 
     // Sends the queued impressions, events, impression counts and unique keys now, at the same
     // time, and returns within about `timeout` even if the service does not answer: a request

@@ -6,6 +6,7 @@
 #include "core/labels.hpp"
 #include "core/validation.hpp"
 #include "runtime/fork.hpp"
+#include "sdk/evaluation_args.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/inner.hpp"
 #include "server_side/configs_core.hpp"
@@ -347,18 +348,20 @@ ConfigResult ConfigsClient::GetConfig(const std::string& name) const {
     return ToResult(inner_->DefaultOf(name, false));
 }
 
-ConfigResult ConfigsClient::GetConfig(const std::string& name, const Key& key, const Attributes* attributes,
-                                      const EvaluationOptions* options) const {
-    return ToResult(inner_->Evaluate(core::Method::kConfig, name, key, attributes, options));
+ConfigResult ConfigsClient::GetConfig(const std::string& name, const Key& key, const Attributes& attributes,
+                                      const EvaluationOptions& options) const {
+    return ToResult(
+        inner_->Evaluate(core::Method::kConfig, name, key, detail::Optional(attributes), detail::Optional(options)));
 }
 
 AiConfigResult ConfigsClient::GetAiConfig(const std::string& name) const {
     return ToAiResult(inner_->DefaultOf(name, true));
 }
 
-AiConfigResult ConfigsClient::GetAiConfig(const std::string& name, const Key& key, const Attributes* attributes,
-                                          const EvaluationOptions* options) const {
-    return ToAiResult(inner_->Evaluate(core::Method::kAiConfig, name, key, attributes, options));
+AiConfigResult ConfigsClient::GetAiConfig(const std::string& name, const Key& key, const Attributes& attributes,
+                                          const EvaluationOptions& options) const {
+    return ToAiResult(
+        inner_->Evaluate(core::Method::kAiConfig, name, key, detail::Optional(attributes), detail::Optional(options)));
 }
 
 std::vector<std::string> ConfigsClient::ConfigNames() const { return inner_->Names(); }

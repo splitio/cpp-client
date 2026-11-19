@@ -365,15 +365,20 @@ SPLIT_TEST(device_factory_reads_numeric_and_date_attributes_like_the_browser_sdk
     // A decimal compares as a number.
     const split::Attributes adult{{"age", 21.5}};
     const split::Attributes child{{"age", 17.5}};
-    CHECK_EQ(client.GetTreatment("adult", &adult), "on");
-    CHECK_EQ(client.GetTreatment("adult", &child), "off");
+    CHECK_EQ(client.GetTreatment("adult", adult), "on");
+    CHECK_EQ(client.GetTreatment("adult", child), "off");
+    // One form of the call: attributes inline, a variable, or none; an empty value means none.
+    CHECK_EQ(client.GetTreatment("adult", {{"age", 21.5}}), "on");
+    CHECK_EQ(client.GetTreatment("adult", {}), client.GetTreatment("adult"));
+    CHECK_EQ(client.GetTreatment("adult", adult, split::EvaluationOptions{}), "on");
+    CHECK_EQ(client.GetTreatmentWithConfig("adult", {{"age", 17.5}}).treatment, "off");
 
     // A date attribute is in milliseconds, the unit of the rule's own date. 1700000000000 is
     // November 2023 and 1780000000000 is May 2026.
     const split::Attributes before{{"signup", std::int64_t(1700000000000)}};
     const split::Attributes after{{"signup", std::int64_t(1780000000000)}};
-    CHECK_EQ(client.GetTreatment("since", &before), "off");
-    CHECK_EQ(client.GetTreatment("since", &after), "on");
+    CHECK_EQ(client.GetTreatment("since", before), "off");
+    CHECK_EQ(client.GetTreatment("since", after), "on");
     factory.Destroy();
 }
 
@@ -399,7 +404,7 @@ SPLIT_TEST(device_factory_syncs_memberships_and_enforces_its_key) {
         CHECK_EQ(client.GetTreatment("large"), "on");
         CHECK_EQ(client.GetTreatment("not_large"), "on");
         const split::Attributes gold{{"plan", std::string("gold")}};
-        CHECK_EQ(client.GetTreatment("plan", &gold), "on");
+        CHECK_EQ(client.GetTreatment("plan", gold), "on");
         CHECK_EQ(client.GetTreatment("plan"), "off");
         CHECK(client.GetTreatmentWithConfig("seg").config == std::optional<std::string>("{\"c\":1}"));
         CHECK((client.GetTreatments({"seg", "large"}) == split::Treatments{{"seg", "on"}, {"large", "on"}}));

@@ -651,7 +651,7 @@ int Impressions(const std::string& key, const std::string& device, const std::st
         split::EvaluationOptions options;
         options.properties = split::Properties{{"userType", std::string("premium")}, {"loginCount", std::int64_t{42}}, {"isAdmin", true}};
         const size_t from = ImpressionMark();
-        client.GetTreatment(flag, static_cast<const split::Attributes*>(nullptr), &options);
+        client.GetTreatment(flag, {}, options);
         const auto got = heard(from);
         expect("I-10 listener hears the call", got.size() == 1);
         if (!got.empty()) {

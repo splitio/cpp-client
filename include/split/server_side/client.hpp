@@ -34,24 +34,20 @@ public:
     //   client.GetTreatment("user-1", "flag", attributes, {.properties = props});  // designated initializer: C++20
     // An empty `attributes` or an `options` without properties means "none". There is one form of each call and
     // no pointer form, so there is nothing to choose between and no nullptr to pass.
-    std::string GetTreatment(const Key& key, const std::string& flag,
-                             const Attributes& attributes = {},
+    std::string GetTreatment(const Key& key, const std::string& flag, const Attributes& attributes = {},
                              const EvaluationOptions& options = {}) const;
     TreatmentWithConfig GetTreatmentWithConfig(const Key& key, const std::string& flag,
                                                const Attributes& attributes = {},
                                                const EvaluationOptions& options = {}) const;
-    Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags,
-                             const Attributes& attributes = {},
+    Treatments GetTreatments(const Key& key, const std::vector<std::string>& flags, const Attributes& attributes = {},
                              const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const Key& key, const std::vector<std::string>& flags,
                                                  const Attributes& attributes = {},
                                                  const EvaluationOptions& options = {}) const;
-    Treatments GetTreatmentsByFlagSet(const Key& key, const std::string& flag_set,
-                                      const Attributes& attributes = {},
+    Treatments GetTreatmentsByFlagSet(const Key& key, const std::string& flag_set, const Attributes& attributes = {},
                                       const EvaluationOptions& options = {}) const;
     Treatments GetTreatmentsByFlagSets(const Key& key, const std::vector<std::string>& flag_sets,
-                                       const Attributes& attributes = {},
-                                       const EvaluationOptions& options = {}) const;
+                                       const Attributes& attributes = {}, const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const Key& key, const std::string& flag_set,
                                                           const Attributes& attributes = {},
                                                           const EvaluationOptions& options = {}) const;

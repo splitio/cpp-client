@@ -36,7 +36,6 @@ const split::EvaluationOptions& Ref(const split::EvaluationOptions* options) {
     return options ? *options : none;
 }
 
-
 Json MakeFlag(const std::string& name, const std::string& treatment, const std::vector<std::string>& sets) {
     return Json{
         {"trafficTypeName", "user"},
@@ -197,7 +196,8 @@ SPLIT_TEST(host_hostile_input_never_throws_from_evaluation) {
                 thrown += Throws([&] { client.GetTreatmentsByFlagSet(as_key, text, Ref(attrs), Ref(opts)); });
                 thrown += Throws([&] { client.GetTreatmentsByFlagSets(as_key, {text, "s1"}, Ref(attrs), Ref(opts)); });
                 thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet(as_key, text, Ref(attrs), Ref(opts)); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets(as_key, {text}, Ref(attrs), Ref(opts)); });
+                thrown +=
+                    Throws([&] { client.GetTreatmentsWithConfigByFlagSets(as_key, {text}, Ref(attrs), Ref(opts)); });
             }
         }
         thrown += Throws([&] { client.Track(text, text, text, 1.0); });

@@ -95,23 +95,18 @@ public:
     //   client.GetTreatment("flag", attributes, {.properties = props});  // designated initializer needs C++20
     // An empty `attributes` or an `options` without properties means "none". There is one form of each call and
     // no pointer form, so there is nothing to choose between and no nullptr to pass.
-    std::string GetTreatment(const std::string& flag,
-                             const Attributes& attributes = {},
+    std::string GetTreatment(const std::string& flag, const Attributes& attributes = {},
                              const EvaluationOptions& options = {}) const;
-    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag,
-                                               const Attributes& attributes = {},
+    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes = {},
                                                const EvaluationOptions& options = {}) const;
-    Treatments GetTreatments(const std::vector<std::string>& flags,
-                             const Attributes& attributes = {},
+    Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes = {},
                              const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags,
                                                  const Attributes& attributes = {},
                                                  const EvaluationOptions& options = {}) const;
-    Treatments GetTreatmentsByFlagSet(const std::string& flag_set,
-                                      const Attributes& attributes = {},
+    Treatments GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes = {},
                                       const EvaluationOptions& options = {}) const;
-    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets,
-                                       const Attributes& attributes = {},
+    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes = {},
                                        const EvaluationOptions& options = {}) const;
     TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const std::string& flag_set,
                                                           const Attributes& attributes = {},

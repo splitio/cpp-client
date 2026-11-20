@@ -102,3 +102,15 @@ The Configs client was removed so the public surface matches the other SDKs: `in
 `src/server_side/configs*.cpp/.hpp`, the tests for it, the `SPLIT_CONFIGS` build option and the install rule, the
 `Method::kConfig`/`kAiConfig` values, the impression `entity_type` field and the `config_type`/`config_subtype` flag
 fields that only it used, and the text about it in the README, the changelog and the code walkthrough.
+
+## Open points, to be done together once all are decided (20 November 2026)
+
+Nothing below is changed yet.
+
+| # | Point | State |
+| --- | --- | --- |
+| 1 | Rename `SplitManager::SplitNames()` to `Names()` to match Dart and JavaScript. About 13 lines in 10 tracked files (declaration, implementation, 6 test files) plus the docs; no behaviour change. | Recommended; waiting for the other points |
+| 2 | Add startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase`. | Undecided |
+| 3 | Keep or drop the OpenFeature provider and the Redis consumer, which neither SDK has. | Undecided |
+| 4 | Bring `docs/developer-guide/` (untracked) up to date: it still describes the removed Configs client. | Not started |
+| 5 | Push the `feature/FME-21869-remove-configs-client` branch and open a PR targeting the PR #53 branch. | Waiting |

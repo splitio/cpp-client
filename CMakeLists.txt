@@ -37,7 +37,6 @@ else()
 endif()
 option(SPLIT_BUILD_TESTS "Build the unit tests and the conformance runner and register them with CTest" ${_split_tests_default})
 option(SPLIT_TEST_JUNIT_CASES "Have ctest's split_tests also write one JUnit <testcase> per test case to <build>/junit-cases.xml" OFF)
-option(SPLIT_CONFIGS "Build the Harness Configs and AI config client (include/split/configs.hpp; beta wire protocol)" ON)
 option(SPLIT_DEVICE_PROFILE "Lean build for devices: turns the Redis consumer (hiredis, OpenSSL) off" OFF)
 if(SPLIT_DEVICE_PROFILE)
     set(SPLIT_REDIS OFF CACHE BOOL "Build the Redis consumer mode (hiredis)" FORCE)
@@ -96,7 +95,7 @@ include(cmake/redis.cmake)
 #                       factory machinery both products share. Knows neither product (see
 #                       tools/check-code-quality.sh for the include rules that keep it so).
 #   split_server_side   the server-side SDK: localhost mode, consumer mode (Redis and storage wrappers),
-#                       segment definitions, the Configs client. Links split_commons.
+#                       segment definitions. Links split_commons.
 #   split_client_side   the client-side SDK: per-key memberships, the persistent cache, several keys on one
 #                       factory. Links split_commons.
 #   split_sdk           both of the above, for programs and tools that want everything.
@@ -111,8 +110,7 @@ if(SPLIT_BUILD_TESTS AND NOT (SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE))
     set(SPLIT_BUILD_TESTS OFF)
 endif()
 if(NOT SPLIT_SERVER_SIDE)
-    # The Redis consumer and the Configs client belong to the server-side product.
-    set(SPLIT_CONFIGS OFF)
+    # The Redis consumer belongs to the server-side product.
     set(SPLIT_HIREDIS_TARGET "")
     set(SPLIT_HIREDIS_SSL_TARGET "")
 endif()
@@ -221,10 +219,6 @@ if(SPLIT_SERVER_SIDE)
         COMPILE_DEFINITIONS "SPLIT_SERVER_SIDE_VERSION_STRING=\"${SPLIT_SERVER_SIDE_VERSION}\"")
     list(APPEND SPLIT_PRODUCT_TARGETS split_server_side)
     list(APPEND SPLIT_PRODUCT_COMPONENTS server_side)
-    if(SPLIT_CONFIGS)
-        target_sources(split_server_side PRIVATE
-            src/server_side/configs_core.cpp src/server_side/configs_runtime.cpp src/server_side/configs.cpp)
-    endif()
     if(SPLIT_HIREDIS_TARGET)
         target_sources(split_server_side PRIVATE src/server_side/redis.cpp)
         target_compile_definitions(split_server_side PRIVATE SPLIT_WITH_REDIS)
@@ -285,7 +279,6 @@ add_executable(split_tests
     tests/fork_test.cpp
     tests/host_safety_test.cpp
     tests/mock_server.cpp
-    tests/runtime_configs_test.cpp
     tests/runtime_consumer_test.cpp
     tests/runtime_consumer_edge_test.cpp
     tests/runtime_delivery_test.cpp
@@ -315,9 +308,6 @@ add_executable(split_tests
     # Listed last (history: with this file earlier, the fork test hung under AddressSanitizer on GCC 11; that test
     # is now skipped there, see docs/qualification-results.md, "the ASan fork test hangs on GCC 11").
     tests/core_attribute_rules_test.cpp)
-if(SPLIT_CONFIGS)
-    target_sources(split_tests PRIVATE tests/configs_test.cpp)
-endif()
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
 # version_test reads each library's version back out of its file in versions/ to check the compiled-in one against it.
 set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS

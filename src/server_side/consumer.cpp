@@ -115,9 +115,6 @@ const char* MethodValue(Operation operation) {
         case core::Method::kTreatmentsByFlagSets: return "treatments_by_flag_sets";
         case core::Method::kTreatmentsWithConfigByFlagSet: return "treatments_with_config_by_flag_set";
         case core::Method::kTreatmentsWithConfigByFlagSets: return "treatments_with_config_by_flag_sets";
-        // Configs never run in consumer mode; this only keeps the switch complete.
-        case core::Method::kConfig:
-        case core::Method::kAiConfig: break;
     }
     return "treatment";
 }

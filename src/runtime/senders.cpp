@@ -47,13 +47,8 @@ core::Json ImpressionsBulk(const std::vector<core::Impression>& impressions) {
             {"k", imp->key_name}, {"t", imp->treatment}, {"m", imp->time}, {"r", OptionalJson(imp->label)}};
         // An impression made before the client was ready has no change number: leave `c` out, as the Dart SDK does.
         if (imp->change_number) item["c"] = *imp->change_number;
-        if (imp->entity_type.empty()) {
-            item["b"] = OptionalJson(imp->bucketing_key);
-            item["pt"] = OptionalJson(imp->previous_time);
-        } else {
-            // Harness Configs: the entity type replaces the bucketing key and previous time.
-            item["et"] = imp->entity_type;
-        }
+        item["b"] = OptionalJson(imp->bucketing_key);
+        item["pt"] = OptionalJson(imp->previous_time);
         if (imp->properties) item["properties"] = *imp->properties;
         if (bulk.empty() || bulk.back()["f"] != imp->feature) {
             bulk.push_back({{"f", imp->feature}, {"i", core::Json::array()}});

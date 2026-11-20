@@ -14,7 +14,7 @@ packages `splitio_commons`, `splitio_server_side` and `splitio_client_side`.
 include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
 src/openfeature          optional OpenFeature provider (links split_commons only; takes a server_side or client_side factory through `EvaluationTarget`)
 src/server_side          split_server_side: localhost, consumer (Redis, storage wrapper), segment definitions,
-                         the server flavor and edition, the Configs client
+                         the server flavor and edition
 src/client_side          split_client_side: memberships per key, key registry, persistent cache, the client flavor
                          and edition
 ------------------------ the two products do not include each other, and nothing below includes them
@@ -270,25 +270,3 @@ Localhost and consumer modes, and the Redis and storage-wrapper code, have no co
 Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/factory.cpp`, `server_side/client.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
 
 Described from structure and earlier work, not re-read line by line this time: the localhost, consumer, Redis, pluggable and OpenFeature sources, `core/validation.cpp`, `core/model.cpp`, the HTTP/curl layer, and the supervisor and SSE session internals.
-
-## 16. Harness Configs and AI config (optional, `SPLIT_CONFIGS`)
-
-A separate client, `split::ConfigsClient` (`include/split/configs.hpp`), that reuses the evaluator but not the factory or the runtime above. The protocol is in beta, so it is isolated behind a CMake option and its own classes.
-
-```
-ConfigsClient (include/split/configs.hpp)              public handle, shared_ptr to ConfigsInner
-  -> detail::ConfigsInner (src/sdk/configs.cpp)        validates, builds the evaluator, maps results
-       -> runtime::ConfigsRuntime (src/runtime/configs.cpp)   2 threads: poll /v1/configs, push impressions
-            -> core::configs (src/core/configs.cpp)          wire JSON -> core::Flag, LlmCall parsing
-            -> InMemoryStorage / Snapshot                    reused unchanged
-       -> core::Client::GetTreatmentDetails                reused unchanged (validation, evaluation, impressions)
-```
-
-Flow of `GetAiConfig("bot", "user-1")`:
-1. `ConfigsInner::evaluate` takes a storage snapshot and builds a `core::Client` over it, exactly as `Inner::evaluate` does.
-2. `GetTreatmentDetails` runs the normal evaluator. A config is stored as a `core::Flag`, so bucketing, matchers, fallbacks and the `not ready` impression all behave as for flags.
-3. The impressions get `entity_type` (`config` or `ai-config`) from the stored flag. If the config is not an `llm_call` AI config, the result becomes control and the impression label becomes `exception`.
-4. The result is turned into `{variant, value}`, and for an `llm_call` the value is parsed field by field into `LlmCall`.
-5. Impressions go to `ConfigsRuntime::record` (a bounded queue). The push thread posts them to `/testImpressions/bulk`; `ImpressionsBulk` writes the `et` field and omits `b` and `pt` for these.
-
-Flow of a sync (`ConfigsRuntime::SyncLoop`): `GET /v1/configs?since=<change number>&rbSince=-1` with `Authorization: Bearer <sdk key>`, repeated until `till` stops moving. `core::configs::ToFlag` converts each config (a config with no targeting becomes one "all keys" rule serving the default variant; segment matchers are rejected so the flag evaluates to control). Removed names become archived flags, which storage drops. The first success marks the client ready; later cycles run every `polling_interval`.

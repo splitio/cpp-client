@@ -325,8 +325,6 @@ SPLIT_TEST(consumer_payloads_match_what_the_synchronizer_reads) {
         {Method::kTreatmentsByFlagSets, "treatments_by_flag_sets"},
         {Method::kTreatmentsWithConfigByFlagSet, "treatments_with_config_by_flag_set"},
         {Method::kTreatmentsWithConfigByFlagSets, "treatments_with_config_by_flag_sets"},
-        {Method::kConfig, "treatment"},
-        {Method::kAiConfig, "treatment"},
     };
     for (const auto& [method, name] : names) CHECK_EQ(std::string(MethodValue(Operation::Eval(method))), name);
     CHECK_EQ(m.ExceptionField(Operation::TrackCall()), "cpp-1.0/host-a/10.0.0.1/track");

@@ -497,6 +497,8 @@ void Consumer::stop() {
         stopped_ = true;
     }
     stop_.RequestStop();
+    // Callers blocked waiting for readiness must not sleep to their timeout.
+    health_->Close();
     {
         std::lock_guard<std::mutex> lock(mutex_);
     }

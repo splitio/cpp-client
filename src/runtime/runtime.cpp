@@ -253,6 +253,8 @@ bool Runtime::stop() {
         }
     }
     stop_->RequestStop();
+    // Callers blocked waiting for readiness must not sleep to their timeout.
+    health_->Close();
     recorder_->signals().Notify(FlushSignals::kStop);
     // Nothing is lost by cutting a fetch short.
     abort_sync_->store(true);

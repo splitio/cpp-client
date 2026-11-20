@@ -215,9 +215,7 @@ Status Inner::status() const {
     return out;
 }
 
-void Inner::BlockUntilReady(std::chrono::milliseconds timeout) {
-    BlockUntilReady(device_key_.value_or(""), timeout);
-}
+void Inner::BlockUntilReady(std::chrono::milliseconds timeout) { BlockUntilReady(device_key_.value_or(""), timeout); }
 
 void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds timeout) {
     if (noop_) {

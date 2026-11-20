@@ -111,8 +111,8 @@ public:
 
     // Blocks until ready or `timeout` elapses, as BlockUntilReady does in the Go, Java, Python and Ruby SDKs.
     // A timeout is recorded in telemetry, fires kSdkReadyTimedOut and throws SdkError(kTimeout); the SDK keeps
-    // trying in the background. A factory that could not be created, or was destroyed, throws SdkError(kStart). For a client-side
-    // factory this is the readiness of its first key; see client_side::SplitClient::BlockUntilReady.
+    // trying in the background. A factory that could not be created, or was destroyed, throws SdkError(kStart). For a
+    // client-side factory this is the readiness of its first key; see client_side::SplitClient::BlockUntilReady.
     void BlockUntilReady(std::chrono::milliseconds timeout) const;
     // True once the first sync completed, or immediately in localhost and consumer modes.
     bool IsReady() const;

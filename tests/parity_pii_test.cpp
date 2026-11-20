@@ -36,9 +36,9 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     first.On(split::SdkEvent::kSdkReady, heard.Recorder());
     first.On(split::SdkEvent::kSdkReadyFromCache, heard.Recorder());
     first.On(split::SdkEvent::kSdkUpdate, heard.Recorder());
-    CHECK(first.WaitUntilReady(10s));
+    CHECK(split_test::Ready(first, 10s));
     auto second = factory.client(kSecond);
-    CHECK(second.WaitUntilReady(10s));
+    CHECK(split_test::Ready(second, 10s));
 
     const split::Attributes attributes{{"plan", kAttribute}, {"groups", std::vector<std::string>{kAttribute}}};
     const split::Properties properties{{"note", kProperty}};

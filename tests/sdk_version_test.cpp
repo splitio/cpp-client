@@ -114,7 +114,7 @@ SPLIT_TEST(client_side_flavor_sends_cpp_st_version) {
     std::mutex mutex;
     auto factory = split::client_side::SplitFactory::Create(
         "client-sdk-key", "alice", ConfigFor<split::client_side::Config>(server, &seen, &mutex));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     CHECK_EQ(factory.client().GetTreatment("always_on"), "on");
     CHECK(WaitForRequest(server, "/v2/auth"));
     factory.Destroy();  // flushes the impressions and the telemetry
@@ -132,7 +132,7 @@ SPLIT_TEST(server_side_flavor_sends_cpp_mt_version) {
     std::mutex mutex;
     auto factory = split::server_side::SplitFactory::Create(
         "server-sdk-key", ConfigFor<split::server_side::Config>(server, &seen, &mutex));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     CHECK_EQ(factory.client().GetTreatment("alice", "always_on"), "on");
     CHECK(WaitForRequest(server, "/v2/auth"));
     factory.Destroy();
@@ -152,8 +152,8 @@ SPLIT_TEST(the_two_flavors_report_different_versions_on_the_wire) {
         "client-sdk-key", "alice", ConfigFor<split::client_side::Config>(client_server, &seen, &mutex));
     auto server = split::server_side::SplitFactory::Create(
         "server-sdk-key", ConfigFor<split::server_side::Config>(server_server, &seen, &mutex));
-    CHECK(client.WaitUntilReady(10s));
-    CHECK(server.WaitUntilReady(10s));
+    CHECK(split_test::Ready(client, 10s));
+    CHECK(split_test::Ready(server, 10s));
     CHECK(WaitForRequest(client_server, "/v2/auth"));
     CHECK(WaitForRequest(server_server, "/v2/auth"));
     client.Destroy();

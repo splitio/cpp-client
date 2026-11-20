@@ -216,6 +216,10 @@ Status Inner::status() const {
 }
 
 void Inner::BlockUntilReady(std::chrono::milliseconds timeout) {
+    BlockUntilReady(device_key_.value_or(""), timeout);
+}
+
+void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds timeout) {
     if (noop_) {
         throw SdkError(SdkError::Kind::kStart, "SDK Initialization: the factory could not be created");
     }
@@ -224,7 +228,12 @@ void Inner::BlockUntilReady(std::chrono::milliseconds timeout) {
                        "SDK Initialization: this factory was created before fork(); create a new factory in the child "
                        "process");
     }
-    if (WaitReady(device_key_.value_or(""), timeout)) return;
+    if (WaitReady(key, timeout)) return;
+    // Not a timeout: nothing could become ready any more.
+    if (IsDestroyed()) throw SdkError(SdkError::Kind::kStart, "SDK Initialization: the factory was destroyed");
+    if (device_key_ && key != *device_key_ && !ServesKey(key)) {
+        throw SdkError(SdkError::Kind::kStart, "SDK Initialization: this key is not served any more");
+    }
     throw SdkError(SdkError::Kind::kTimeout, "SDK Initialization: time of " + SecondsText(timeout) + " exceeded");
 }
 
@@ -373,7 +382,7 @@ bool Inner::KeyReady(const std::string& key) const {
     if (!device_key_ || !runtime_ || noop_) return StateFor(key) == core::SdkState::kReady;
     if (IsDestroyed() || Forked()) return false;
     // SDK_READY semantics: the flags are synchronized and the key's memberships are loaded. Definitions served
-    // from the cache do not count, so this agrees with WaitUntilReady and the factory-wide IsReady.
+    // from the cache do not count, so this agrees with BlockUntilReady and the factory-wide IsReady.
     return runtime_->IsReady() && (key == *device_key_ || runtime_->snapshot()->MembershipsLoaded(key));
 }
 

@@ -894,16 +894,16 @@ SPLIT_TEST(device_cache_client_is_not_ready_until_sdk_ready_even_though_it_evalu
     auto client = factory.client();
     client.On(split::SdkEvent::kSdkReadyFromCache, [&](split::SdkEvent, const split::EventMetadata*) { ++from_cache; });
     CHECK(WaitUntil([&] { return from_cache.load() == 1; }));
-    // The cache answers evaluations, but the key is not ready: IsReady agrees with WaitUntilReady and with the
+    // The cache answers evaluations, but the key is not ready: IsReady agrees with BlockUntilReady and with the
     // factory-wide IsReady, and no SDK_READY has fired.
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(!client.IsReady());
     CHECK(!factory.IsReady());
-    CHECK(!client.WaitUntilReady(100ms));
+    CHECK(!split_test::Ready(client, 100ms));
     CHECK(!client.IsReady());
 
     backend.fail = false;
-    CHECK(client.WaitUntilReady(15s));
+    CHECK(split_test::Ready(client, 15s));
     CHECK(client.IsReady());
     CHECK(factory.IsReady());
     factory.Destroy();
@@ -959,7 +959,7 @@ SPLIT_TEST(device_cache_ready_events_carry_the_initial_cache_load_and_last_updat
         auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, "dev", logs, dir));
         factory.client().On(split::SdkEvent::kSdkReadyFromCache, cold.Handler());
         factory.client().On(split::SdkEvent::kSdkReady, cold.Handler());
-        CHECK(factory.client().WaitUntilReady(10s));
+        CHECK(split_test::Ready(factory.client(), 10s));
         CHECK(WaitUntil(
             [&] { return cold.Has(split::SdkEvent::kSdkReady) && cold.Has(split::SdkEvent::kSdkReadyFromCache); }));
         for (const auto event : {split::SdkEvent::kSdkReadyFromCache, split::SdkEvent::kSdkReady}) {
@@ -990,7 +990,7 @@ SPLIT_TEST(device_cache_ready_events_carry_the_initial_cache_load_and_last_updat
         }
     }
     backend.fail = false;
-    CHECK(factory.client().WaitUntilReady(15s));
+    CHECK(split_test::Ready(factory.client(), 15s));
     CHECK(WaitUntil([&] { return warm.Has(split::SdkEvent::kSdkReady); }));
     const auto ready = warm.Get(split::SdkEvent::kSdkReady);
     CHECK(!ready.initial_cache_load);
@@ -1007,7 +1007,7 @@ SPLIT_TEST(device_cache_ready_events_carry_the_initial_cache_load_and_last_updat
     ReadyHeard other_heard;
     other.On(split::SdkEvent::kSdkReady, other_heard.Handler());
     other.On(split::SdkEvent::kSdkReadyFromCache, other_heard.Handler());
-    CHECK(other.WaitUntilReady(10s));
+    CHECK(split_test::Ready(other, 10s));
     CHECK(WaitUntil([&] {
         return other_heard.Has(split::SdkEvent::kSdkReady) && other_heard.Has(split::SdkEvent::kSdkReadyFromCache);
     }));

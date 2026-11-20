@@ -537,7 +537,7 @@ SPLIT_TEST(sdk_attributes_and_options_can_be_passed_by_reference) {
         seen.push_back(data);
     };
     split::server_side::SplitFactory factory("localhost", config);
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     const auto client = factory.client();
 
     CHECK_EQ(client.GetTreatment("user-1", "f1", {{"plan", "pro"}}), "on");

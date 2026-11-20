@@ -20,10 +20,6 @@ UserConsent Factory::user_consent() const { return inner_->user_consent(); }
 
 void Factory::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
 
-bool Factory::WaitUntilReady(std::chrono::milliseconds timeout) const {
-    return inner_->WaitReady(inner_->device_key().value_or(""), timeout);
-}
-
 bool Factory::IsReady() const { return inner_->IsReady(); }
 
 bool Factory::IsDestroyed() const { return inner_->IsDestroyed(); }

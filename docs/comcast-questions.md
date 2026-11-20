@@ -28,9 +28,10 @@ at start-up.
 
 **What we do:**
 - *Exceptions on:* either style works; recommend `Create` (the application starts whatever happens) or `TryCreate` (you
-  want the reason), and `WaitUntilReady` instead of `BlockUntilReady`.
-- *Exceptions off (`-fno-exceptions`):* the public headers compile that way and `Create`, `TryCreate` and
-  `WaitUntilReady` do not throw, but the library itself is built with exceptions. Ask whether they build the SDK from
+  want the reason), and `BlockUntilReady` (it throws `SdkError(kTimeout)` on a timeout).
+- *Exceptions off (`-fno-exceptions`):* the public headers compile that way and `Create` and `TryCreate` do not
+  throw (there is no non-throwing blocking wait: poll `IsReady()` or use the `kSdkReady` event), but the library
+  itself is built with exceptions. Ask whether they build the SDK from
   source or link our binary. If they need a library built without exceptions, that is a separate piece of work to
   scope, not something we claim today.
 - *Don't know:* assume exceptions are on, and recommend `Create`.

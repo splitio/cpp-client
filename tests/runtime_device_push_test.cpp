@@ -498,7 +498,7 @@ SPLIT_TEST(device_streaming_covers_every_served_key_and_routes_updates_by_key) {
 
     // Serving a second key renews the token, so the stream covers its memberships channel too.
     auto other = s.factory.client("dev2");
-    CHECK(other.WaitUntilReady(10s));
+    CHECK(split_test::Ready(other, 10s));
     CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 2; }));
     const auto auth = backend.server->Requests("/v2/auth");
     if (auth.size() >= 2) CHECK_EQ(auth.back().raw_query, "s=1.3&users=dev&users=dev2");
@@ -550,7 +550,7 @@ SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
         for (int i = 0; i < 3; ++i) {
             auto other = factory.client("dev-extra-" + std::to_string(i));
-            CHECK(other.WaitUntilReady(10s));
+            CHECK(split_test::Ready(other, 10s));
             other.Destroy();
         }
         CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 2; }));
@@ -595,7 +595,7 @@ SPLIT_TEST(device_streaming_routes_large_segment_updates_by_key_and_kills_reach_
     backend.SetMemberships({}, 1, {"L1"}, 1);
     Streaming s(backend);
     auto other = s.factory.client("dev2");
-    CHECK(other.WaitUntilReady(10s));
+    CHECK(split_test::Ready(other, 10s));
     CHECK(Until([&] { return backend.hub.Connections() >= 2; }));
     s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
     CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
@@ -631,7 +631,7 @@ SPLIT_TEST(device_streaming_reset_reauthenticates_for_every_served_key_and_recon
     backend.SetMemberships({}, 1, {"L1"}, 1);
     Streaming s(backend);
     auto other = s.factory.client("dev2");
-    CHECK(other.WaitUntilReady(10s));
+    CHECK(split_test::Ready(other, 10s));
     CHECK(Until([&] { return backend.hub.Connections() >= 2; }));
     s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
     CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));

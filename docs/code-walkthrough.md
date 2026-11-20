@@ -47,7 +47,7 @@ auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "de
 
 Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
 
-The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `WaitUntilReady(timeout)` (or `BlockUntilReady`, which throws on timeout).
+The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `BlockUntilReady(timeout)`, which throws `SdkError(kTimeout)` on timeout.
 
 `Inner::create`, in order:
 1. `ChooseRolloutPlanSource`: one of three rollout plan sources (`kFmeCloud`, `kLocalFile`, `kSharedStore`; standalone, localhost and consumer mode in the other SDKs), picked once. All three evaluate locally.
@@ -257,8 +257,8 @@ The Dart SDK was read from `split_factory.dart`, `dependency_container.dart`, `s
 | Bad SDK key or key | logs an error, returns a NoOp factory, never throws | `Create` does the same (`Inner::CreateNoOp`); the constructor throws `SdkError`, `TryCreate` returns it as a value |
 | Constructor work | builds the object graph; startup runs in a fire-and-forget `Future` | builds the graph and starts two real threads |
 | First sync | `initialSync()`, then streaming (unawaited), then recorders | `SyncAll` with backoff, then streaming or polling; delivery thread starts alongside |
-| Waiting for ready | `whenReady()` Future | blocking `WaitUntilReady(timeout)` (false on timeout) or `BlockUntilReady(timeout)` (throws); per key on `client_side::SplitClient` |
-| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | only inside `WaitUntilReady` / `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and, for `BlockUntilReady`, throws |
+| Waiting for ready | `whenReady()` Future | blocking `BlockUntilReady(timeout)` (throws on timeout); per key on `client_side::SplitClient` |
+| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | `Config::ready_timeout` timer armed at factory creation, and inside `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and `BlockUntilReady` throws |
 | Readiness | per client (`ClientReadiness`) | per key on a client-side factory (flags plus that key's memberships); one state per server-side factory |
 
 Not checked: whether Dart's `syncAll` retries internally, and whether C++ has any timer armed at creation beyond the wait calls.

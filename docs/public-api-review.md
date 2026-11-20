@@ -24,9 +24,9 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 ## Fix before the headers are frozen
 
 1. **`[[nodiscard]]` is missing everywhere.** Nothing in the headers is marked, so `SplitFactory::TryCreate(...)`,
-   `client.WaitUntilReady(...)`, `client.IsReady()`, `client.Track(...)` and `client.Flush(...)` can have their
-   result dropped without a warning. The dangerous ones are `TryCreate` (the error is lost), `WaitUntilReady` and
-   `Flush` (a timeout is lost). Add it to those five, and to `Create`. This is source-compatible except for callers
+   `client.IsReady()`, `client.Track(...)` and `client.Flush(...)` can have their result dropped without a
+   warning. The dangerous ones are `TryCreate` (the error is lost) and `Flush` (a timeout is lost). Add it to
+   those, to `IsReady` and `Track`, and to `Create`. (`WaitUntilReady`, which was in this list, was removed.) This is source-compatible except for callers
    built with `-Werror`.
 2. **`SdkError::Kind` can grow, and a `switch` over it will then break.** `kStart` already stands for several
    causes. Say in the header that the list may be extended and that callers need a `default:`, or add a

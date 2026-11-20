@@ -92,7 +92,10 @@ public:
     core::SdkState state() const;
     Status status() const;
     // Throws SdkError(kTimeout), after recording the timeout and firing kSdkReadyTimedOut.
+    // Throws SdkError: kStart for a factory that could not be created or after fork(), kTimeout when `key` is
+    // not ready in time. The overload without a key waits for the factory's first key.
     void BlockUntilReady(std::chrono::milliseconds timeout);
+    void BlockUntilReady(const std::string& key, std::chrono::milliseconds timeout);
     // The same, for the scope of `key` (client-side) or the factory, without throwing: false on timeout, on a
     // destroyed factory and for a key that is not served.
     bool WaitReady(const std::string& key, std::chrono::milliseconds timeout);

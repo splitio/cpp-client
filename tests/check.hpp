@@ -1,6 +1,8 @@
 #ifndef SPLIT_TESTS_CHECK_HPP_
 #define SPLIT_TESTS_CHECK_HPP_
 
+#include <chrono>
+#include <exception>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -34,6 +36,18 @@ void CheckEq(const A& a, const B& b, const char* expr, const char* file, int lin
         std::ostringstream out;
         out << expr << ": got " << a << ", want " << b;
         RecordFailure(file, line, out.str());
+    }
+}
+
+// True when `target` (a factory or a client) became ready within `timeout`; false when BlockUntilReady
+// throws, which it does on a timeout and for a factory or client that could not be created.
+template <typename Target>
+bool Ready(const Target& target, std::chrono::milliseconds timeout) {
+    try {
+        target.BlockUntilReady(timeout);
+        return true;
+    } catch (const std::exception&) {
+        return false;
     }
 }
 

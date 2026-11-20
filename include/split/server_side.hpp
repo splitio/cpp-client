@@ -4,7 +4,7 @@
 // Server-side entry point. See <split/factory.hpp> for the overview.
 //
 //     auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
-//     factory.WaitUntilReady(std::chrono::seconds(10));
+//     factory.BlockUntilReady(std::chrono::seconds(10));
 //     auto client = factory.client();
 //     if (client.GetTreatment("user-1", "new_checkout") == "on") { ... }
 //

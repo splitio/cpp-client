@@ -6,7 +6,7 @@
 //     auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_SIDE_KEY", "device-1");
 //     auto client = factory.client();
 //     client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags usable for device-1 */ });
-//     client.WaitUntilReady(std::chrono::seconds(10));
+//     client.BlockUntilReady(std::chrono::seconds(10));
 //     if (client.GetTreatment("new_checkout") == "on") { ... }
 //     client.Track("user", "checkout", 42.0);
 //
@@ -50,7 +50,7 @@
 // for each key that is not ready by then, whether or not anyone waits; see Config::ready_timeout. The client
 // that a factory hands out for an invalid key, or past the key limit, is a NoOp client: it never fires
 // kSdkReadyTimedOut (Dart fires it after the timeout and never fires ready), because there is nothing to wait
-// for; its On() is ignored and WaitUntilReady() returns false at once.
+// for; its On() is ignored and BlockUntilReady() throws SdkError(kStart) at once.
 //
 // Differences from the other SDKs, each on purpose:
 //  - HTTP 408 and 429 are retried like a 5xx, as the Dart SDK does (it classes them as transient). The Thin
@@ -140,14 +140,15 @@ public:
     // or factory keeps the SDK alive: call Destroy() explicitly.
     void On(SdkEvent event, EventHandler handler) const;
 
-    // Blocks until this key is ready or `timeout` elapses. False on timeout (the SDK keeps trying in the
-    // background and kSdkReadyTimedOut fires for this key), after Destroy() and for a client that could
-    // not be created. The Dart client has no blocking wait (it has whenReady() and events); this, like
-    // SplitFactory::BlockUntilReady which throws instead of returning false, is an extra for C++ callers.
-    // It is independent of Config::ready_timeout, which fires the event without any waiter.
-    bool WaitUntilReady(std::chrono::milliseconds timeout) const;
+    // Blocks until this key is ready or `timeout` elapses; the same call as SplitClient.BlockUntilReady in
+    // the Go and Ruby SDKs (the Dart and JavaScript clients are asynchronous: whenReady() and events). On a
+    // timeout it throws SdkError(kTimeout), fires kSdkReadyTimedOut for this key and the SDK keeps trying in
+    // the background. A client that could not be created, a destroyed factory and a key that is no longer
+    // served throw SdkError(kStart). It is independent of Config::ready_timeout, which fires the event without
+    // any waiter. Every other client call never throws.
+    void BlockUntilReady(std::chrono::milliseconds timeout) const;
     // True once kSdkReady has fired (or would fire) for this key: the flags are synchronized and this key's
-    // memberships are loaded. It agrees with WaitUntilReady and with Factory::IsReady. Definitions served
+    // memberships are loaded. It agrees with BlockUntilReady and with Factory::IsReady. Definitions served
     // from Config::device_cache (kSdkReadyFromCache) do not make it true, although evaluations already use
     // them.
     bool IsReady() const;
@@ -199,7 +200,7 @@ public:
     SplitClient client() const;
     // The client of another key. The key starts being served: its memberships are fetched in the
     // background and the streaming connection is renewed to cover it. Returns at once; use
-    // SplitClient::WaitUntilReady to wait. Asking again for a served key returns a handle to the same
+    // SplitClient::BlockUntilReady to wait. Asking again for a served key returns a handle to the same
     // registration. An invalid key (see "Keys" above), a factory serving 100 keys or a destroyed factory
     // logs an error and returns a client that does nothing, like a failed Create; all of them share one
     // such client per factory. Never throws.

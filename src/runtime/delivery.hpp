@@ -48,8 +48,12 @@ public:
 
     // Sends one bulk of impressions. The number handled (sent, or dropped because the server
     // rejected them permanently), or nullopt when the post failed and the bulk was kept.
-    std::optional<std::size_t> SyncImpressions();
-    std::optional<std::size_t> SyncEvents();
+    //
+    // A failed bulk is kept and retried once, on the next scheduled run (`periodic`, which retries just
+    // those items); when that fails too it is dropped, with a warning. Until then the full-queue signal
+    // does not run the task again. Flushes (`periodic` false) keep what fails queued.
+    std::optional<std::size_t> SyncImpressions(bool periodic = false);
+    std::optional<std::size_t> SyncEvents(bool periodic = false);
     // Counts or keys whose post failed are put back for the next run. False on failure.
     bool SyncCounts();
     bool SyncUniqueKeys();
@@ -112,6 +116,9 @@ private:
     bool config_due_ = false;
     bool config_sent_ = false;
     std::atomic<bool> key_refused_{false};
+    // A failed bulk of that kind waits for its one retry on the next scheduled run.
+    std::atomic<bool> impressions_retry_pending_{false};
+    std::atomic<bool> events_retry_pending_{false};
 };
 
 }  // namespace split::runtime

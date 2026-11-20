@@ -94,9 +94,10 @@ public:
     void RestoreUniqueKeys(const core::Json& body);
     void ClearUniqueKeysFilter();
 
-    // Failed bulks first, then the queue, up to `bulk` items.
-    std::vector<core::Impression> TakeImpressions(std::size_t bulk);
-    std::vector<core::Event> TakeEvents(std::size_t bulk);
+    // Failed bulks first, then the queue, up to `bulk` items. With `retry_only`, only the failed ones: a
+    // retry of them does not carry new data that has never been tried.
+    std::vector<core::Impression> TakeImpressions(std::size_t bulk, bool retry_only = false);
+    std::vector<core::Event> TakeEvents(std::size_t bulk, bool retry_only = false);
     // Keeps a failed batch for the next attempt, bounded by the queue size. Returns the drops.
     std::size_t RequeueImpressions(std::vector<core::Impression> batch);
     std::size_t RequeueEvents(std::vector<core::Event> batch);

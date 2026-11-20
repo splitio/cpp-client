@@ -309,6 +309,50 @@ SPLIT_TEST(delivery_destroy_during_a_failing_config_post_still_flushes_the_queue
     CHECK(h.Lines("timed out").empty());
 }
 
+// A full queue signals a flush on every record. With a failing backend that must not turn into one failed
+// POST per recorded item: the failed bulk waits for its one retry on the next scheduled run.
+SPLIT_TEST(delivery_full_queue_with_a_failing_backend_does_not_post_once_per_record) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100000);
+    h.Fail("/api/events/bulk", 503, 100000);
+    RuntimeConfig c = h.config();
+    c.impressions_queue_size = 10;
+    c.impressions_bulk_size = 5;
+    c.events_queue_size = 10;
+    c.events_bulk_size = 5;
+    c.flush_timeout = Millis(200);
+    auto rt = Start(c);
+    for (int i = 0; i < 1000; ++i) {
+        rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k" + std::to_string(i))});
+        rt->recorder()->RecordEvent(MakeEvent("e" + std::to_string(i)), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // One failed post per kind so far, and no retry before the next scheduled run (an hour away).
+    CHECK(h.Posts("/api/testImpressions/bulk").size() <= 3);
+    CHECK(h.Posts("/api/events/bulk").size() <= 3);
+    CHECK(!h.Posts("/api/testImpressions/bulk").empty());
+    CHECK(!h.Posts("/api/events/bulk").empty());
+    Stop(*rt);
+}
+
+// A failed bulk is retried once on the next scheduled run and then dropped, with a warning.
+SPLIT_TEST(delivery_a_bulk_failing_on_its_scheduled_retry_is_dropped) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100000);
+    RuntimeConfig c = h.config();
+    c.impressions_refresh_rate = Millis(300);
+    c.flush_timeout = Millis(200);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    CHECK(h.WaitFor([&] { return h.Posts("/api/testImpressions/bulk").size() >= 2; }, Millis(3000)));
+    CHECK(h.WaitFor([&] { return !h.Lines("were dropped: the retry").empty(); }, Millis(3000)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    CHECK_EQ(h.Posts("/api/testImpressions/bulk").size(), static_cast<std::size_t>(2));
+    CHECK(rt->recorder()->Pending() == std::make_pair(std::size_t{0}, std::size_t{0}));
+    Stop(*rt);
+}
+
 SPLIT_TEST(delivery_destroy_retries_every_failed_post_until_delivered) {
     Harness h;
     for (const char* p : {"/api/testImpressions/bulk", "/api/events/bulk", "/api/testImpressions/count"})

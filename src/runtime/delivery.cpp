@@ -114,11 +114,12 @@ Unsent DataSync::unsent() const {
     return unsent_;
 }
 
-std::optional<std::size_t> DataSync::SyncImpressions() {
+std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(impressions_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1));
+    const bool retrying = periodic && impressions_retry_pending_.load();
+    auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1), retrying);
     if (batch.empty()) return 0;
     const std::size_t n = batch.size();
     {
@@ -126,6 +127,7 @@ std::optional<std::size_t> DataSync::SyncImpressions() {
         unsent_.impressions += n;
     }
     std::optional<std::size_t> result = n;
+    bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.impressions(batch);
     } catch (const ApiError& e) {
@@ -136,21 +138,30 @@ std::optional<std::size_t> DataSync::SyncImpressions() {
         } else {
             NoteFailure(e);
             config_.logger.Error(std::string("Exception raised while reporting impressions: ") + e.what());
-            const std::size_t dropped = recorder_->RequeueImpressions(std::move(batch));
-            recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(dropped));
-            result = std::nullopt;
+            if (retrying) {
+                // The one scheduled retry failed too.
+                config_.logger.Warning(std::to_string(n) + " impressions were dropped: the retry of their post failed");
+                recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(n));
+            } else {
+                const std::size_t dropped = recorder_->RequeueImpressions(std::move(batch));
+                recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(dropped));
+                result = std::nullopt;
+                kept = true;
+            }
         }
     }
+    impressions_retry_pending_.store(kept);
     std::lock_guard<std::mutex> lock(mutex_);
     unsent_.impressions -= std::min(unsent_.impressions, n);
     return result;
 }
 
-std::optional<std::size_t> DataSync::SyncEvents() {
+std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(events_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1));
+    const bool retrying = periodic && events_retry_pending_.load();
+    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1), retrying);
     if (batch.empty()) return 0;
     const std::size_t n = batch.size();
     {
@@ -158,6 +169,7 @@ std::optional<std::size_t> DataSync::SyncEvents() {
         unsent_.events += n;
     }
     std::optional<std::size_t> result = n;
+    bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.Events(batch);
     } catch (const ApiError& e) {
@@ -168,11 +180,19 @@ std::optional<std::size_t> DataSync::SyncEvents() {
         } else {
             NoteFailure(e);
             config_.logger.Error(std::string("Exception raised while reporting events: ") + e.what());
-            const std::size_t dropped = recorder_->RequeueEvents(std::move(batch));
-            recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(dropped));
-            result = std::nullopt;
+            if (retrying) {
+                // The one scheduled retry failed too.
+                config_.logger.Warning(std::to_string(n) + " events were dropped: the retry of their post failed");
+                recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(n));
+            } else {
+                const std::size_t dropped = recorder_->RequeueEvents(std::move(batch));
+                recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(dropped));
+                result = std::nullopt;
+                kept = true;
+            }
         }
     }
+    events_retry_pending_.store(kept);
     std::lock_guard<std::mutex> lock(mutex_);
     unsent_.events -= std::min(unsent_.events, n);
     return result;
@@ -310,8 +330,8 @@ bool DataSync::Drain(F&& sync) {
 }
 
 void DataSync::RunPeriodic(const StopSignal& stop) {
-    auto impressions = [](DataSync* d) { d->SyncImpressions(); };
-    auto events = [](DataSync* d) { d->SyncEvents(); };
+    auto impressions = [](DataSync* d) { d->SyncImpressions(true); };
+    auto events = [](DataSync* d) { d->SyncEvents(true); };
     auto counts = [](DataSync* d) { d->SyncCounts(); };
     auto keys = [](DataSync* d) { d->SyncUniqueKeys(); };
     auto clear = [](DataSync* d) { d->recorder_->ClearUniqueKeysFilter(); };
@@ -320,16 +340,20 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         Millis period;
         unsigned early;  // FlushSignals bits that run it now
         void (*run)(DataSync*);
+        // True while a failed bulk waits for its retry: only the schedule runs the task then, not a signal.
+        bool (*retry_pending)(const DataSync*);
         Clock::time_point next;
     };
+    auto impressions_pending = [](const DataSync* d) { return d->impressions_retry_pending_.load(); };
+    auto events_pending = [](const DataSync* d) { return d->events_retry_pending_.load(); };
     const auto start = Clock::now();
     std::array<Periodic, 6> tasks = {{
-        {config_.impressions_refresh_rate, FlushSignals::kImpressions, impressions, {}},
-        {config_.events_push_rate, FlushSignals::kEvents, events, {}},
-        {config_.impressions_count_refresh_rate, 0, counts, {}},
-        {config_.unique_keys_refresh_rate, FlushSignals::kUniqueKeys, keys, {}},
-        {config_.unique_keys_clear_rate, 0, clear, {}},
-        {config_.metrics_refresh_rate, 0, stats, {}},
+        {config_.impressions_refresh_rate, FlushSignals::kImpressions, impressions, impressions_pending, {}},
+        {config_.events_push_rate, FlushSignals::kEvents, events, events_pending, {}},
+        {config_.impressions_count_refresh_rate, 0, counts, nullptr, {}},
+        {config_.unique_keys_refresh_rate, FlushSignals::kUniqueKeys, keys, nullptr, {}},
+        {config_.unique_keys_clear_rate, 0, clear, nullptr, {}},
+        {config_.metrics_refresh_rate, 0, stats, nullptr, {}},
     }};
     for (auto& t : tasks) t.next = start + t.period;  // Periods are positive: see RuntimeConfig::NormalizeRates.
     if (config_.events_first_push_window > Millis(0)) {
@@ -345,7 +369,8 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         for (auto& t : tasks) {
             // What is still queued is left to the flush on stop.
             if (stop.StopRequested()) return;
-            if (now >= t.next || (signals & t.early) != 0) {
+            const bool signalled = (signals & t.early) != 0 && !(t.retry_pending && t.retry_pending(this));
+            if (now >= t.next || signalled) {
                 t.run(this);
                 // A slow run delays the next one.
                 t.next = Clock::now() + t.period;

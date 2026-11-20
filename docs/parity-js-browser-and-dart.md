@@ -84,7 +84,8 @@ Against Dart the list is empty: every Dart client-side feature has a C++ counter
 | OpenFeature provider | Keep: it is an adapter, not part of the SDK surface. Open question for the owner. |
 | Redis consumer and storage wrapper | Server-side product only; Dart has no consumer mode. Keep or drop is a server-side decision. |
 | TLS pinning, custom CA, client certificate, proxy | Keep: needed on devices. Neither SDK has certificate pinning in its config (Android and iOS do, per `client-side-parity.md`). |
-| Blocking waits (`WaitUntilReady`, `BlockUntilReady`) | Keep: a C++ idiom for what promises and futures do elsewhere. |
+| `BlockUntilReady` (throws on timeout) | Keep: Go, Java, Ruby and Python have the same blocking wait (`BlockUntilReady`, `blockUntilReady`, `block_until_ready`). JavaScript and Dart are asynchronous and have none. |
+| `WaitUntilReady` (returns false on timeout) | Only C++ has it: the same wait without an exception, for hosts that do not use exceptions. Decision open (point 6 below). |
 | Destroyed key can be served again; 100-key limit | Deliberate and documented in `client_side.hpp`. |
 | Bulk sizes, flush timeout, retry switch | Keep: tuning knobs with defaults. |
 
@@ -114,3 +115,4 @@ Nothing below is changed yet.
 | 3 | Keep or drop the OpenFeature provider and the Redis consumer, which neither SDK has. | Undecided |
 | 4 | Bring `docs/developer-guide/` (untracked) up to date: it still describes the removed Configs client. | Not started |
 | 5 | Push the `feature/FME-21869-remove-configs-client` branch and open a PR targeting the PR #53 branch. | Waiting |
+| 6 | Keep or drop `WaitUntilReady` (no other SDK has it; `BlockUntilReady` covers the same wait and exists in Go, Java, Ruby and Python). Dropping it leaves hosts without exceptions only `TryCreate`, `IsReady()` and the events. | Undecided |

@@ -31,7 +31,7 @@ Dart is used as the reference.
 | Attributes per call, evaluation options (properties) | Yes | Yes | Yes |
 | `Flush` without destroying | No client `flush` in the types | Yes | Yes |
 | `Destroy` flushes | Yes | Yes | Yes |
-| Manager: names, one flag, all flags | `names`, `split`, `splits` | `names`, `split`, `splits` | `SplitNames`, `Split`, `Splits` |
+| Manager: names, one flag, all flags | `names`, `split`, `splits` | `names`, `split`, `splits` | **`SplitNames`**, `Split`, `Splits`: the name differs. The client-side SDKs say `names`; Go, Python and Ruby say `splitNames`, which C++ followed. |
 | Fallback treatments (global and per flag) | Yes (`fallbackTreatments`) | **Spec says required (§15.1, §17.1); no code found** | Yes |
 | User consent | `UserConsent.setStatus/getStatus` and config | `UserConsentManager` and config | `SetUserConsent` and `Config::user_consent` |
 | Impression listener, impressions modes (optimized, debug, none) | Yes | Yes | Yes |

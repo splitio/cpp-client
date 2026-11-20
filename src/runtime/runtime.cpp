@@ -266,22 +266,34 @@ bool Runtime::stop() {
     sync_->segment_feed().Stop();
     if (cache_) cache_->SaveIfDue(true, NowMs());
 
-    const auto deadline = std::chrono::steady_clock::now() + config_.flush_timeout;
-    std::mutex watchdog_mutex;
-    std::condition_variable watchdog_cv;
-    bool done = false;
-    std::thread watchdog([&] {
-        std::unique_lock<std::mutex> lock(watchdog_mutex);
-        if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery_->store(true);
+    // Runs `work` with the delivery requests aborted if it takes longer than the flush timeout.
+    auto bounded = [&](auto&& work) {
+        const auto deadline = std::chrono::steady_clock::now() + config_.flush_timeout;
+        std::mutex watchdog_mutex;
+        std::condition_variable watchdog_cv;
+        bool done = false;
+        std::thread watchdog([&] {
+            std::unique_lock<std::mutex> lock(watchdog_mutex);
+            if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery_->store(true);
+        });
+        auto result = work(deadline);
+        {
+            std::lock_guard<std::mutex> lock(watchdog_mutex);
+            done = true;
+        }
+        watchdog_cv.notify_all();
+        watchdog.join();
+        return result;
+    };
+    // First the delivery thread ends (it stops retrying and waiting once the stop is requested; a request
+    // it has in flight is cut after the timeout). The final flush then gets a full timeout of its own, so a
+    // slow or failing config post cannot use up the time the queued data needs.
+    bounded([&](auto) {
+        if (delivery_thread_.joinable()) delivery_thread_.join();
+        return true;
     });
-    if (delivery_thread_.joinable()) delivery_thread_.join();
-    const bool ok = data_->FlushAll(deadline);
-    {
-        std::lock_guard<std::mutex> lock(watchdog_mutex);
-        done = true;
-    }
-    watchdog_cv.notify_all();
-    watchdog.join();
+    abort_delivery_->store(false);
+    const bool ok = bounded([&](auto deadline) { return data_->FlushAll(deadline); });
     health_->SetMode(SyncMode::kIdle);
 
     if (!ok) {

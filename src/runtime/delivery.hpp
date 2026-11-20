@@ -86,8 +86,9 @@ public:
 private:
     // Remembers that the service refused the SDK key (401 or 403), so FlushAll stops retrying.
     void NoteFailure(const ApiError& e);
-    // Up to 3 attempts, 500 ms then 1 s apart. The error is logged only when all fail.
-    bool PostConfigWithRetry(std::chrono::steady_clock::time_point deadline);
+    // Up to 3 attempts, 500 ms then 1 s apart. The error is logged only when all fail. With `stop`, a stop
+    // request cuts the waits between attempts short and no further attempt is made.
+    bool PostConfigWithRetry(std::chrono::steady_clock::time_point deadline, const StopSignal* stop = nullptr);
     // Sends bulks until the queue is empty. False when a post failed.
     template <typename F>
     static bool Drain(F&& sync);

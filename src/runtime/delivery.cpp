@@ -260,7 +260,7 @@ void DataSync::StartConfig() {
     recorder_->signals().Notify(FlushSignals::kConfig);
 }
 
-bool DataSync::PostConfigWithRetry(Clock::time_point deadline) {
+bool DataSync::PostConfigWithRetry(Clock::time_point deadline, const StopSignal* stop) {
     Millis delay{500};
     std::string last_error;
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -277,7 +277,15 @@ bool DataSync::PostConfigWithRetry(Clock::time_point deadline) {
             }
             last_error = e.what();
         }
-        if (attempt < 2 && !SleepBefore(deadline, delay)) break;
+        if (attempt == 2) break;
+        if (stop != nullptr) {
+            // Stopping: no more tries, and no waiting for the next one.
+            if (stop->StopRequested()) break;
+            const auto left = std::chrono::duration_cast<Millis>(deadline - Clock::now());
+            if (left.count() <= 0 || stop->WaitFor(std::min(delay, left))) break;
+        } else if (!SleepBefore(deadline, delay)) {
+            break;
+        }
         delay *= 2;
     }
     // The post is attempted once (up to 3 tries); a later flush does not add attempts.
@@ -332,9 +340,11 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         for (const auto& t : tasks) due = std::min(due, t.next);
         const unsigned signals = recorder_->signals().WaitUntil(due);
         if ((signals & FlushSignals::kStop) != 0 || stop.StopRequested()) return;
-        if ((signals & FlushSignals::kConfig) != 0) PostConfigWithRetry(Clock::now() + Millis(10'000));
+        if ((signals & FlushSignals::kConfig) != 0) PostConfigWithRetry(Clock::now() + Millis(10'000), &stop);
         const auto now = Clock::now();
         for (auto& t : tasks) {
+            // What is still queued is left to the flush on stop.
+            if (stop.StopRequested()) return;
             if (now >= t.next || (signals & t.early) != 0) {
                 t.run(this);
                 // A slow run delays the next one.

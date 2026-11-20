@@ -290,6 +290,25 @@ SPLIT_TEST(delivery_flush_on_destroy_is_bounded_by_timeout) {
     CHECK(!lines.empty() && lines[0].find("2 impressions, 3 events") != std::string::npos);
 }
 
+// The delivery thread can be inside the init-config post and its retry waits (0.5 s, then 1 s) when the
+// factory is destroyed. Stopping ends those at once, and the final flush has a full timeout of its own, so
+// the queued impressions still reach the server.
+SPLIT_TEST(delivery_destroy_during_a_failing_config_post_still_flushes_the_queued_impressions) {
+    Harness h;
+    h.Fail("/api/v1/metrics/config", 503, 1000);
+    RuntimeConfig c = h.config();
+    c.flush_timeout = Millis(1000);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    // Let the delivery thread enter the config post and its first wait.
+    CHECK(h.WaitFor([&] { return !h.Posts("/api/v1/metrics/config").empty(); }, std::chrono::milliseconds(3000)));
+    const Millis took = Stop(*rt);
+    CHECK(took < Millis(2500));
+    const auto imps = h.Posts("/api/testImpressions/bulk");
+    CHECK_EQ(imps.size(), static_cast<std::size_t>(1));
+    CHECK(h.Lines("timed out").empty());
+}
+
 SPLIT_TEST(delivery_destroy_retries_every_failed_post_until_delivered) {
     Harness h;
     for (const char* p : {"/api/testImpressions/bulk", "/api/events/bulk", "/api/testImpressions/count"})

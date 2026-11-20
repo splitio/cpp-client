@@ -540,7 +540,9 @@ private:
             !raw.empty() && (std::isdigit(static_cast<unsigned char>(raw[0])) != 0 || raw[0] == '-' || raw[0] == '+');
         if (numeric && raw.find_first_not_of("0123456789+-") == std::string::npos) {
             try {
-                return Json(std::stoll(raw));
+                std::size_t used = 0;
+                const long long value = std::stoll(raw, &used);
+                if (used == raw.size()) return Json(value);
             } catch (const std::exception&) {
             }
         }

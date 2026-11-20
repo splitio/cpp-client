@@ -59,7 +59,7 @@ Dart is used as the reference.
 | Flag-set and name filter (`splitFilters`) | Yes | No | Yes (`flag_filter`) |
 | Header override hook, request options | Yes | No | Yes (`header_hook`, proxy, TLS) |
 | Persistent storage (localStorage, expiry, clear on init, prefix, wrapper) | Yes | No (no-op `PersistentStore`) | Yes (`device_cache`) |
-| Localhost mode | Yes | No | Not on the client-side factory (the SDK key `localhost` is refused) |
+| Localhost mode | Yes (SDK key `localhost` plus a `features` object) | No | Server-side factory only (a file); not on the client-side factory, which refuses the SDK key `localhost`. Decided not required (20 November 2026): Dart has none either. |
 | Telemetry | Yes | No (reserved) | Yes |
 | Sync on/off (`sync.enabled`) | Yes | No | Yes (`sync_enabled`) |
 | Log level or logger | Yes | `logLevel` | `logger` |

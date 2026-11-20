@@ -22,7 +22,7 @@ SplitFactory SplitFactory::Create(const std::string& sdk_key, const Config& conf
     const runtime::Logger logger = detail::MakeLogger(config.logger);
     logger.Error(std::string("factory instantiation failed, the factory does nothing: ") +
                  (created.error ? created.error->what() : "unknown error"));
-    return SplitFactory(detail::Inner::CreateNoOp(logger));
+    return SplitFactory(detail::Inner::CreateNoOp(config));
 }
 
 }  // namespace split::server_side

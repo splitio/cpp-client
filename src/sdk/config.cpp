@@ -286,5 +286,9 @@ Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const Pro
     return Sanitized{std::move(rc), SanitizedFallbacks(config, logs)};
 }
 
+core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonConfig& config, core::Logs& logs) {
+    return SanitizedFallbacks(config, logs);
+}
+
 }  // namespace detail
 }  // namespace split

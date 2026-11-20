@@ -82,6 +82,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     inner->device_key_ = device_key;
     if (device_key) inner->flavor_ = rc.flavor;
     inner->logger_ = logger;
+    inner->fallback_config_ = sanitized.fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(sanitized.fallback));
     inner->options_ = core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile};
     inner->flush_timeout_ = config.flush_timeout;
@@ -108,11 +109,23 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) { return CreateNoOp(MakeLogger(config.logger)); }
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) {
+    core::FallbackTreatmentsConfig fallback;
+    try {
+        // Warnings are dropped: the failed Create already reported what it could.
+        core::Logs logs;
+        fallback = SanitizeFallbacks(config, logs);
+    } catch (...) {
+        fallback = {};  // the configuration is what failed: answer control
+    }
+    return CreateNoOp(MakeLogger(config.logger), std::move(fallback));
+}
 
-std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger) {
+std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback) {
     std::shared_ptr<Inner> inner(new Inner());
     inner->logger_ = std::move(logger);
+    inner->fallback_config_ = fallback;
+    inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(fallback));
     inner->noop_ = true;
     inner->destroyed_ = true;
     return inner;
@@ -300,7 +313,7 @@ void Inner::OnMembershipsLoaded(const std::string& key) {
 
 std::shared_ptr<Inner> Inner::SharedNoOp() {
     std::lock_guard<std::mutex> lock(noop_mutex_);
-    if (!shared_noop_) shared_noop_ = CreateNoOp(logger_);
+    if (!shared_noop_) shared_noop_ = CreateNoOp(logger_, fallback_config_);
     return shared_noop_;
 }
 

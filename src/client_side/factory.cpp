@@ -138,7 +138,7 @@ SplitFactory SplitFactory::Create(const std::string& sdk_key, const Key& key, co
     const runtime::Logger logger = detail::MakeLogger(config.logger);
     logger.Error(std::string("factory instantiation failed, the factory does nothing: ") +
                  (created.error ? created.error->what() : "unknown error"));
-    return SplitFactory(detail::Inner::CreateNoOp(logger), key);
+    return SplitFactory(detail::Inner::CreateNoOp(config), key);
 }
 
 SplitClient SplitFactory::client() const { return SplitClient(inner(), first_key_); }

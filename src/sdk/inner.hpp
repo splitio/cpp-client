@@ -59,6 +59,9 @@ Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const Pro
                    const std::string& sdk_key, core::Logs& logs, bool consumer = false,
                    const std::optional<std::string>& device_key = std::nullopt);
 
+// Only the fallback treatments of Sanitize, for a factory that never got as far as a full sanitize.
+core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonConfig& config, core::Logs& logs);
+
 // Python-style JSON of public values. Lists become arrays of strings.
 core::Json ToJson(const Value& value);
 core::Json ToJson(const std::map<std::string, Value>& map);
@@ -75,9 +78,10 @@ public:
                                          const ProductConfig& product, const std::optional<std::string>& device_key,
                                          const std::optional<std::string>& bucketing_key = std::nullopt);
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
-    // returns control, false or nothing, and nothing is recorded or sent. Reports itself destroyed.
+    // returns the configured fallback treatment (control when none is configured, or when the configuration
+    // itself is what failed), false or nothing, and nothing is recorded or sent. Reports itself destroyed.
     static std::shared_ptr<Inner> CreateNoOp(const CommonConfig& config);
-    static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger);
+    static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback = {});
     ~Inner();
     Inner(const Inner&) = delete;
     Inner& operator=(const Inner&) = delete;
@@ -211,6 +215,8 @@ private:
     runtime::Logger logger_;
     // How treatments are computed; never null. See `EvaluationMode`.
     std::shared_ptr<const core::Evaluator> evaluator_ = MakeEvaluator(EvaluationMode::kLocal, {});
+    // The sanitized fallback treatments evaluator_ was built with; a no-op client of this factory reuses them.
+    core::FallbackTreatmentsConfig fallback_config_;
     core::ClientOptions options_;
     std::chrono::milliseconds flush_timeout_{5000};
     std::atomic<bool> destroyed_{false};

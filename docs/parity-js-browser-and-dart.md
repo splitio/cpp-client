@@ -69,7 +69,7 @@ Dart is used as the reference.
 | # | Missing | Worth adding? |
 | --- | --- | --- |
 | 1 | Attributes bound to the client | No. Dart does not have it either and its spec forbids it; per-call attributes cover the need. |
-| 2 | `initialRolloutPlan` (start from a preloaded plan) | No for a device: `Config::device_cache` already starts from disk. Only a server-rendered page needs it. |
+| 2 | `initialRolloutPlan` (start from a preloaded plan) | No for a device: `Config::device_cache` already starts from disk. Only a server-rendered page needs it. Decided not required (20 November 2026). |
 | 3 | Startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase` | Maybe. Behaviour on slow links; the connect timeout and the ready timeout exist. Already listed as "startup tuning" in `client-side-parity.md`. |
 | 4 | Default traffic type | Optional convenience. Neither Dart nor the C++ device SDK offers it. |
 | 5 | `flagSpecVersion`, `IPAddressesEnabled` | No: the SDK pins its own wire version, and sending no machine name or IP is a deliberate privacy choice. |

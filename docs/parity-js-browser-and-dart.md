@@ -31,7 +31,7 @@ Dart is used as the reference.
 | Attributes per call, evaluation options (properties) | Yes | Yes | Yes |
 | `Flush` without destroying | No client `flush` in the types | Yes | Yes |
 | `Destroy` flushes | Yes | Yes | Yes |
-| Manager: names, one flag, all flags | `names`, `split`, `splits` | `names`, `split`, `splits` | **`SplitNames`**, `Split`, `Splits`: the name differs. The client-side SDKs say `names`; Go, Python and Ruby say `splitNames`, which C++ followed. |
+| Manager: names, one flag, all flags | `names`, `split`, `splits` | `names`, `split`, `splits` | `Names`, `Split`, `Splits`: same as the client-side SDKs (`SplitNames` was renamed to `Names` on 20 November 2026; Go, Python and Ruby say `splitNames`). |
 | Fallback treatments (global and per flag) | Yes (`fallbackTreatments`) | **Spec says required (§15.1, §17.1); no code found** | Yes |
 | User consent | `UserConsent.setStatus/getStatus` and config | `UserConsentManager` and config | `SetUserConsent` and `Config::user_consent` |
 | Impression listener, impressions modes (optimized, debug, none) | Yes | Yes | Yes |
@@ -110,7 +110,7 @@ Nothing below is changed yet.
 
 | # | Point | State |
 | --- | --- | --- |
-| 1 | Rename `SplitManager::SplitNames()` to `Names()` to match Dart and JavaScript. About 13 lines in 10 tracked files (declaration, implementation, 6 test files) plus the docs; no behaviour change. | Recommended; waiting for the other points |
+| 1 | Rename `SplitManager::SplitNames()` to `Names()` to match Dart and JavaScript. No behaviour change. | Done (20 November 2026) |
 | 2 | Add startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase`. | Decided: not required |
 | 3 | Keep or drop the OpenFeature provider and the Redis consumer, which neither SDK has. | Undecided |
 | 4 | Bring `docs/developer-guide/` (untracked) up to date: it still describes the removed Configs client. | Not started |

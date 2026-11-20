@@ -4,7 +4,7 @@
 
 namespace split {
 
-std::vector<std::string> SplitManager::SplitNames() const { return inner_->SplitNames(); }
+std::vector<std::string> SplitManager::Names() const { return inner_->Names(); }
 
 std::vector<SplitView> SplitManager::Splits() const { return inner_->Splits(); }
 

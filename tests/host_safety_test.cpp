@@ -241,7 +241,7 @@ SPLIT_TEST(host_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { client.Flush(100ms); });
     thrown += Throws([&] { client.On(split::SdkEvent::kSdkUpdate, [](auto, auto) {}); });
     thrown += Throws([&] { client.Destroy(); });
-    thrown += Throws([&] { manager.SplitNames(); });
+    thrown += Throws([&] { manager.Names(); });
     thrown += Throws([&] { manager.Splits(); });
     thrown += Throws([&] { manager.Split("f1"); });
     thrown += Throws([&] { factory.status(); });
@@ -399,7 +399,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { factory.IsReady(); });
     thrown += Throws([&] { factory.status(); });
     thrown += Throws([&] { factory.client("other"); });
-    thrown += Throws([&] { manager.SplitNames(); });
+    thrown += Throws([&] { manager.Names(); });
     thrown += Throws([&] { manager.Splits(); });
     thrown += Throws([&] { manager.Split("f1"); });
     thrown += Throws([&] { factory.Destroy(); });

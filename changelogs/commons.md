@@ -11,4 +11,6 @@ version it was built with.
 - `split::CommonConfig` holds the settings both products share; each product's `Config` extends it.
 - `split::Factory` keeps only what both products have (`manager()`, readiness, consent, `status()`, `Destroy()`);
   `client()` belongs to the products.
+- `SplitManager::Names()` lists the flag names, as `names` does in the Dart and JavaScript SDKs (the manager had
+  `SplitNames()`; Go, Python and Ruby say `splitNames`).
 - `split::EvaluationTarget` / `SplitProvider` take a factory of either product.

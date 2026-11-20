@@ -138,7 +138,7 @@ public:
     void On(SdkEvent event, EventHandler handler);
 
     // The manager, ported from `manager.rs`.
-    std::vector<std::string> SplitNames();
+    std::vector<std::string> Names();
     std::vector<SplitView> Splits();
     std::optional<SplitView> Split(const std::string& name);
 

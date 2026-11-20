@@ -68,7 +68,7 @@ struct DetailsAccess {
 class SplitManager {
 public:
     // Names of the stored flags; empty after destroy.
-    std::vector<std::string> SplitNames() const;
+    std::vector<std::string> Names() const;
     // Every stored flag; empty after destroy.
     std::vector<SplitView> Splits() const;
     // One flag, or nullopt when it does not exist, the name is invalid or after destroy.

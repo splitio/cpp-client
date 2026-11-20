@@ -145,7 +145,7 @@ int ChildBody(Parent& parent) {
     // 5-9: status, readiness, flush and the manager report an unusable factory.
     if (parent.factory->IsReady() || parent.factory->status().ready) return 5;
     if (client.Flush(200ms)) return 6;
-    if (!parent.manager->SplitNames().empty() || !parent.manager->Splits().empty()) return 7;
+    if (!parent.manager->Names().empty() || !parent.manager->Splits().empty()) return 7;
     if (parent.manager->Split("f1").has_value()) return 8;
     bool threw = false;
     try {
@@ -247,7 +247,7 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
             while (!stop.load()) {
                 parent.client->GetTreatment("user-" + std::to_string(i), "f1");
                 parent.client->Track("user-" + std::to_string(i), "user", "event");
-                parent.manager->SplitNames();
+                parent.manager->Names();
             }
         });
     }

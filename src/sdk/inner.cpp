@@ -692,7 +692,7 @@ void Inner::RecordException(runtime::Operation op) {
     }
 }
 
-std::vector<std::string> Inner::SplitNames() {
+std::vector<std::string> Inner::Names() {
     if (!ManagerUsable("split_names")) return {};
     if (runtime_) return runtime_->snapshot()->FlagNames();
     try {

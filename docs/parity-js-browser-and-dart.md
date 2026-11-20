@@ -70,7 +70,7 @@ Dart is used as the reference.
 | --- | --- | --- |
 | 1 | Attributes bound to the client | No. Dart does not have it either and its spec forbids it; per-call attributes cover the need. |
 | 2 | `initialRolloutPlan` (start from a preloaded plan) | No for a device: `Config::device_cache` already starts from disk. Only a server-rendered page needs it. Decided not required (20 November 2026). |
-| 3 | Startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase` | Maybe. Behaviour on slow links; the connect timeout and the ready timeout exist. Already listed as "startup tuning" in `client-side-parity.md`. |
+| 3 | Startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase` | No. Dart has none; `connection_timeout` (5 s) matches the JS pre-ready timeout, `retry_enabled` retries the first sync until it succeeds, and `ready_timeout` exists. Decided not required (20 November 2026). |
 | 4 | Default traffic type | Optional convenience. Neither Dart nor the C++ device SDK offers it. |
 | 5 | `flagSpecVersion`, `IPAddressesEnabled` | No: the SDK pins its own wire version, and sending no machine name or IP is a deliberate privacy choice. |
 
@@ -111,7 +111,7 @@ Nothing below is changed yet.
 | # | Point | State |
 | --- | --- | --- |
 | 1 | Rename `SplitManager::SplitNames()` to `Names()` to match Dart and JavaScript. About 13 lines in 10 tracked files (declaration, implementation, 6 test files) plus the docs; no behaviour change. | Recommended; waiting for the other points |
-| 2 | Add startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase`. | Undecided |
+| 2 | Add startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase`. | Decided: not required |
 | 3 | Keep or drop the OpenFeature provider and the Redis consumer, which neither SDK has. | Undecided |
 | 4 | Bring `docs/developer-guide/` (untracked) up to date: it still describes the removed Configs client. | Not started |
 | 5 | Push the `feature/FME-21869-remove-configs-client` branch and open a PR targeting the PR #53 branch. | Waiting |

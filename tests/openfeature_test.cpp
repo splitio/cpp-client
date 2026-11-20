@@ -314,6 +314,44 @@ SPLIT_TEST(openfeature_attributes_reach_targeting_rules_through_the_api) {
     CHECK(global_vip);
 }
 
+// A fractional number in the evaluation context must reach the SDK as a double: the OpenFeature Value rounds
+// a double when it is read as an integer, so reading the integer first turned 4.3 into 4.
+SPLIT_TEST(openfeature_fractional_attribute_is_not_rounded_to_an_integer) {
+    std::mutex mutex;
+    std::vector<split::ImpressionData> impressions;
+    split::server_side::Config cfg = MakeLocalhostConfig();
+    cfg.impression_listener = [&](const split::ImpressionData& d) {
+        std::lock_guard<std::mutex> lock(mutex);
+        impressions.push_back(d);
+    };
+    split::server_side::SplitFactory f("localhost", cfg);
+    auto& api = openfeature::OpenFeatureAPI::GetInstance();
+    api.SetProviderAndWait("numbers", std::make_shared<split::SplitProvider>(f));
+    auto client = api.GetClient("numbers");
+    const auto context = EvaluationContext::Builder()
+                             .WithTargetingKey("user-1")
+                             .WithAttribute("fraction", openfeature::Value(4.3))
+                             .WithAttribute("whole", openfeature::Value(static_cast<int64_t>(7)))
+                             .WithAttribute("negative", openfeature::Value(-2.5))
+                             .build();
+    client->GetBooleanValue("vip", false, context);
+    f.Destroy();
+    std::lock_guard<std::mutex> lock(mutex);
+    bool seen = false;
+    for (const auto& d : impressions) {
+        if (d.impression.feature != "vip" || !d.attributes) continue;
+        seen = true;
+        const auto& attrs = *d.attributes;
+        CHECK(std::holds_alternative<double>(attrs.at("fraction")));
+        if (const auto* v = std::get_if<double>(&attrs.at("fraction"))) CHECK(*v == 4.3);
+        CHECK(std::holds_alternative<double>(attrs.at("negative")));
+        if (const auto* v = std::get_if<double>(&attrs.at("negative"))) CHECK(*v == -2.5);
+        CHECK(std::holds_alternative<std::int64_t>(attrs.at("whole")));
+        if (const auto* v = std::get_if<std::int64_t>(&attrs.at("whole"))) CHECK(*v == 7);
+    }
+    CHECK(seen);
+}
+
 SPLIT_TEST(openfeature_device_provider_evaluates_the_configured_target) {
     split_test::MockServer server(MakeDeviceBackend);
     DeviceImpressions impressions;

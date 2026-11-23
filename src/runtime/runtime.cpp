@@ -239,6 +239,37 @@ bool Runtime::Flush(Millis timeout) {
     return data->FlushNow(std::chrono::steady_clock::now() + ClampDuration(timeout));
 }
 
+namespace {
+
+// Runs `work(deadline)` with the delivery requests aborted if it takes longer than `timeout`.
+template <typename Work>
+auto RunBounded(const Logger& logger, Millis timeout, std::atomic<bool>& abort_delivery, Work& work) {
+    const auto deadline = std::chrono::steady_clock::now() + ClampDuration(timeout);
+    std::mutex watchdog_mutex;
+    std::condition_variable watchdog_cv;
+    bool done = false;
+    std::thread watchdog;
+    try {
+        watchdog = StartThread([&] {
+            std::unique_lock<std::mutex> lock(watchdog_mutex);
+            if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery.store(true);
+        });
+    } catch (const std::system_error&) {
+        // Without the watchdog the work still gets the deadline, but a stalled request is not aborted.
+        logger.Warning("Could not start the flush watchdog thread; the flush timeout is not enforced.");
+    }
+    auto result = work(deadline);
+    {
+        std::lock_guard<std::mutex> lock(watchdog_mutex);
+        done = true;
+    }
+    watchdog_cv.notify_all();
+    if (watchdog.joinable()) watchdog.join();
+    return result;
+}
+
+}  // namespace
+
 bool Runtime::stop() {
     // From a ready callback, `stop` runs on the sync thread, which cannot join itself.
     const bool on_sync_thread = std::this_thread::get_id() == sync_thread_id_.load();
@@ -268,30 +299,8 @@ bool Runtime::stop() {
     sync_->segment_feed().Stop();
     if (cache_) cache_->SaveIfDue(true, NowMs());
 
-    // Runs `work` with the delivery requests aborted if it takes longer than the flush timeout.
-    auto bounded = [&](auto&& work) {
-        const auto deadline = std::chrono::steady_clock::now() + ClampDuration(config_.flush_timeout);
-        std::mutex watchdog_mutex;
-        std::condition_variable watchdog_cv;
-        bool done = false;
-        std::thread watchdog;
-        try {
-            watchdog = StartThread([&] {
-                std::unique_lock<std::mutex> lock(watchdog_mutex);
-                if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery_->store(true);
-            });
-        } catch (const std::system_error&) {
-            // Without the watchdog the work still gets the deadline, but a stalled request is not aborted.
-            config_.logger.Warning("Could not start the flush watchdog thread; the flush timeout is not enforced.");
-        }
-        auto result = work(deadline);
-        {
-            std::lock_guard<std::mutex> lock(watchdog_mutex);
-            done = true;
-        }
-        watchdog_cv.notify_all();
-        if (watchdog.joinable()) watchdog.join();
-        return result;
+    const auto bounded = [&](auto&& work) {
+        return RunBounded(config_.logger, config_.flush_timeout, *abort_delivery_, work);
     };
     // First the delivery thread ends (it stops retrying and waiting once the stop is requested; a request
     // it has in flight is cut after the timeout). The final flush then gets a full timeout of its own, so a

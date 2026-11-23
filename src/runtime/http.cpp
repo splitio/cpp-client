@@ -571,6 +571,29 @@ ScopedRequestDeadline::~ScopedRequestDeadline() { t_request_deadline = previous_
 
 std::optional<std::chrono::steady_clock::time_point> CurrentRequestDeadline() { return t_request_deadline; }
 
+namespace {
+
+// `limit_ms` (0 for none), cut to the time left until the flush deadline when one is active and sooner. Throws when
+// that deadline has already passed, before anything is sent.
+long TimeoutWithinDeadline(long limit_ms) {
+    const auto deadline = CurrentRequestDeadline();
+    if (!deadline) return limit_ms;
+    const auto left =
+        std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
+    if (left.count() <= 0)
+        throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
+    return limit_ms > 0 ? std::min(limit_ms, static_cast<long>(left.count())) : static_cast<long>(left.count());
+}
+
+// A curl failure as a transport error whose message carries neither the SDK key nor the query string.
+[[noreturn]] void ThrowTransportFailure(CURLcode rc, const char* errbuf, const std::string& sdk_key) {
+    std::string message = std::string("HTTP request failed: ") + curl_easy_strerror(rc);
+    if (errbuf[0] != '\0') message += std::string(": ") + errbuf;
+    throw HttpError(HttpError::Kind::kTransport, ScrubKey(ScrubQuery(message), sdk_key));
+}
+
+}  // namespace
+
 long HttpClient::Perform(const std::string& url, const std::string* body, const Headers& extra,
                          size_t (*write_fn)(char*, size_t, size_t, void*), void* write_data, long low_speed_seconds,
                          const std::function<bool()>* stop, bool compressed, void** handle_out) const {
@@ -610,17 +633,8 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
         curl_easy_setopt(h, CURLOPT_XFERINFODATA, &flags);
     }
     // The low-speed guard does not stop a server that keeps sending slowly, so an ordinary request also has an
-    // overall limit. The streaming connection (handle_out set) is meant to stay open and has none. A flush
-    // deadline, when one is active, applies if it is the smaller.
-    long timeout_ms = handle_out == nullptr ? s.overall_timeout_ms : 0;
-    if (const auto deadline = CurrentRequestDeadline()) {
-        const auto left =
-            std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
-        if (left.count() <= 0)
-            throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
-        timeout_ms =
-            timeout_ms > 0 ? std::min(timeout_ms, static_cast<long>(left.count())) : static_cast<long>(left.count());
-    }
+    // overall limit. The streaming connection (handle_out set) is meant to stay open and has none.
+    const long timeout_ms = TimeoutWithinDeadline(handle_out == nullptr ? s.overall_timeout_ms : 0);
     if (timeout_ms > 0) curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, timeout_ms);
     if (body != nullptr) SetPostBody(h, *body);
     if (s.proxy) ApplyProxy(easy, *s.proxy);
@@ -628,11 +642,7 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
 
     const std::int64_t start = NowMs();
     const CURLcode rc = curl_easy_perform(h);
-    if (rc != CURLE_OK) {
-        std::string message = std::string("HTTP request failed: ") + curl_easy_strerror(rc);
-        if (errbuf[0] != '\0') message += std::string(": ") + errbuf;
-        throw HttpError(HttpError::Kind::kTransport, ScrubKey(ScrubQuery(message), s.sdk_key));
-    }
+    if (rc != CURLE_OK) ThrowTransportFailure(rc, errbuf, s.sdk_key);
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     if (observer_) {

@@ -175,7 +175,10 @@ struct CommonConfig {
     bool sync_enabled = true;
     // Retry the initial synchronization in the background until it succeeds.
     bool retry_enabled = true;
-    // How long `Destroy()` may spend flushing impressions, events and telemetry.
+    // How long each flush phase of `Destroy()` may take. There are two phases: the delivery thread ends (a request it
+    // has in flight is cut after this long), then the final flush of impressions, events and telemetry gets a full
+    // timeout of its own. `Destroy()` may therefore take up to about twice `flush_timeout`, plus the time to join
+    // the SDK's threads.
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the

@@ -80,7 +80,7 @@ SPLIT_TEST(recorder_declined_consent_forgets_the_unique_keys_it_discarded) {
     Recorder recorder(config, t);
     const auto op = Operation::Eval(Method::kTreatment);
     recorder.RecordTreatment(op, 1, {Decorated("g", "k", true)});  // a disabled flag reports unique keys
-    recorder.set_consent(Consent::kDeclined);                       // the pair waiting to be sent is discarded
+    recorder.set_consent(Consent::kDeclined);                      // the pair waiting to be sent is discarded
     CHECK(recorder.PopUniqueKeys().empty());
     recorder.set_consent(Consent::kGranted);
     recorder.RecordTreatment(op, 1, {Decorated("g", "k", true)});  // the same pair, after the grant

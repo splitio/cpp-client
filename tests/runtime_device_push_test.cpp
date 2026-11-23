@@ -830,8 +830,8 @@ SPLIT_TEST(device_streaming_a_no_change_fetch_after_an_instant_update_keeps_the_
         // Change number 12 arrives without a definition, so the SDK fetches; the fetch reports 12 and no flags.
         const auto fetches = s.backend.server->Requests("/splitChanges").size();
         s.backend.flags_till = 12;
-        s.backend.hub.Send(SseMessage(Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 12}, {"pcn", 11}},
-                                      ++s.ts, "xxxx_xxxx_splits"));
+        s.backend.hub.Send(
+            SseMessage(Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 12}, {"pcn", 11}}, ++s.ts, "xxxx_xxxx_splits"));
         CHECK(Until([&] { return s.backend.server->Requests("/splitChanges").size() > fetches; }));
         std::this_thread::sleep_for(300ms);
         CHECK_EQ(s.Treatment("plan"), "instant");

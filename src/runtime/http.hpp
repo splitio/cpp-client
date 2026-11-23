@@ -144,9 +144,18 @@ std::string BuildUrl(std::string_view base, std::string_view path, const Query& 
 // Percent-encodes everything except RFC 3986 unreserved characters.
 std::string PercentEncode(std::string_view text);
 
-// The libcurl pin string (`;`-separated `sha256//...` pins) for the URL's host, or empty when no
-// configured pattern matches it.
-std::string PinsForUrl(const TlsConfig& tls, const std::string& url);
+// The pins configured for a URL's host. `matched` is false when no configured pattern matches the host (nothing
+// to pin). When it is true, `pins` is the libcurl pin string (`;`-separated `sha256//...` pins); it is empty when
+// no matching entry has a usable pin, and the request must then fail rather than go unpinned. The host and the
+// patterns are compared case-insensitively and ignoring one trailing dot.
+struct PinLookup {
+    bool matched = false;
+    std::string pins;
+};
+PinLookup PinsForUrl(const TlsConfig& tls, const std::string& url);
+
+// Why the configured pins cannot be used (an empty list, an empty pin, or a pin containing ';'), or nullopt.
+std::optional<std::string> PinConfigProblem(const TlsConfig& tls);
 
 // Replaces the SDK key in `text` with its masked form.
 std::string ScrubKey(std::string_view text, std::string_view sdk_key);

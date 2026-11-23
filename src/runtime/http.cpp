@@ -281,15 +281,37 @@ std::string HostOf(const std::string& url) {
 
 }  // namespace
 
-// libcurl's CURLOPT_PINNEDPUBLICKEY value (`;`-separated pins) for the URL's host, or empty.
-std::string PinsForUrl(const TlsConfig& tls, const std::string& url) {
-    if (tls.pinned_public_keys.empty()) return {};
-    const std::string host = HostOf(url);
-    if (host.empty()) return {};
-    std::string out;
+namespace {
+
+// Lowercase, without one trailing dot: `sdk.split.io.` is the same host as `sdk.split.io`.
+std::string NormalizeHostName(std::string name) {
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!name.empty() && name.back() == '.') name.pop_back();
+    return name;
+}
+
+}  // namespace
+
+std::optional<std::string> PinConfigProblem(const TlsConfig& tls) {
     for (const auto& [pattern, pins] : tls.pinned_public_keys) {
-        std::string p = pattern;
-        for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const std::string where = "TLS public key pins for host \"" + pattern + "\": ";
+        if (pins.empty()) return where + "the pin list is empty";
+        for (const auto& pin : pins) {
+            if (pin.empty()) return where + "a pin is empty";
+            if (pin.find(';') != std::string::npos) return where + "the pin \"" + pin + "\" contains ';'";
+        }
+    }
+    return std::nullopt;
+}
+
+// libcurl's CURLOPT_PINNEDPUBLICKEY value (`;`-separated pins) for the URL's host.
+PinLookup PinsForUrl(const TlsConfig& tls, const std::string& url) {
+    PinLookup out;
+    if (tls.pinned_public_keys.empty()) return out;
+    const std::string host = NormalizeHostName(HostOf(url));
+    if (host.empty()) return out;
+    for (const auto& [pattern, pins] : tls.pinned_public_keys) {
+        const std::string p = NormalizeHostName(pattern);
         bool match = p == host;
         if (!match && p.rfind("*.", 0) == 0) {
             const std::string suffix = p.substr(1);  // ".example.com"
@@ -299,10 +321,11 @@ std::string PinsForUrl(const TlsConfig& tls, const std::string& url) {
             }
         }
         if (!match) continue;
+        out.matched = true;
         for (const auto& pin : pins) {
             if (pin.empty() || pin.find(';') != std::string::npos) continue;
-            if (!out.empty()) out += ';';
-            out += pin;
+            if (!out.pins.empty()) out.pins += ';';
+            out.pins += pin;
         }
     }
     return out;
@@ -511,8 +534,13 @@ void ApplyCustomCa(CURL* h, const std::string& pem) {
 // Custom CA bundle, public key pins and the client certificate.
 void ApplyTls(CURL* h, const TlsConfig& tls, const std::string& url) {
     if (tls.ca_pem) ApplyCustomCa(h, *tls.ca_pem);
-    if (const std::string pins = PinsForUrl(tls, url); !pins.empty()) {
-        if (curl_easy_setopt(h, CURLOPT_PINNEDPUBLICKEY, pins.c_str()) != CURLE_OK) {
+    if (const PinLookup lookup = PinsForUrl(tls, url); lookup.matched) {
+        // A host with configured pins but none usable never connects unpinned.
+        if (lookup.pins.empty()) {
+            throw HttpError(HttpError::Kind::kConfig,
+                            "public key pins are configured for this host but none is usable");
+        }
+        if (curl_easy_setopt(h, CURLOPT_PINNEDPUBLICKEY, lookup.pins.c_str()) != CURLE_OK) {
             throw HttpError(HttpError::Kind::kConfig,
                             "public key pinning is not supported by this libcurl TLS backend or the pin is malformed");
         }

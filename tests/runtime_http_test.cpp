@@ -408,6 +408,19 @@ SPLIT_TEST(auth_errors_never_echo_response_bodies) {
     }
 }
 
+// A host whose pins are all unusable fails the request; it never connects unpinned.
+SPLIT_TEST(http_request_to_a_host_with_unusable_pins_fails_instead_of_going_unpinned) {
+    auto c = MakeConfig();
+    c.tls.pinned_public_keys["127.0.0.1"] = {"", "a;b"};
+    bool refused = false;
+    try {
+        HttpClient(c).Get("https://127.0.0.1:9/api", "x", {}, {});
+    } catch (const HttpError& e) {
+        refused = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(refused);
+}
+
 // A custom CA bundle is either enforced or refused, never silently ignored: the Secure Transport backend
 // would trust the system store instead, so it answers with a configuration error.
 SPLIT_TEST(http_custom_ca_is_refused_where_the_backend_would_ignore_it) {

@@ -15,6 +15,7 @@
 #include "core/push.hpp"
 #include "mock_server.hpp"
 #include "runtime/runtime.hpp"
+#include "runtime/thread_start.hpp"
 #include "server_config.hpp"
 
 using namespace split::runtime;
@@ -651,6 +652,24 @@ SPLIT_TEST(push_disabled_falls_back_to_polling_for_good) {
     CHECK_EQ(env.hub.Connections(), 0u);
     CHECK_EQ(env.Requests("/v2/auth"), 1u);
     CHECK(env.Requests("/splitChanges") >= 3);
+}
+
+// When neither the streaming connection thread nor the polling thread can be started, the supervisor thread polls
+// itself: reporting the polling mode while nothing synchronizes would be false.
+SPLIT_TEST(push_polls_on_the_supervisor_thread_when_no_thread_can_be_started_for_streaming_or_polling) {
+    struct Restore {
+        ~Restore() {
+            ThreadStartSkips() = 0;
+            ThreadStartFailures() = 0;
+        }
+    } restore;
+    ThreadStartSkips() = 3;  // the three push workers start; the connection and polling threads do not
+    ThreadStartFailures() = 1000;
+    Env env(TokenOk());
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    const std::size_t settled = env.Requests("/splitChanges");
+    CHECK(Until([&] { return env.Requests("/splitChanges") >= settled + 3; }));
+    CHECK_EQ(env.hub.Connections(), 0u);
 }
 
 SPLIT_TEST(push_rejected_auth_polls_and_retries) {

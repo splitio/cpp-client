@@ -942,6 +942,12 @@ public:
                 Guarded(ctx_->logger, "the streaming supervisor", [&] { Handle(message->second); });
             }
         }
+        if (terminal_ && !polling_ && !stop_->StopRequested()) {
+            // No thread could be started for the polling: this one polls, so synchronization does not stop.
+            ctx_->logger.Info("polling on the streaming supervisor thread");
+            ReportPolling();
+            RunPolling(ctx_, features_rate_, segments_rate_, *stop_);
+        }
         while (terminal_ && !stop_->WaitFor(Millis(3'600'000))) {
         }
         StopStream();
@@ -1038,6 +1044,8 @@ private:
         polling_.reset();
     }
 
+    // Polling mode is reported only while something polls. When the polling thread cannot be started, the mode is
+    // left as it was, and a terminal supervisor polls on its own thread (see Run).
     void SetPolling() {
         if (!polling_) {
             auto child = stop_->Child();
@@ -1047,8 +1055,13 @@ private:
                                    })};
             } catch (const std::system_error&) {
                 ctx_->logger.Error("Could not start the polling thread; synchronization is paused.");
+                return;
             }
         }
+        ReportPolling();
+    }
+
+    void ReportPolling() {
         sync_->health().SetMode(SyncMode::kPolling);
         ctx_->RecordEvent(StreamingEventType::kSyncModeUpdate, event_data::kSyncModePolling);
     }

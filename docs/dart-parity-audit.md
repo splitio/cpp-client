@@ -178,9 +178,9 @@ The summary counts are at the end, followed by the prioritised run-next list.
 
 | Status | Rows |
 | --- | --- |
-| COVERED | 53 |
+| COVERED | 54 |
 | IMPL-ONLY | 12 |
-| GAP | 25 (6 of them "by design") |
+| GAP | 24 (5 of them "by design") |
 | N/A | 8 |
 | Total | 98 |
 

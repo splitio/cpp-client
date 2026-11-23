@@ -1061,8 +1061,11 @@ private:
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         const std::uint64_t generation = generation_;
         try {
-            stream_ = Connection{
-                cancel, StartThread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); })};
+            // The thread starts first and the aggregate is built after: when the start throws, GCC 11 does not destroy
+            // an already initialized member of a braced initializer (it leaked `cancel`).
+            std::thread thread =
+                StartThread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); });
+            stream_ = Connection{cancel, std::move(thread)};
         } catch (const std::system_error&) {
             ctx_->logger.Error("Could not start the streaming connection thread; switching to polling.");
             ctx_->workers_enabled.store(false);
@@ -1091,9 +1094,10 @@ private:
         if (!polling_) {
             auto child = stop_->Child();
             try {
-                polling_ = Polling{child, StartThread([ctx = ctx_, child, f = features_rate_, s = segments_rate_] {
-                                       RunPolling(ctx, f, s, *child);
-                                   })};
+                // Started before the aggregate is built, for the same reason as in StartStream.
+                std::thread thread = StartThread(
+                    [ctx = ctx_, child, f = features_rate_, s = segments_rate_] { RunPolling(ctx, f, s, *child); });
+                polling_ = Polling{child, std::move(thread)};
             } catch (const std::system_error&) {
                 ctx_->logger.Error("Could not start the polling thread; synchronization is paused.");
                 return;

@@ -15,6 +15,7 @@
 #include "client_side/product_config.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "runtime/thread_start.hpp"
 #include "sdk/inner.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
@@ -597,4 +598,60 @@ SPLIT_TEST(sdk_layer_a_second_concurrent_destroy_waits_for_the_first_flush) {
     const auto again = std::chrono::steady_clock::now();
     factory.Destroy();
     CHECK(std::chrono::steady_clock::now() - again < 500ms);
+}
+
+// ---- a thread that cannot be started ----
+
+namespace {
+// Makes the next N thread starts of the runtime fail, and restores the normal behaviour on exit.
+struct FailThreadStarts {
+    explicit FailThreadStarts(int count) { split::runtime::ThreadStartFailures() = count; }
+    ~FailThreadStarts() { split::runtime::ThreadStartFailures() = 0; }
+};
+}  // namespace
+
+SPLIT_TEST(sdk_layer_flush_on_destroy_works_when_no_thread_can_be_started) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.events_push_rate = std::chrono::hours(1);
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    {
+        FailThreadStarts fail(1000);
+        factory.Destroy();
+    }
+    CHECK_EQ(backend.server().Requests("/events/bulk").size(), 1u);
+}
+
+SPLIT_TEST(sdk_layer_polling_continues_on_one_thread_when_the_segments_thread_cannot_start) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    FailThreadStarts fail(1);
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 3u; }));
+    CHECK(logs->Contains("polling segments on the flags thread"));
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_a_key_whose_loading_thread_cannot_start_is_rolled_back_and_can_be_added_again) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    // The polling threads are running once alice's memberships are fetched again: they do not take the failure.
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 2u; }));
+    {
+        FailThreadStarts fail(1);
+        auto bob = factory.client("bob");
+        CHECK(!bob.IsReady());
+        CHECK_EQ(bob.GetTreatment("vip"), "control");
+    }
+    CHECK(logs->Contains("Could not start the thread that loads the memberships"));
+    auto bob = factory.client("bob");
+    CHECK(WaitUntil([&] { return bob.IsReady(); }));
+    factory.Destroy();
 }

@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <system_error>
 #include <utility>
 
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/http.hpp"
 #include "runtime/push.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -272,17 +274,23 @@ bool Runtime::stop() {
         std::mutex watchdog_mutex;
         std::condition_variable watchdog_cv;
         bool done = false;
-        std::thread watchdog([&] {
-            std::unique_lock<std::mutex> lock(watchdog_mutex);
-            if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery_->store(true);
-        });
+        std::thread watchdog;
+        try {
+            watchdog = StartThread([&] {
+                std::unique_lock<std::mutex> lock(watchdog_mutex);
+                if (!watchdog_cv.wait_until(lock, deadline, [&] { return done; })) abort_delivery_->store(true);
+            });
+        } catch (const std::system_error&) {
+            // Without the watchdog the work still gets the deadline, but a stalled request is not aborted.
+            config_.logger.Warning("Could not start the flush watchdog thread; the flush timeout is not enforced.");
+        }
         auto result = work(deadline);
         {
             std::lock_guard<std::mutex> lock(watchdog_mutex);
             done = true;
         }
         watchdog_cv.notify_all();
-        watchdog.join();
+        if (watchdog.joinable()) watchdog.join();
         return result;
     };
     // First the delivery thread ends (it stops retrying and waiting once the stop is requested; a request

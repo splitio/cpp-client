@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <optional>
 #include <random>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "core/error.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -298,26 +301,51 @@ void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& st
     segments_every = ClampDuration(std::max(segments_every, Millis(1)));
     // Stops with `stop`, or when this function ends (normally or by an exception).
     const auto done = stop.Child();
-    ScopedThread segments(done, std::thread([this, done, segments_every] {
-                              while (!done->WaitFor(segments_every) && !stop_->StopRequested()) {
-                                  // Nothing may leave the thread: the next period tries again.
-                                  try {
-                                      segment_feed_->Synchronize(std::nullopt);
-                                  } catch (const std::exception&) {
-                                      logger_.Error("Unexpected exception while polling segments");
-                                  } catch (...) {
-                                      logger_.Error("Unexpected exception while polling segments");
-                                  }
-                              }
-                          }));
-    while (!stop.WaitFor(flags_every) && !stop_->StopRequested()) {
+    // Nothing may leave the segment polling: the next period tries again.
+    auto poll_segments = [this] {
+        try {
+            segment_feed_->Synchronize(std::nullopt);
+        } catch (const std::exception&) {
+            logger_.Error("Unexpected exception while polling segments");
+        } catch (...) {
+            logger_.Error("Unexpected exception while polling segments");
+        }
+    };
+    auto poll_flags = [this] {
         if (!synced_.load()) {
             SyncAll(false);
-            continue;
+            return;
         }
         try {
             SynchronizeSplits(std::nullopt, std::nullopt, true);
         } catch (const SyncError&) {
+        }
+    };
+    std::optional<ScopedThread> segments;
+    try {
+        segments.emplace(done, StartThread([done, segments_every, poll_segments, this] {
+                             while (!done->WaitFor(segments_every) && !stop_->StopRequested()) poll_segments();
+                         }));
+    } catch (const std::system_error&) {
+        logger_.Warning("Could not start the segments polling thread; polling segments on the flags thread.");
+    }
+    if (segments) {
+        while (!stop.WaitFor(flags_every) && !stop_->StopRequested()) poll_flags();
+        return;
+    }
+    // No thread for the segments: one loop runs both, each on its own period.
+    const auto tick = std::min(flags_every, segments_every);
+    auto next_flags = std::chrono::steady_clock::now() + flags_every;
+    auto next_segments = std::chrono::steady_clock::now() + segments_every;
+    while (!stop.WaitFor(tick) && !stop_->StopRequested()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_flags) {
+            poll_flags();
+            next_flags = std::chrono::steady_clock::now() + flags_every;
+        }
+        if (now >= next_segments) {
+            poll_segments();
+            next_segments = std::chrono::steady_clock::now() + segments_every;
         }
     }
 }

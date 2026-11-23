@@ -4,9 +4,11 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #include "runtime/sync.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -170,11 +172,20 @@ public:
         auto feed = Make(key, false);
         feeds_[key] = feed;
         auto done = std::make_shared<std::atomic<bool>>(false);
-        starters_.push_back({std::thread([this, feed, done] {
-                                 Start(feed);
-                                 done->store(true);
-                             }),
-                             done});
+        try {
+            starters_.push_back({StartThread([this, feed, done] {
+                                     Start(feed);
+                                     done->store(true);
+                                 }),
+                                 done});
+        } catch (const std::system_error&) {
+            // Nothing will ever fetch this key: forget it, so a later AddKey can try again and the caller
+            // (which removes the events scope it added) is not left with a key that is served but never loads.
+            feeds_.erase(key);
+            keys_->Remove(key);
+            sync_.logger().Error("Could not start the thread that loads the memberships of a new key.");
+            return false;
+        }
         return true;
     }
 

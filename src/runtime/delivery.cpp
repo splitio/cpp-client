@@ -1,8 +1,10 @@
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
+#include "runtime/thread_start.hpp"
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <functional>
 #include <map>
 #include <set>
@@ -48,13 +50,22 @@ void RunConcurrently(const std::vector<std::function<void()>>& jobs) {
     std::vector<std::size_t> inline_jobs;
     for (std::size_t i = 0; i < jobs.size(); ++i) {
         try {
-            threads.emplace_back(jobs[i]);
+            threads.push_back(StartThread(jobs[i]));
         } catch (const std::system_error&) {
             inline_jobs.push_back(i);
         }
     }
-    for (const std::size_t i : inline_jobs) jobs[i]();
+    // The started threads are joined whatever an inline job does: a joinable std::thread must not be destroyed.
+    std::exception_ptr failure;
+    for (const std::size_t i : inline_jobs) {
+        try {
+            jobs[i]();
+        } catch (...) {
+            if (!failure) failure = std::current_exception();
+        }
+    }
     for (auto& t : threads) t.join();
+    if (failure) std::rethrow_exception(failure);
 }
 
 }  // namespace
@@ -440,13 +451,14 @@ bool DataSync::FlushAll(Clock::time_point deadline) {
     }
     // Each kind is sent on its own thread, so a slow endpoint does not hold up the others.
     std::array<bool, 5> results{true, true, true, true, true};
-    std::vector<std::thread> workers;
-    workers.emplace_back([&] { results[0] = retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
-    workers.emplace_back([&] { results[1] = retry([&] { return Drain([&] { return SyncEvents(); }); }); });
-    workers.emplace_back([&] { results[2] = retry([&] { return SyncCounts(); }); });
-    workers.emplace_back([&] { results[3] = retry([&] { return SyncUniqueKeys(); }); });
-    if (due) workers.emplace_back([&] { results[4] = PostConfigWithRetry(deadline); });
-    for (auto& w : workers) w.join();
+    // A job whose thread cannot start runs on this thread (see RunConcurrently).
+    std::vector<std::function<void()>> jobs;
+    jobs.push_back([&] { results[0] = retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
+    jobs.push_back([&] { results[1] = retry([&] { return Drain([&] { return SyncEvents(); }); }); });
+    jobs.push_back([&] { results[2] = retry([&] { return SyncCounts(); }); });
+    jobs.push_back([&] { results[3] = retry([&] { return SyncUniqueKeys(); }); });
+    if (due) jobs.push_back([&] { results[4] = PostConfigWithRetry(deadline); });
+    RunConcurrently(jobs);
     // A failed init config was already logged; only the deadline makes it count as unsent.
     const bool ok = results[0] && results[1] && results[2] && results[3] && (!due || Clock::now() < deadline);
     recorder_->telemetry().RecordSessionLength(std::chrono::duration_cast<Millis>(Clock::now() - started_at_).count());

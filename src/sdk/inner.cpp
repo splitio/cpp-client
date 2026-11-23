@@ -334,8 +334,9 @@ bool Inner::AddKey(const std::string& key, const std::optional<std::string>& buc
     }
     if (flavor_->Serves(key)) return true;
     dispatcher_->RemoveScope(key);
-    logger_.Error("client: this factory already serves " + std::to_string(runtime::kMaxClientKeys) +
-                  " keys; destroy a client you no longer need first");
+    logger_.Error("client: the key could not be added: this factory serves at most " +
+                  std::to_string(runtime::kMaxClientKeys) +
+                  " keys (destroy a client you no longer need first), or a thread could not be started");
     return false;
 }
 

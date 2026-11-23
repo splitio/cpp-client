@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "core/push.hpp"
 #include "runtime/api.hpp"
 #include "runtime/flavor.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -902,9 +904,20 @@ public:
 
     // Runs until a stop is requested, then joins everything it started.
     void Run() {
-        std::thread flags([ctx = ctx_] { FlagWorker(ctx); });
-        std::thread segments([ctx = ctx_] { SegmentWorker(ctx); });
-        std::thread memberships([ctx = ctx_] { MembershipWorker(ctx); });
+        std::vector<std::thread> workers;
+        try {
+            workers.push_back(StartThread([ctx = ctx_] { FlagWorker(ctx); }));
+            workers.push_back(StartThread([ctx = ctx_] { SegmentWorker(ctx); }));
+            workers.push_back(StartThread([ctx = ctx_] { MembershipWorker(ctx); }));
+        } catch (const std::system_error&) {
+            // Without all three workers the pushed updates cannot be applied: stop the ones that started and
+            // let the caller fall back to polling.
+            ctx_->flags.Close();
+            ctx_->segments.Close();
+            ctx_->memberships.Close();
+            for (auto& t : workers) t.join();
+            throw HttpError(HttpError::Kind::kTransport, "could not start the streaming worker threads");
+        }
         Guarded(ctx_->logger, "the streaming supervisor", [&] { StartStream(); });
         while (!stop_->StopRequested() && !terminal_) {
             const auto message = ctx_->status.Recv(Millis(100));
@@ -921,9 +934,7 @@ public:
         ctx_->segments.Close();
         ctx_->memberships.Close();
         for (auto& t : retired_) t.join();
-        flags.join();
-        segments.join();
-        memberships.join();
+        for (auto& t : workers) t.join();
     }
 
 private:
@@ -985,8 +996,15 @@ private:
         ++generation_;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         const std::uint64_t generation = generation_;
-        stream_ = Connection{
-            cancel, std::thread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); })};
+        try {
+            stream_ = Connection{
+                cancel, StartThread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); })};
+        } catch (const std::system_error&) {
+            ctx_->logger.Error("Could not start the streaming connection thread; switching to polling.");
+            ctx_->workers_enabled.store(false);
+            terminal_ = true;
+            SetPolling();
+        }
     }
 
     void StopStream() {
@@ -1006,9 +1024,13 @@ private:
     void SetPolling() {
         if (!polling_) {
             auto child = stop_->Child();
-            polling_ = Polling{child, std::thread([ctx = ctx_, child, f = features_rate_, s = segments_rate_] {
-                                   RunPolling(ctx, f, s, *child);
-                               })};
+            try {
+                polling_ = Polling{child, StartThread([ctx = ctx_, child, f = features_rate_, s = segments_rate_] {
+                                       RunPolling(ctx, f, s, *child);
+                                   })};
+            } catch (const std::system_error&) {
+                ctx_->logger.Error("Could not start the polling thread; synchronization is paused.");
+            }
         }
         sync_->health().SetMode(SyncMode::kPolling);
         ctx_->RecordEvent(StreamingEventType::kSyncModeUpdate, event_data::kSyncModePolling);

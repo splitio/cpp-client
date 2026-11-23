@@ -473,16 +473,19 @@ void AddHeaderLines(Easy& easy, const Headers& headers) {
     }
 }
 
-// Only http and https, and a redirect never leaves https once the request started there.
+// Set at runtime for every request, not only at compile time: the request and every redirect target use https when
+// the URL is https (the SDK key is never sent in cleartext after a redirect), and http or https when the URL is
+// http (a localhost or test server). The _STR options need libcurl 7.85; older versions use the bitmask options.
 void RestrictProtocols(CURL* h, const std::string& url) {
+    const bool secure = url.rfind("https://", 0) == 0;
 #if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, url.rfind("https://", 0) == 0 ? "https" : "http,https");
+    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, secure ? "https" : "http,https");
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, secure ? "https" : "http,https");
 #else
-    curl_easy_setopt(h, CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-    curl_easy_setopt(
-        h, CURLOPT_REDIR_PROTOCOLS,
-        static_cast<long>(url.rfind("https://", 0) == 0 ? CURLPROTO_HTTPS : CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    const long allowed =
+        secure ? static_cast<long>(CURLPROTO_HTTPS) : static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    curl_easy_setopt(h, CURLOPT_PROTOCOLS, allowed);
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS, allowed);
 #endif
 }
 

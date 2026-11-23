@@ -140,6 +140,35 @@ SPLIT_TEST(http_post_is_not_redirected_but_get_is) {
     CHECK(!targets.empty() && targets[0].method == "GET");
 }
 
+// A followed GET redirect stays within http(s): a Location with another scheme is refused. (The https to http
+// refusal uses the same option, REDIR_PROTOCOLS, and cannot be shown here: the mock server speaks no TLS.)
+SPLIT_TEST(http_get_redirect_to_another_protocol_is_refused_and_same_scheme_redirect_works) {
+    MockServer server([](const split_test::Request& r) {
+        if (r.path == "/ftp" || r.path == "/file") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = r.path == "/ftp" ? "ftp://127.0.0.1:1/x" : "file:///etc/hosts";
+            return moved;
+        }
+        if (r.path == "/ok") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return split_test::Response{200, "{}"};
+    });
+    const HttpClient http(MakeConfig());
+    for (const char* path : {"ftp", "file"}) {
+        bool refused = false;
+        try {
+            http.Get(server.Url(), path, {}, {});
+        } catch (const HttpError& e) {
+            refused = e.kind() == HttpError::Kind::kTransport;
+        }
+        CHECK(refused);
+    }
+    CHECK_EQ(http.Get(server.Url(), "ok", {}, {}).status, 200L);
+}
+
 SPLIT_TEST(http_device_response_limit_accepts_boundary_and_rejects_oversized_response) {
     MockServer server([](const split_test::Request& request) {
         return split_test::Response{200, std::string(request.path == "/exact" ? 16 : 17, 'x')};

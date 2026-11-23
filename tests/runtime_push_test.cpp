@@ -518,6 +518,47 @@ SPLIT_TEST(push_rule_based_segment_that_fails_to_parse_is_dropped) {
     CHECK(env.rt->snapshot()->rule_based_segment("r1") == nullptr);
 }
 
+// A flag that refers to a rule-based segment which was dropped because its new definition cannot be parsed: the
+// segment no longer exists, and the evaluator treats a missing rule-based segment as an exception (as the Python SDK
+// does; see evaluator_missing_rule_based_segment_is_an_exception), so the flag reads as control. It does not keep
+// serving what the old segment definition gave.
+SPLIT_TEST(push_flag_referring_to_a_dropped_rule_based_segment_reads_as_control) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 5},
+                              {"pcn", -1},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(5, false).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 5; }));
+    Json f2 = MakeFlag("f2", 20, "in-rbs");
+    f2["conditions"][0]["matcherGroup"]["matchers"][0] =
+        Json{{"matcherType", "IN_RULE_BASED_SEGMENT"},
+             {"negate", false},
+             {"userDefinedSegmentMatcherData", {{"segmentName", "r1"}}}};
+    env.hub.Send(Message(
+        "xxxx_xxxx_splits",
+        Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 20}, {"pcn", 1}, {"c", 0}, {"d", Base64(f2.dump())}}, 3));
+    CHECK(Until([&] { return env.Treatment("f2") == "in-rbs"; }));
+    env.Route(
+        "/api/splitChanges?since=20",
+        Response{200, Json{{"ff", {{"d", Json::array()}, {"s", 20}, {"t", 20}}},
+                           {"rbs", {{"d", Json::array({RuleBasedSegmentDefinition(6, true)})}, {"s", 5}, {"t", 6}}}}
+                          .dump()});
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 6},
+                              {"pcn", 5},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(6, true).dump())}},
+                         4));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 6; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") == nullptr);
+    CHECK_EQ(env.Treatment("f2"), "control");
+}
+
 SPLIT_TEST(push_instant_updates_fetch_missing_segments_and_mismatches_fetch) {
     Env env(TokenOk());
     env.Route("/api/segmentChanges/s1?since=-1", MakeSegment({"k"}, -1, 7));

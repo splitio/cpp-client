@@ -44,7 +44,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 |---|---|---|---|---|---|---|
 | B1 | Per-client READY = rules synced and that client's own memberships synced. A slow key does not block the others. | §8.3; `per_client_readiness` (a) | `Inner::OnFlagsReady`, `OnMembershipsLoaded`, `StateFor` (`flags_ready_` plus `loaded_keys_`) | `client_side_api_test: a_key_is_not_ready_until_its_own_memberships_arrive`, `a_key_that_never_loads_times_out_alone` | COVERED | none |
 | B2 | READY and TIMEOUT are latched. A handler added after the event fires at once. READY can follow TIMEOUT. Each fires once. | §8.2–8.4; `readiness_lifecycle` | `core::EventsManager`, `Dispatcher` | `core_events_test: events_ready_fires_once_and_a_late_handler_is_called_at_once`, `events_timeout_*` | COVERED | Add "READY after TIMEOUT" at SDK level on the client-side flavor. P3 |
-| B3 | `readyTimeout` (default 10 s) starts at factory creation. TIMEOUT fires without anyone waiting. It is cancelled on READY and destroy. Per client, the timer starts when the client is created. | §8.2; `readiness_lifecycle`, `noop_factory` | There is no `Config::ready_timeout`. `kSdkReadyTimedOut` fires only inside `Inner::WaitReady` when a `BlockUntilReady` call times out. | `sdk_test: sdk_block_until_ready_timeout_is_recorded_and_fires_event` (covers the wait-driven variant only) | GAP | Add `Config::ready_timeout`. Start a timer in the factory constructor and in `AddKey`. Cancel it on READY and on destroy. Fire kSdkReadyTimedOut per scope. Keep `BlockUntilReady(timeout)` independent. Test: a handler registered with no waiter receives TIMEOUT against a dead mock. P1 |
+| B3 | `readyTimeout` (default 10 s) starts at factory creation. TIMEOUT fires without anyone waiting. It is cancelled on READY and destroy. Per client, the timer starts when the client is created. | §8.2; `readiness_lifecycle`, `noop_factory` | `Config::ready_timeout` (default 10 s). `Inner::StartReadyTimer` starts it at factory creation and `Inner::ArmReadyTimer` arms a key added with `client(key)` (it gets the time left to the factory's deadline, or a full window). It fires `kSdkReadyTimedOut` per scope without a waiter, only for a key that is not ready and never after READY; `Destroy()` cancels it; zero or negative turns it off. `BlockUntilReady(timeout)` stays independent. | `sdk_layer_test: sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goes_on`, `sdk_layer_ready_timeout_does_not_fire_after_ready`, `sdk_layer_ready_timeout_is_per_key_on_a_client_side_factory`, `sdk_layer_ready_timeout_on_a_server_side_factory`, `sdk_layer_a_non_positive_ready_timeout_never_fires`; `sdk_test: sdk_block_until_ready_timeout_is_recorded_and_fires_event` (the wait-driven variant) | COVERED | none |
 | B4 | A NoOp factory or client never fires READY. It fires TIMEOUT after `readyTimeout`. | §8.2, §16; `noop_factory` | (`WaitUntilReady` was removed.) The wait is `BlockUntilReady`. `On()` is ignored. No TIMEOUT event. | `host_safety_test` (non-throw only) | GAP | Follows B3. A NoOp inner should also run the ready-timeout timer. P3 |
 | B5 | A failed initial sync becomes READY through later sync (poll or streaming). | §8.1, §10.5 | `SyncAll` retries with backoff (max 60 s, jitter). `RunSync` then goes to streaming or polling. | `runtime_delivery_test: delivery_failed_initial_sync_recovers_through_polling`; `runtime_push_test: push_failed_initial_sync_becomes_ready_when_streaming_syncs` | COVERED | none |
 | B6 | UPDATE: a flag, kill or rule-based-segment change goes to every client. A membership change goes only to clients with the affected key. | §8.5; `per_client_readiness` (b)(c), `segment_update_event` | `Dispatcher` sinks. `KeySink` routes `kSegmentsUpdated` to one scope. The flag and rbs sinks go to all. | `client_side_api_test: events_are_per_key` (membership only); `sdk_test: sdk_ready_event_and_impression_listener` | IMPL-ONLY | Add: a flag change via streaming or poll fires UPDATE on every key. Also assert that a membership change on key A leaves key B silent. P2 |
@@ -178,13 +178,13 @@ The summary counts are at the end, followed by the prioritised run-next list.
 
 | Status | Rows |
 | --- | --- |
-| COVERED | 54 |
+| COVERED | 55 |
 | IMPL-ONLY | 12 |
-| GAP | 24 (5 of them "by design") |
+| GAP | 23 (5 of them "by design") |
 | N/A | 8 |
 | Total | 98 |
 
-P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
+P1 items: B13, A4, E3, E4, E8, F8, X1, X2.
 
 ---
 
@@ -206,7 +206,7 @@ P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
 
 ### 2. Real behaviour gaps to fix or decide on
 
-1. **B3 and B4, `readyTimeout`.** Add `Config::ready_timeout` (default 10 s). Start it at factory creation and at `client(key)`. Fire kSdkReadyTimedOut without a waiter. Cancel it on READY and destroy. A NoOp inner also fires TIMEOUT.
+1. **B4, `readyTimeout` for a NoOp factory or client.** `Config::ready_timeout` exists and works for real factories (B3, covered). A NoOp inner should also fire TIMEOUT after it.
 2. **E4, `Cache-Control`.** Send `no-cache` only on streaming-triggered or bypass fetches. `FlagOptions` currently sends it always, and `runtime_sync_test.cpp:117` asserts that.
 3. **F8, STREAMING_RESET.** Re-authenticate and reconnect instead of logging a parse error.
 4. **B13, by-flag-set before READY.** Return `{}` and record nothing when the client is not ready.

@@ -4,6 +4,7 @@
 
 #include "core/labels.hpp"
 #include "runtime/http.hpp"
+#include "runtime/test_hooks.hpp"
 
 namespace split::detail {
 
@@ -336,6 +337,7 @@ bool Inner::AddKey(const std::string& key, const std::optional<std::string>& buc
     // The scope goes first so the events of the key's memberships find it.
     dispatcher_->AddScope(key);
     if (runtime_->AddKey(key)) {
+        runtime::KeyRegisteredHook::Run(key);
         ArmReadyTimer(key);
         return true;
     }

@@ -707,6 +707,101 @@ SPLIT_TEST(sdk_layer_a_load_that_ends_after_its_key_was_removed_does_not_mark_a_
     inner->Destroy();
 }
 
+// A fetch that has its result and is about to store it when its key is removed must not store it: removing the key
+// retires its feed (under the feed's commit lock) and then drops the stored memberships, and that has to be final.
+SPLIT_TEST(sdk_layer_a_fetch_that_is_about_to_store_when_its_key_is_removed_stores_nothing) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    const auto config = backend.Config(logs);
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    bool first = true;
+    split::runtime::MembershipsBeforeStoreHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!first) return;
+        first = false;
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    // The first fetch of "bob" has its memberships and waits just before it stores them.
+    CHECK(inner->AddKey("bob"));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    CHECK(inner->RemoveKey("bob"));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    std::this_thread::sleep_for(400ms);
+    // The late fetch stored nothing: the removed key has no memberships, so it is neither served nor ready.
+    CHECK(!inner->ServesKey("bob"));
+    CHECK(!inner->KeyReady("bob"));
+    split::runtime::MembershipsBeforeStoreHook::Set(nullptr);
+    inner->Destroy();
+}
+
+// AddKey and RemoveKey are one at a time. A RemoveKey that runs while an AddKey is between registering the key and
+// arming its ready timer must wait for it; otherwise the timer is armed for a key that is already gone and later
+// reports a ready timeout for it.
+SPLIT_TEST(sdk_layer_a_key_removed_while_it_is_being_added_leaves_no_ready_timer_behind) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto config = backend.Config(logs);
+    config.ready_timeout = 400ms;
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+    // The factory's own deadline has passed, so a key added now gets a full window of its own.
+    std::this_thread::sleep_for(500ms);
+    const int warnings_before = logs->Count("Ready timeout reached");
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    split::runtime::KeyRegisteredHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    std::thread adder([&] { CHECK(inner->AddKey("bob")); });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    std::atomic<bool> removed{false};
+    std::thread remover([&] { removed = inner->RemoveKey("bob"); });
+    // Without the key operation lock the removal finishes now, while the add is still parked.
+    std::this_thread::sleep_for(300ms);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    adder.join();
+    remover.join();
+    split::runtime::KeyRegisteredHook::Set(nullptr);
+    CHECK(removed.load());
+    CHECK(!inner->ServesKey("bob"));
+    // Longer than the ready timeout: a timer left armed for the removed key would have fired by now.
+    std::this_thread::sleep_for(700ms);
+    CHECK_EQ(logs->Count("Ready timeout reached"), warnings_before);
+    inner->Destroy();
+}
+
 SPLIT_TEST(sdk_layer_adding_and_removing_one_key_concurrently_still_leaves_it_usable) {
     Backend backend;
     auto logs = std::make_shared<Logs>();

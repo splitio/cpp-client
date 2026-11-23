@@ -94,6 +94,7 @@ private:
             next.large_segments.insert(fetched.large_segments.begin(), fetched.large_segments.end());
             next.segments_change_number = fetched.segments_change_number;
             next.large_segments_change_number = fetched.large_segments_change_number;
+            MembershipsBeforeStoreHook::Run(key_);
             if (!StoreIfLive(std::move(next), changed)) return false;
             sync_.health().RecordSuccess(Resource::kSegments);
             first = !loaded_;

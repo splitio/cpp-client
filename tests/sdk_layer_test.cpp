@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -15,6 +16,7 @@
 #include "client_side/product_config.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "runtime/test_hooks.hpp"
 #include "runtime/thread_start.hpp"
 #include "sdk/inner.hpp"
 #include "split/client_side.hpp"
@@ -653,5 +655,78 @@ SPLIT_TEST(sdk_layer_a_key_whose_loading_thread_cannot_start_is_rolled_back_and_
     CHECK(logs->Contains("Could not start the thread that loads the memberships"));
     auto bob = factory.client("bob");
     CHECK(WaitUntil([&] { return bob.IsReady(); }));
+    factory.Destroy();
+}
+
+// ---- concurrent key operations ----
+
+SPLIT_TEST(sdk_layer_a_load_that_ends_after_its_key_was_removed_does_not_mark_a_new_registration_loaded) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    const auto config = backend.Config(logs);
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    bool first = true;
+    split::runtime::MembershipsStoredHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!first) return;
+        first = false;
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    // The first load of "bob" has stored its memberships and waits just before it reports them.
+    CHECK(inner->AddKey("bob"));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    CHECK(inner->RemoveKey("bob"));
+    // The key comes back, with a slow load of its own that has not finished.
+    backend.DelayMemberships("bob", 1500);
+    CHECK(inner->AddKey("bob"));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    std::this_thread::sleep_for(300ms);
+    // The stale report of the first load must not make the new registration look loaded.
+    CHECK(!inner->KeyReady("bob"));
+    CHECK(!inner->WaitReady("bob", 0ms));
+    CHECK(inner->WaitReady("bob", 10s));
+    CHECK(inner->KeyReady("bob"));
+    split::runtime::MembershipsStoredHook::Set(nullptr);
+    inner->Destroy();
+}
+
+SPLIT_TEST(sdk_layer_adding_and_removing_one_key_concurrently_still_leaves_it_usable) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    std::atomic<bool> stop{false};
+    std::thread remover([&] {
+        while (!stop) factory.client("k").Destroy();
+    });
+    std::thread adder([&] {
+        while (!stop) factory.client("k");
+    });
+    std::this_thread::sleep_for(1500ms);
+    stop = true;
+    remover.join();
+    adder.join();
+    auto client = factory.client("k");
+    auto events = std::make_shared<Events>();
+    Watch(client, events);
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReady) >= 1; }));
+    CHECK(client.IsReady());
     factory.Destroy();
 }

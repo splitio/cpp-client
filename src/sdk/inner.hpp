@@ -236,6 +236,8 @@ private:
     // Client-side readiness. Flags are ready once the first sync completed; a key is ready when, in addition,
     // its memberships came from the service. Guarded by `ready_mutex_`, which also protects the hand-over from
     // either event to the other, so a key is never left waiting for a notification that already went by.
+    // Serializes AddKey, RemoveKey and the loaded-key hand-over; taken before ready_mutex_.
+    mutable std::mutex keys_mutex_;
     mutable std::mutex ready_mutex_;
     std::condition_variable ready_cv_;
     bool flags_ready_ = false;

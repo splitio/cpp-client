@@ -57,10 +57,11 @@
 //    clients spec lists 429 among the statuses that are not retried, but it is written for the remote-evaluator
 //    thin client; for a local-evaluation SDK a 429 means "slow down", and giving up would leave the device
 //    without data. Every other 4xx is not retried.
-//  - A batch of impressions or events that failed to post is kept and sent again at the next flush until it is
-//    delivered or the queue bound drops it (Dart retries a failed batch once, then drops it). That includes a
-//    401 or 403, which keeps the batch and posts once per flush: the key may be accepted later. Other 4xx
-//    responses drop the batch.
+//  - A batch of impressions or events that failed to post is put back and retried once, on the next scheduled
+//    run; if that fails too it is dropped with a warning (as in Dart and JavaScript). A device offline for
+//    about two push or refresh periods (about 20 s with the device default 10 s events push) loses the failed
+//    batch. A 4xx other than 401, 403, 408 and 429 drops the batch at once; 401 and 403 follow the retry-once,
+//    then-drop path. Destroy() and Flush() still try the queued data and leave failures queued.
 //  - A late handler is replayed the readiness events it missed; see On(). The JavaScript documentation says a
 //    listener attached after an event is never called; the SDK events specification and Dart replay, and so
 //    does this SDK.

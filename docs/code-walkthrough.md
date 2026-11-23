@@ -190,7 +190,7 @@ After evaluation `Inner::evaluate<>` calls `Recorder::RecordTreatment` (`src/run
 Each send:
 - Take a batch (`impressions_bulk_size`, `events_bulk_size`).
 - `Senders` builds the JSON and POSTs it. Impressions are sorted by feature and grouped. The impressions mode goes out as the `SplitSDKImpressionsMode` header.
-- Outcomes: success; a permanent rejection (400, 413, 422), where the batch is dropped and logged; or a transient error, where the batch is put back in the queue (`requeue_*`, bounded) and retried next cycle.
+- Outcomes: success; a permanent rejection (400, 413, 422), where the batch is dropped and logged; or a transient error (401 and 403 included), where a periodic run puts the batch back in the queue (`requeue_*`, bounded) and retries it once on the next run; if that fails too the batch is dropped with a warning. `Destroy` and `Flush` leave failures queued. A device offline for about two push periods loses the failed batch, as in Dart and JavaScript.
 - The init config (`/v1/metrics/config`) is posted once, with up to three tries and backoff.
 
 Shutdown flush (`FlushAll`):

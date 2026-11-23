@@ -34,7 +34,7 @@ struct Unsent {
 // The server answered with a client error (a 4xx other than 408 and 429: 400, 404, 405, 413, 422, ...):
 // resending the same request will not succeed and would block newer data, so the batch is dropped (Dart
 // `HttpStatusAction.doNotRetry`). Other failures (408, 429, 5xx, network) are retried. A refused key (401,
-// 403) is kept, not dropped, but is posted once per flush: it may be accepted later.
+// 403) is not permanent: like a transient failure it is retried once on the next scheduled run, then dropped.
 bool IsPermanent(const ApiError& e);
 
 // Client-side `keys/cs` bodies, `{"keys":[{"k":key,"fs":[features]}]}`, at most `max_bulk_size`
@@ -68,14 +68,14 @@ public:
     // Flush on stop: impressions, events, counts, unique keys, then the init config if still
     // due, each retried with backoff (100 ms up to 1 s) until `deadline`. A 401 or 403 stops the
     // retries of that flush: the key is refused, so another attempt within the same few seconds
-    // cannot succeed. The data stays queued. Usage statistics go
+    // cannot succeed. The data stays queued (this flush does not drop failed bulks). Usage statistics go
     // last so they include the drops counted during the flush. Returns true when everything was
     // delivered.
     bool FlushAll(std::chrono::steady_clock::time_point deadline);
 
     // Sends everything queued now: impressions and events until their queues are empty, and
     // counts and unique keys, one attempt each. The four kinds are sent at the same time.
-    // What fails stays queued for the periodic task.
+    // What fails stays queued; the periodic task retries it once, then drops it.
     // Usage statistics, the session length and the init config are not part of it. Returns true
     // when every kind was delivered (or consent keeps it queued). Safe to call while the
     // delivery thread runs: a batch that thread has in flight is waited for, so a true result

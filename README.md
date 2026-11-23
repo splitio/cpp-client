@@ -67,8 +67,8 @@ With a device cache and the cache-ready event, a typical start looks like this:
 ```cpp
 #include <split/client_side.hpp>
 
-split::Config config;
-config.device_cache = split::Config::DeviceCacheConfig{};     // persist state across restarts
+split::client_side::Config config;
+config.device_cache = split::client_side::Config::DeviceCacheConfig{};     // persist state across restarts
 config.device_cache->directory = "/var/lib/myapp/split";
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
@@ -154,6 +154,7 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 Optional, and off by default. Get it with `-DSPLIT_OPENFEATURE=ON` (CMake, needs an installed Abseil to be installable), the Conan option `-o 'split-commons/*:openfeature=True'`, the vcpkg feature `split-commons[openfeature]`, or the release archive made with `--with-openfeature` (see [`packaging/`](packaging)). The OpenFeature C++ SDK itself has no package; the provider bundles its pinned release. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
 
 ```cpp
+#include <split/server_side.hpp>
 #include <split/openfeature.hpp>
 #include <openfeature/openfeature_api.h>
 

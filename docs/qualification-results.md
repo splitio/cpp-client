@@ -808,7 +808,7 @@ The same checks run against `client_side::SplitFactory` and its client (loopback
 track call (never throws, and the client still evaluates correctly afterwards), every method after `Destroy()`,
 throwing impression listener, event handler and logger, `Destroy()` within 5 s while eight threads evaluate, track and
 flush, and a service that refuses every connection (evaluation returns control, `IsReady()` stays false,
-`WaitUntilReady` returns false, only `BlockUntilReady` throws, `Destroy()` returns promptly).
+`BlockUntilReady` throws `SdkError(kTimeout)`, `Destroy()` returns promptly; `WaitUntilReady` no longer exists).
 
 Not covered by these tests: a server that hangs mid-response (covered separately in `tests/runtime_outage_test.cpp`),
 `std::bad_alloc` (see the memory section: on Linux this is usually an OOM kill), and the constructors and

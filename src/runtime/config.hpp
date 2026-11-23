@@ -136,6 +136,10 @@ struct RuntimeConfig {
     // steady download is never cut short while a server that drips bytes forever is. Internal (a test seam);
     // the public configuration has no such field.
     std::optional<Millis> request_timeout;
+    // How long after a rejected streaming authentication (a 4xx from /v2/auth other than 408 and 429) the SDK
+    // makes its one next attempt; it repeats at this interval while the key stays rejected. Unset: one hour.
+    // Internal (a test seam); the public configuration has no such field.
+    std::optional<Millis> auth_recovery_interval;
     Millis features_refresh_rate{60'000};
     Millis segments_refresh_rate{60'000};
     // Already validated and sorted flag sets; empty means no filter.

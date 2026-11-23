@@ -132,6 +132,11 @@ struct Context {
     // Client-side SDKs only: the key's membership updates have somewhere to go.
     Channel<MembershipWork> memberships;
     std::shared_ptr<const Flavor> flavor;
+    // Set by the connection before it reports a non-retryable error that is an authentication rejection (a 4xx from
+    // /v2/auth), so the supervisor schedules the slow recovery attempt; not set for pushEnabled=false.
+    std::atomic<bool> auth_rejected{false};
+    // Set by the supervisor while a recovery attempt runs: a repeated rejection is then logged as a warning.
+    std::atomic<bool> auth_recovering{false};
 
     // The membership feeds of the served keys; empty for server-side SDKs, which have none.
     std::vector<std::shared_ptr<MembershipFeed>> Feeds() const { return sync->segment_feed().membership_feeds(); }
@@ -559,11 +564,19 @@ bool ConnectOnce(const std::shared_ptr<Context>& ctx, std::uint64_t generation, 
         const bool client_error = e.status() && *e.status() >= 400 && *e.status() < 500;
         if (client_error) ctx->Record(PushTelemetry::Kind::kAuthRejection);
         // A 4xx other than 408 (timeout) and 429 (rate limit) means the request itself is refused, typically a wrong
-        // SDK key: retrying the same request cannot succeed. Streaming stays off and polling goes on (like pushEnabled
-        // false); the error is logged once, because no retry follows.
+        // SDK key: retrying at once cannot succeed. Streaming stays off and polling goes on; the supervisor makes one
+        // slow recovery attempt per interval. The rejection is logged once per attempt.
         if (client_error && *e.status() != 408 && *e.status() != 429) {
-            ctx->logger.Error("Streaming authentication was rejected with HTTP status " + std::to_string(*e.status()) +
-                              "; streaming is disabled and the SDK continues with polling. Check the SDK key.");
+            const std::string status = std::to_string(*e.status());
+            if (ctx->auth_recovering.load()) {
+                ctx->logger.Warning("Streaming authentication was rejected again with HTTP status " + status +
+                                    "; the SDK continues with polling and tries again later.");
+            } else {
+                ctx->logger.Error("Streaming authentication was rejected with HTTP status " + status +
+                                  "; streaming is disabled and the SDK continues with polling. It tries to "
+                                  "authenticate again after a while. Check the SDK key.");
+            }
+            ctx->auth_rejected.store(true);
             ctx->Feedback(generation, core::PushStatus::kNonRetryableError);
             return false;
         }
@@ -916,6 +929,9 @@ void RunPolling(const std::shared_ptr<Context>& ctx, Millis flags_every, Millis 
     }
 }
 
+// The wait before the next authentication attempt after the key was rejected.
+constexpr Millis kAuthRecoveryInterval{3'600'000};
+
 // Moves the SDK between streaming and polling as the connection reports its status
 // (PushManager and the synchronizer's mode switches). Everything runs on the calling thread
 // except the connection, the polling loop and the workers.
@@ -927,7 +943,9 @@ public:
           stop_(ctx_->stop),
           features_rate_(config.features_refresh_rate),
           segments_rate_(config.segments_refresh_rate),
-          backoff_(sync_->timings().push_backoff_base, sync_->timings().push_backoff_max) {}
+          backoff_(sync_->timings().push_backoff_base, sync_->timings().push_backoff_max),
+          auth_recovery_interval_(
+              std::max(ClampDuration(config.auth_recovery_interval.value_or(kAuthRecoveryInterval)), Millis(1))) {}
 
     // Runs until a stop is requested, then joins everything it started.
     void Run() {
@@ -950,6 +968,11 @@ public:
             const auto message = ctx_->status.Recv(Millis(100));
             if (message && message->first == generation_) {
                 Guarded(ctx_->logger, "the streaming supervisor", [&] { Handle(message->second); });
+            }
+            if (recover_at_ && !terminal_ && !stop_->StopRequested() && Clock::now() >= *recover_at_) {
+                recover_at_.reset();
+                ctx_->auth_recovering.store(true);
+                Guarded(ctx_->logger, "the streaming supervisor", [&] { StartStream(); });
             }
         }
         if (terminal_ && !polling_ && !stop_->StopRequested()) {
@@ -986,6 +1009,7 @@ private:
     }
 
     void OnUp() {
+        ctx_->auth_recovering.store(false);
         StopPolling();
         SyncAll();
         ctx_->workers_enabled.store(true);
@@ -1021,6 +1045,13 @@ private:
         StopStream();
         SyncAll();
         SetPolling();
+        if (ctx_->auth_rejected.exchange(false)) {
+            // Polling goes on; one fresh authentication follows after the interval (the loop in Run starts it).
+            ctx_->logger.Info("authentication rejected. switching to polling; trying again in " +
+                              std::to_string(auth_recovery_interval_.count() / 1000.0) + " seconds");
+            recover_at_ = Clock::now() + auth_recovery_interval_;
+            return;
+        }
         ctx_->logger.Info("non-recoverable error in streaming. switching to polling.");
         terminal_ = true;
     }
@@ -1091,6 +1122,8 @@ private:
     Millis features_rate_;
     Millis segments_rate_;
     Backoff backoff_;
+    Millis auth_recovery_interval_;
+    std::optional<Clock::time_point> recover_at_;
     std::uint64_t generation_ = 0;
     std::optional<Connection> stream_;
     std::optional<Polling> polling_;

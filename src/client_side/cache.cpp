@@ -196,6 +196,17 @@ void DeviceCache::RecordFlags(const SplitChanges& changes, bool clear) {
     dirty_ = true;
 }
 
+void DeviceCache::RecordKill(const std::string& name, const std::string& default_treatment,
+                             std::int64_t change_number) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = flags_.find(name);
+    if (it == flags_.end() || !it->second.is_object()) return;
+    it->second["killed"] = true;
+    it->second["defaultTreatment"] = default_treatment;
+    it->second["changeNumber"] = change_number;
+    dirty_ = true;
+}
+
 void DeviceCache::RecordMemberships(const MembershipState& memberships) {
     std::lock_guard<std::mutex> lock(mutex_);
     memberships_ = memberships;

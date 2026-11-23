@@ -12,9 +12,13 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -421,8 +425,15 @@ struct Streaming {
     split::client_side::SplitFactory factory;
     std::int64_t ts = 100;
 
-    Streaming(Backend& b, const std::string& key = "dev")
-        : backend(b), factory("device-sdk-key", key, StreamingConfig(b, key)) {
+    Streaming(Backend& b, const std::string& key = "dev", const std::string& cache_dir = {})
+        : backend(b), factory("device-sdk-key", key, [&] {
+              auto config = StreamingConfig(b, key);
+              if (!cache_dir.empty()) {
+                  config.device_cache = split::client_side::Config::DeviceCacheConfig{};
+                  config.device_cache->directory = cache_dir;
+              }
+              return config;
+          }()) {
         factory.BlockUntilReady(10s);
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
         backend.hub.Send(SseOccupancy("control_pri", ++ts));
@@ -710,6 +721,109 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     CHECK(backend.server->Requests("/v2/auth").empty());
     CHECK(backend.server->Requests("/sse").empty());
+}
+
+namespace {
+
+// A fresh cache directory, removed when the test ends.
+struct CacheDir {
+    std::filesystem::path path;
+    CacheDir() {
+        static std::atomic<int> counter{0};
+        std::random_device random;
+        path = std::filesystem::temp_directory_path() /
+               ("split-push-cache-" + std::to_string(random()) + "-" + std::to_string(counter++));
+        std::filesystem::remove_all(path);
+    }
+    ~CacheDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+    // The saved cache document, or null.
+    Json Document() const {
+        std::error_code ec;
+        for (const auto& entry : std::filesystem::directory_iterator(path, ec)) {
+            if (entry.path().extension() != ".json") continue;
+            std::ifstream in(entry.path(), std::ios::binary);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            return Json::parse(ss.str(), nullptr, false);
+        }
+        return nullptr;
+    }
+    // The cached definition of one feature flag, or null.
+    Json Flag(const std::string& name) const {
+        const Json doc = Document();
+        if (!doc.is_object()) return nullptr;
+        for (const auto& raw : doc["ff"]["d"]) {
+            if (raw.value("name", "") == name) return raw;
+        }
+        return nullptr;
+    }
+};
+
+}  // namespace
+
+// An instant update is stored in memory without a fetch, so the cache has to record it too: otherwise the next
+// start reads an old definition under a newer change number and never fetches the difference.
+SPLIT_TEST(device_streaming_instant_updates_reach_the_device_cache) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    CacheDir dir;
+    {
+        Streaming s(backend, "dev", dir.path.string());
+        CHECK_EQ(s.Treatment("plan"), "off");
+        Json flag = AttributeFlag("plan");
+        flag["changeNumber"] = 11;
+        flag["defaultTreatment"] = "instant";
+        s.backend.hub.Send(SseMessage(
+            Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 11}, {"pcn", 10}, {"c", 0}, {"d", Base64(flag.dump())}},
+            ++s.ts, "xxxx_xxxx_splits"));
+        CHECK(Until([&] { return s.Treatment("plan") == "instant"; }));
+
+        const Json rbs{{"name", "r1"},
+                       {"trafficTypeName", "user"},
+                       {"changeNumber", 5},
+                       {"status", "ACTIVE"},
+                       {"excluded", {{"keys", Json::array()}, {"segments", Json::array()}}},
+                       {"conditions", Json::array()}};
+        s.backend.hub.Send(SseMessage(
+            Json{{"type", "RB_SEGMENT_UPDATE"}, {"changeNumber", 5}, {"pcn", -1}, {"c", 0}, {"d", Base64(rbs.dump())}},
+            ++s.ts, "xxxx_xxxx_splits"));
+        CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
+        std::this_thread::sleep_for(300ms);
+        s.factory.Destroy();
+    }
+    const Json doc = dir.Document();
+    CHECK(doc.is_object());
+    const Json cached = dir.Flag("plan");
+    CHECK(cached.is_object());
+    CHECK_EQ(cached.value("defaultTreatment", ""), "instant");
+    CHECK_EQ(cached.value("changeNumber", std::int64_t(0)), std::int64_t(11));
+    CHECK_EQ(doc["ff"]["t"].get<std::int64_t>(), std::int64_t(11));
+    CHECK_EQ(doc["rbs"]["t"].get<std::int64_t>(), std::int64_t(5));
+    CHECK_EQ(doc["rbs"]["d"].size(), std::size_t(1));
+}
+
+SPLIT_TEST(device_streaming_kills_reach_the_device_cache) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    CacheDir dir;
+    {
+        Streaming s(backend, "dev", dir.path.string());
+        CHECK_EQ(s.Treatment("plan"), "off");
+        s.backend.hub.Send(SseMessage(
+            Json{{"type", "SPLIT_KILL"}, {"changeNumber", 11}, {"splitName", "plan"}, {"defaultTreatment", "dead"}},
+            ++s.ts, "xxxx_xxxx_splits"));
+        CHECK(Until([&] { return s.Treatment("plan") == "dead"; }));
+        std::this_thread::sleep_for(300ms);
+        s.factory.Destroy();
+    }
+    const Json cached = dir.Flag("plan");
+    CHECK(cached.is_object());
+    CHECK(cached.value("killed", false));
+    CHECK_EQ(cached.value("defaultTreatment", ""), "dead");
+    CHECK_EQ(cached.value("changeNumber", std::int64_t(0)), std::int64_t(11));
 }
 
 namespace {

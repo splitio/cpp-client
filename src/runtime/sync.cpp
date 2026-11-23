@@ -174,9 +174,13 @@ void SyncContext::ReleaseFlagLock(std::unique_lock<std::mutex>& lock) {
         }
         NameSet killed;
         for (const auto& [name, kill] : kills) {
-            if (storage_->KillLocally(name, kill.default_treatment, kill.change_number)) killed.insert(name);
+            if (storage_->KillLocally(name, kill.default_treatment, kill.change_number)) {
+                killed.insert(name);
+                if (cache_) cache_->RecordKill(name, kill.default_treatment, kill.change_number);
+            }
         }
         lock.unlock();
+        if (cache_ && !killed.empty()) cache_->SaveIfDue(false, NowMs());
         if (!killed.empty()) Emit(InternalEvent::kFlagsUpdated, killed);
         {
             std::lock_guard<std::mutex> pending(pending_kills_mutex_);

@@ -624,6 +624,20 @@ struct AppliedUpdate {
     bool changed_rbs = false;
 };
 
+// Mirrors a stored instant update into the device cache, as a fetch does, so a restart does not read an older
+// definition under a newer change number. Runs under the flag fetch lock; the cache is saved after it is released.
+void RecordInstantUpdate(SyncContext& sync, const core::Json& definition, const core::DefinitionUpdate& update,
+                         UpdateFromSse kind) {
+    const auto& cache = sync.cache();
+    if (!cache) return;
+    SplitChanges changes;
+    Changes& page = kind == UpdateFromSse::kSplit ? changes.ff : changes.rbs;
+    page.d.push_back(definition);
+    page.s = update.previous_change_number.value_or(-1);
+    page.t = update.change_number;
+    cache->RecordFlags(changes, false);
+}
+
 // Stores an instant update when it is the next one. False when a fetch is needed instead. Throws
 // core::ParseError or std::runtime_error for a payload that cannot be applied. Runs under the flag
 // fetch lock, so a fetch or proxy spec reset cannot interleave with the check and the write.
@@ -644,6 +658,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
         std::vector<core::Flag> flags;
         flags.push_back(std::move(*flag));
         std::tie(applied.segments, applied.changed_flags) = sync.storage().UpdateFlags(std::move(flags), cn, false);
+        RecordInstantUpdate(sync, *definition, update, kind);
     } else {
         auto rbs = sync.ParseRbs(*definition);
         if (!rbs) throw std::runtime_error("invalid rule-based segment definition");
@@ -651,6 +666,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
         list.push_back(std::move(*rbs));
         std::tie(applied.segments, applied.changed_rbs) =
             sync.storage().UpdateRuleBasedSegments(std::move(list), cn, false);
+        RecordInstantUpdate(sync, *definition, update, kind);
     }
     return true;
 }
@@ -690,6 +706,7 @@ bool ApplyInstantUpdate(Context& ctx, const core::DefinitionUpdate& update, Upda
     SyncContext& sync = *ctx.sync;
     AppliedUpdate applied;
     if (!sync.WithFlagLock([&] { return StoreInstantUpdate(sync, update, kind, applied); })) return false;
+    if (sync.cache()) sync.cache()->SaveIfDue(false, NowMs());
     // Event callbacks must not run under the fetch lock.
     if (!applied.changed_flags.empty()) sync.Emit(InternalEvent::kFlagsUpdated, applied.changed_flags);
     if (applied.changed_rbs) sync.Emit(InternalEvent::kRuleBasedSegmentsUpdated, {});

@@ -338,6 +338,8 @@ struct Backend {
     std::int64_t large_cn = 1;
     int auth_status = 200;
     std::atomic<int> membership_delay_ms{0};
+    // The change number a flag fetch after the first one reports (never below the one asked for), with no changes.
+    std::atomic<std::int64_t> flags_till{0};
     std::vector<split_test::Request> memberships_requests;
     std::unique_ptr<split_test::MockServer> server;
 
@@ -352,7 +354,10 @@ struct Backend {
                                              "largeSegmentName", "L1"),
                                  AttributeFlag("plan")})
                           : Json::array();
-                return {200, Json{{"ff", {{"d", flags}, {"s", first ? -1 : 10}, {"t", 10}}},
+                // A page that starts where the request did and ends at the later of that and `flags_till`.
+                const std::int64_t since = first ? -1 : std::stoll(r.Param("since"));
+                const std::int64_t till = first ? 10 : std::max(since, flags_till.load());
+                return {200, Json{{"ff", {{"d", flags}, {"s", first ? -1 : since}, {"t", till}}},
                                   {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}}
                                  .dump()};
             }
@@ -803,6 +808,42 @@ SPLIT_TEST(device_streaming_instant_updates_reach_the_device_cache) {
     CHECK_EQ(doc["ff"]["t"].get<std::int64_t>(), std::int64_t(11));
     CHECK_EQ(doc["rbs"]["t"].get<std::int64_t>(), std::int64_t(5));
     CHECK_EQ(doc["rbs"]["d"].size(), std::size_t(1));
+}
+
+// An instant update is in the cache, then a notification leads to a fetch that finds no change and moves the change
+// number on: the cache keeps the instant definition and the newer change number, so a restart reads both.
+SPLIT_TEST(device_streaming_a_no_change_fetch_after_an_instant_update_keeps_the_cached_definition) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    CacheDir dir;
+    {
+        Streaming s(backend, "dev", dir.path.string());
+        CHECK_EQ(s.Treatment("plan"), "off");
+        Json flag = AttributeFlag("plan");
+        flag["changeNumber"] = 11;
+        flag["defaultTreatment"] = "instant";
+        s.backend.hub.Send(SseMessage(
+            Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 11}, {"pcn", 10}, {"c", 0}, {"d", Base64(flag.dump())}},
+            ++s.ts, "xxxx_xxxx_splits"));
+        CHECK(Until([&] { return s.Treatment("plan") == "instant"; }));
+
+        // Change number 12 arrives without a definition, so the SDK fetches; the fetch reports 12 and no flags.
+        const auto fetches = s.backend.server->Requests("/splitChanges").size();
+        s.backend.flags_till = 12;
+        s.backend.hub.Send(SseMessage(Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 12}, {"pcn", 11}},
+                                      ++s.ts, "xxxx_xxxx_splits"));
+        CHECK(Until([&] { return s.backend.server->Requests("/splitChanges").size() > fetches; }));
+        std::this_thread::sleep_for(300ms);
+        CHECK_EQ(s.Treatment("plan"), "instant");
+        s.factory.Destroy();
+    }
+    const Json doc = dir.Document();
+    CHECK(doc.is_object());
+    const Json cached = dir.Flag("plan");
+    CHECK(cached.is_object());
+    CHECK_EQ(cached.value("defaultTreatment", ""), "instant");
+    CHECK_EQ(cached.value("changeNumber", std::int64_t(0)), std::int64_t(11));
+    CHECK_EQ(doc["ff"]["t"].get<std::int64_t>(), std::int64_t(12));
 }
 
 SPLIT_TEST(device_streaming_kills_reach_the_device_cache) {

@@ -205,6 +205,9 @@ void Recorder::DiscardUserData() {
     {
         std::lock_guard<std::mutex> lock(unique_keys_mutex_);
         unique_keys_.PopAll();
+        // The pairs just discarded must not be remembered as seen: after a later grant the same pair is new data
+        // and is reported. The impressions observer keeps its memory, as it does in the JS and Dart SDKs.
+        unique_keys_.ClearFilter();
     }
 }
 

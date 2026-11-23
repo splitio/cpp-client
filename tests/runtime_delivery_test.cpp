@@ -434,6 +434,45 @@ SPLIT_TEST(delivery_client_error_statuses_drop_the_batch_and_transient_ones_are_
     }
 }
 
+// A redirect on a POST must not turn the batch into a GET that "succeeds": the batch is not delivered, the
+// redirect target is never contacted, and the batch is posted again (a 3xx is not a client error).
+SPLIT_TEST(delivery_a_redirected_post_is_not_counted_as_delivered) {
+    std::atomic<int> redirected{0};
+    std::atomic<int> target_hits{0};
+    MockServer server([&](const Request& r) -> Response {
+        if (r.path == "/target") {
+            ++target_hits;
+            return {200, ""};
+        }
+        if (r.method == "GET") return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+        if (r.path == "/api/events/bulk" && redirected.fetch_add(1) == 0) {
+            Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return {200, ""};
+    });
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.streaming_enabled = false;
+    c.impressions_mode = ImpressionsMode::kDebug;
+    c.features_refresh_rate = Millis(3'600'000);
+    c.segments_refresh_rate = Millis(3'600'000);
+    c.impressions_refresh_rate = Millis(3'600'000);
+    c.events_push_rate = Millis(3'600'000);
+    c.metrics_refresh_rate = Millis(3'600'000);
+    c.flush_timeout = Millis(5000);
+    auto rt = Start(c);
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    const auto telemetry = rt->telemetry();
+    CHECK(rt->stop());
+    std::size_t posts = 0;
+    for (const auto& r : server.requests()) posts += r.method == "POST" && r.path == "/api/events/bulk" ? 1 : 0;
+    CHECK_EQ(posts, static_cast<std::size_t>(2));  // the redirected post failed and was sent again
+    CHECK_EQ(target_hits.load(), 0);
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+}
+
 SPLIT_TEST(delivery_destroy_posts_kinds_concurrently) {
     Harness h;
     RuntimeConfig c = h.config();

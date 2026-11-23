@@ -119,6 +119,27 @@ SPLIT_TEST(http_post_sends_the_json_body) {
     CHECK(!reqs.empty() && reqs[0].header("content-type") == "application/json");
 }
 
+// libcurl turns a followed 301/302/303 on a POST into a GET, and the 200 that answers it would count as delivered
+// while the body was never received. A POST is therefore never redirected: the 3xx is the result.
+SPLIT_TEST(http_post_is_not_redirected_but_get_is) {
+    MockServer server([](const split_test::Request& r) {
+        if (r.path == "/moved") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return split_test::Response{200, "{}"};
+    });
+    const HttpClient http(MakeConfig());
+    const auto posted = http.Post(server.Url(), "moved", "[{\"f\":\"x\"}]", {});
+    CHECK_EQ(posted.status, 302L);
+    CHECK(server.Requests("/target").empty());
+    CHECK_EQ(http.Get(server.Url(), "moved", {}, {}).status, 200L);
+    const auto targets = server.Requests("/target");
+    CHECK_EQ(targets.size(), static_cast<std::size_t>(1));
+    CHECK(!targets.empty() && targets[0].method == "GET");
+}
+
 SPLIT_TEST(http_device_response_limit_accepts_boundary_and_rejects_oversized_response) {
     MockServer server([](const split_test::Request& request) {
         return split_test::Response{200, std::string(request.path == "/exact" ? 16 : 17, 'x')};

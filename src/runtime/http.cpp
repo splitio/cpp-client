@@ -552,8 +552,12 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, low_speed_seconds);
     if (compressed) curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
+    // A redirect on a POST would be followed as a GET (301/302/303) and its 200 taken for a delivery of the body,
+    // so a request with a body is never redirected: the 3xx is returned and the caller treats it as a failure.
+    if (body == nullptr) {
+        curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
+    }
     RestrictProtocols(h, url);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, write_fn);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, write_data);

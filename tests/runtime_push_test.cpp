@@ -420,6 +420,104 @@ SPLIT_TEST(push_updates_without_payload_fetch_and_kill_and_segment_updates_apply
     CHECK(Until([&] { return env.rt->snapshot()->SegmentChangeNumber("s1") == std::optional<std::int64_t>(7); }));
 }
 
+namespace {
+
+// A definition that cannot be parsed: the required "seed" is missing.
+Json MalformedFlag(const std::string& name, std::int64_t cn) {
+    Json flag = MakeFlag(name, cn, "bad");
+    flag.erase("seed");
+    return flag;
+}
+
+Json RuleBasedSegmentDefinition(std::int64_t cn, bool malformed) {
+    Json rbs{{"name", "r1"},
+             {"trafficTypeName", "user"},
+             {"changeNumber", cn},
+             {"status", "ACTIVE"},
+             {"excluded", {{"keys", Json::array()}, {"segments", Json::array()}}},
+             {"conditions",
+              Json::array({Json{{"conditionType", "WHITELIST"},
+                                {"label", "r"},
+                                {"matcherGroup",
+                                 {{"combiner", "AND"},
+                                  {"matchers", Json::array({Json{{"matcherType", "ALL_KEYS"}, {"negate", false}}})}}},
+                                {"partitions", Json::array()}}})}};
+    if (malformed) rbs.erase("trafficTypeName");
+    return rbs;
+}
+
+}  // namespace
+
+// A flag whose newer definition cannot be parsed is not served from its older definition: the change
+// number advances, so it is never refetched, and the flag reads as not found (control).
+SPLIT_TEST(push_flag_that_fails_to_parse_stops_serving_its_old_definition) {
+    std::vector<std::string> logs;
+    std::mutex log_mutex;
+    Env env(TokenOk(), [&](RuntimeConfig& c, SyncTimings&) {
+        c.logger = Logger([&](LogLevel, const std::string& m) {
+            std::lock_guard<std::mutex> lock(log_mutex);
+            logs.push_back(m);
+        });
+    });
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Treatment("f"), "v1");
+    env.Route("/api/splitChanges?since=1", Page({MalformedFlag("f", 3)}, 1, 3));
+    env.hub.Send(Message("xxxx_xxxx_splits", Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 3}}, 2));
+    CHECK(Until([&] { return env.rt->snapshot()->flag_change_number() == 3; }));
+    CHECK_EQ(env.Treatment("f"), "control");
+    std::lock_guard<std::mutex> lock(log_mutex);
+    bool warned = false;
+    for (const auto& m : logs)
+        warned |= m.find("\"f\"") != std::string::npos && m.find("could not be parsed") != std::string::npos;
+    CHECK(warned);
+}
+
+// Same for an instant update whose payload cannot be parsed (it falls back to a fetch).
+SPLIT_TEST(push_instant_update_that_fails_to_parse_stops_serving_the_old_definition) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Treatment("f"), "v1");
+    env.Route("/api/splitChanges?since=1", Page({MalformedFlag("f", 2)}, 1, 2));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "SPLIT_UPDATE"},
+                              {"changeNumber", 2},
+                              {"pcn", 1},
+                              {"c", 0},
+                              {"d", Base64(MalformedFlag("f", 2).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->flag_change_number() == 2; }));
+    CHECK_EQ(env.Treatment("f"), "control");
+}
+
+// A rule-based segment that fails to parse is dropped rather than kept at its older definition.
+SPLIT_TEST(push_rule_based_segment_that_fails_to_parse_is_dropped) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 5},
+                              {"pcn", -1},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(5, false).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 5; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") != nullptr);
+    env.Route(
+        "/api/splitChanges?since=1",
+        Response{200, Json{{"ff", {{"d", Json::array()}, {"s", 1}, {"t", 1}}},
+                           {"rbs", {{"d", Json::array({RuleBasedSegmentDefinition(6, true)})}, {"s", 5}, {"t", 6}}}}
+                          .dump()});
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 6},
+                              {"pcn", 5},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(6, true).dump())}},
+                         3));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 6; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") == nullptr);
+}
+
 SPLIT_TEST(push_instant_updates_fetch_missing_segments_and_mismatches_fetch) {
     Env env(TokenOk());
     env.Route("/api/segmentChanges/s1?since=-1", MakeSegment({"k"}, -1, 7));

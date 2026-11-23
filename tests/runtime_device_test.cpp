@@ -1234,3 +1234,27 @@ SPLIT_TEST(device_cache_expires_after_ten_days_by_default_and_never_below_one_da
     CHECK(loads(short_lived, 24 * kHourMs));
     CHECK(!loads(short_lived, 25 * kHourMs));
 }
+
+// An expiry of hours::max() means "never": converting it to milliseconds must not overflow into a negative
+// limit that expires a fresh file.
+SPLIT_TEST(device_cache_with_a_huge_expiration_does_not_expire_a_fresh_file) {
+    using namespace split::runtime;
+    constexpr std::int64_t kSavedAt = 1'000'000'000LL;
+    TempDir dir;
+    CacheConfig config;
+    config.directory = dir.Str();
+    config.expiration = std::chrono::hours::max();
+    {
+        DeviceCache writer(config, {"sdk", "dev", ""}, Logger{});
+        SplitChanges page;
+        page.ff.d = {Json{{"name", "a"}, {"status", "ACTIVE"}}};
+        page.ff.t = 5;
+        writer.RecordFlags(page, false);
+        MembershipState m;
+        m.segments = {"s1"};
+        writer.RecordMemberships(m);
+        writer.SaveIfDue(true, kSavedAt);
+    }
+    DeviceCache reader(config, {"sdk", "dev", ""}, Logger{});
+    CHECK(reader.Load(kSavedAt + 1000).has_value());
+}

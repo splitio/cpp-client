@@ -23,6 +23,12 @@ namespace split::runtime {
 
 using Millis = std::chrono::milliseconds;
 
+// Ceiling for a user-supplied duration that is added to a clock reading (ten years). A larger value, such as
+// `milliseconds::max()`, would wrap when converted to the clock's nanoseconds, so every such duration is clamped:
+// ten years is "effectively never" for a timeout or a polling period.
+inline constexpr Millis kMaxDuration{10LL * 365 * 24 * 3'600'000};
+constexpr Millis ClampDuration(Millis d) noexcept { return d > kMaxDuration ? kMaxDuration : d; }
+
 class Flavor;
 
 // Whether recorded impressions and events may leave the device (client-side user consent).

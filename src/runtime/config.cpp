@@ -37,7 +37,10 @@ ImpressionsRates ImpressionsRatesFor(core::ImpressionsMode mode) {
 }  // namespace
 
 void UsePositiveRate(Millis& rate, Millis fallback, const char* name, const Logger& logger) {
-    if (rate > Millis(0)) return;
+    if (rate > Millis(0)) {
+        rate = ClampDuration(rate);
+        return;
+    }
     logger.Warning(std::string(name) + " must be greater than 0, defaulting to " + std::to_string(fallback.count()) +
                    " ms.");
     rate = fallback;
@@ -67,6 +70,10 @@ void RuntimeConfig::NormalizeRates() {
                     logger);
     UsePositiveRate(unique_keys_refresh_rate, kDefaultUniqueKeysRefreshRate, "uniqueKeysRefreshRate", logger);
     UsePositiveRate(unique_keys_clear_rate, kDefaultUniqueKeysClearRate, "uniqueKeysClearRate", logger);
+    // Durations that are not periods, kept below kMaxDuration so deadline arithmetic cannot wrap.
+    for (Millis* d : {&connect_timeout, &read_timeout, &events_first_push_window, &flush_timeout}) {
+        *d = ClampDuration(*d);
+    }
 }
 
 std::string MaskKey(std::string_view key) {

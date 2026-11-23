@@ -85,7 +85,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     inner->fallback_config_ = sanitized.fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(sanitized.fallback));
     inner->options_ = core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile};
-    inner->flush_timeout_ = config.flush_timeout;
+    inner->flush_timeout_ = runtime::ClampDuration(config.flush_timeout);
     const auto [active, redundant] = RegisterFactory(sdk_key, logger);
     inner->registered_ = true;
     rc.telemetry_init.active_factories = active;
@@ -249,6 +249,7 @@ void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds ti
 }
 
 bool Inner::WaitReady(const std::string& key, std::chrono::milliseconds timeout) {
+    timeout = runtime::ClampDuration(timeout);
     if (noop_ || IsDestroyed() || Forked()) return false;
     const bool another_key = runtime_ && device_key_ && key != *device_key_;
     if (another_key && !flavor_->Serves(key)) return false;
@@ -358,6 +359,7 @@ bool Inner::DestroyKey(const std::string& key) {
 
 void Inner::StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created) {
     if (timeout <= std::chrono::milliseconds::zero()) return;
+    timeout = runtime::ClampDuration(timeout);
     ready_timeout_ = timeout;
     ready_deadline_ = created + timeout;
     ready_timer_ = std::make_unique<ReadyTimer>([this](const std::string& scope) { OnReadyTimeout(scope); });

@@ -79,6 +79,8 @@ std::int64_t IntegerAt(const core::Json& object, const char* name, std::int64_t 
 DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger)
     : config_(std::move(config)), logger_(std::move(logger)) {
     if (config_.expiration < std::chrono::hours(24)) config_.expiration = std::chrono::hours(24);
+    // Ten years: converting a larger duration (hours::max()) to milliseconds would overflow.
+    if (config_.expiration > std::chrono::hours(24 * 365 * 10)) config_.expiration = std::chrono::hours(24 * 365 * 10);
     fingerprint_ = Hex(Fnv1a(identity));
     const std::string prefix = SanitizePrefix(config_.prefix);
     path_ =

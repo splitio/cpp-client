@@ -294,8 +294,8 @@ private:
 
 void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& stop) {
     // Callers pass positive periods (RuntimeConfig::NormalizeRates); the floor only guards a direct caller.
-    flags_every = std::max(flags_every, Millis(1));
-    segments_every = std::max(segments_every, Millis(1));
+    flags_every = ClampDuration(std::max(flags_every, Millis(1)));
+    segments_every = ClampDuration(std::max(segments_every, Millis(1)));
     // Stops with `stop`, or when this function ends (normally or by an exception).
     const auto done = stop.Child();
     ScopedThread segments(done, std::thread([this, done, segments_every] {

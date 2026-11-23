@@ -210,6 +210,54 @@ SPLIT_TEST(sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goe
     factory.Destroy();
 }
 
+// A huge timeout means "never": the deadline arithmetic must not wrap into the past and time out at once.
+SPLIT_TEST(sdk_layer_a_huge_ready_timeout_never_fires) {
+    Backend backend;
+    backend.DelayFlags(1500);
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.ready_timeout = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    auto alice = factory.client();
+    auto events = std::make_shared<Events>();
+    Watch(alice, events);
+    std::this_thread::sleep_for(1s);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReady) == 1; }));
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_a_huge_flush_timeout_still_flushes_on_destroy) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.events_push_rate = std::chrono::hours(1);
+    config.flush_timeout = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    factory.Destroy();
+    CHECK_EQ(backend.server().Requests("/events/bulk").size(), 1u);
+}
+
+SPLIT_TEST(sdk_layer_a_huge_impressions_refresh_rate_does_not_spin) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.impressions_refresh_rate = std::chrono::milliseconds::max();
+    config.events_push_rate = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK_EQ(factory.client().GetTreatment("vip"), "off");
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    std::this_thread::sleep_for(700ms);
+    // Nothing is due before the factory is destroyed.
+    CHECK(backend.server().Requests("/testImpressions/bulk").empty());
+    CHECK(backend.server().Requests("/events/bulk").empty());
+    factory.Destroy();
+}
+
 SPLIT_TEST(sdk_layer_ready_timeout_does_not_fire_after_ready) {
     Backend backend;
     auto logs = std::make_shared<Logs>();

@@ -234,7 +234,7 @@ bool Runtime::Flush(Millis timeout) {
         if (!Running()) return false;
         data = data_;
     }
-    return data->FlushNow(std::chrono::steady_clock::now() + timeout);
+    return data->FlushNow(std::chrono::steady_clock::now() + ClampDuration(timeout));
 }
 
 bool Runtime::stop() {
@@ -268,7 +268,7 @@ bool Runtime::stop() {
 
     // Runs `work` with the delivery requests aborted if it takes longer than the flush timeout.
     auto bounded = [&](auto&& work) {
-        const auto deadline = std::chrono::steady_clock::now() + config_.flush_timeout;
+        const auto deadline = std::chrono::steady_clock::now() + ClampDuration(config_.flush_timeout);
         std::mutex watchdog_mutex;
         std::condition_variable watchdog_cv;
         bool done = false;

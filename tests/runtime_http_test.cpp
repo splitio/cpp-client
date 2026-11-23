@@ -292,6 +292,67 @@ SPLIT_TEST(http_stream_contains_throwing_callbacks) {
     CHECK_EQ(result.status, 200L);
 }
 
+namespace {
+
+// Answers with one byte every 30 ms, for `count` bytes: always faster than the 1 byte/s low-speed guard.
+split_test::Response Dripping(int count) {
+    split_test::Response res{200};
+    res.stream = [count](const split_test::Writer& write) {
+        for (int i = 0; i < count; ++i) {
+            if (!write(" ")) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+    };
+    return res;
+}
+
+}  // namespace
+
+// The low-speed guard never fires on a server that keeps sending slowly; the overall limit ends the request.
+SPLIT_TEST(http_request_that_drips_forever_ends_at_the_overall_request_timeout) {
+    MockServer server([](const split_test::Request&) { return Dripping(100000); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(400);
+    const auto start = std::chrono::steady_clock::now();
+    bool failed = false;
+    try {
+        HttpClient(c).Get(server.Url(), "drip", {}, {});
+    } catch (const HttpError& e) {
+        failed = e.kind() == HttpError::Kind::kTransport;
+    }
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(failed);
+    CHECK(took < std::chrono::seconds(3));
+}
+
+// A transfer that finishes inside the limit is untouched, and the default limit is far above the read timeout.
+SPLIT_TEST(http_request_that_finishes_inside_the_overall_request_timeout_succeeds) {
+    MockServer server([](const split_test::Request&) { return Dripping(10); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(5000);
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "drip", {}, {}).status, 200L);
+    c.request_timeout.reset();
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "drip", {}, {}).status, 200L);
+}
+
+// The streaming connection is meant to stay open, so the overall limit does not apply to it.
+SPLIT_TEST(http_stream_is_not_cut_by_the_overall_request_timeout) {
+    MockServer server([](const split_test::Request&) { return Dripping(40); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(300);
+    std::size_t bytes = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = HttpClient(c).Stream(server.Url(), "stream", {}, {}, Millis(2000),
+                                             [&](std::string_view chunk) {
+                                                 bytes += chunk.size();
+                                                 return true;
+                                             },
+                                             {});
+    CHECK(result.reason == StreamEnd::Reason::kClosed);
+    CHECK_EQ(bytes, std::size_t(40));
+    CHECK(std::chrono::steady_clock::now() - start > std::chrono::milliseconds(900));
+}
+
 SPLIT_TEST(http_client_supports_concurrent_requests) {
     MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
     const HttpClient http(MakeConfig());

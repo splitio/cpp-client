@@ -86,10 +86,14 @@ struct Easy {
 
 }  // namespace
 
+// The least an ordinary request is given to finish, whatever the read timeout.
+constexpr Millis kDefaultRequestTimeout{5 * 60 * 1000};
+
 struct HttpClient::Settings {
     std::string sdk_key;
     long connect_timeout_ms = 0;
     long low_speed_seconds = 0;
+    long overall_timeout_ms = 0;
     std::size_t max_response_bytes = 0;
     std::optional<ProxyConfig> proxy;
     TlsConfig tls;
@@ -142,6 +146,10 @@ HttpClient::HttpClient(const RuntimeConfig& config) {
     s->connect_timeout_ms = static_cast<long>(config.connect_timeout.count());
     // curl has no per-read timeout; a transfer slower than 1 byte/s for this long is aborted.
     s->low_speed_seconds = std::max<long>(1, static_cast<long>((config.read_timeout.count() + 999) / 1000));
+    const Millis overall = config.request_timeout
+                               ? *config.request_timeout
+                               : std::max(kDefaultRequestTimeout, ClampDuration(config.read_timeout) * 60);
+    s->overall_timeout_ms = static_cast<long>(std::max(ClampDuration(overall), Millis(1)).count());
     s->proxy = config.proxy;
     s->tls = config.tls;
     s->hook = config.header_hook;
@@ -570,13 +578,19 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
         curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, AbortRequested);
         curl_easy_setopt(h, CURLOPT_XFERINFODATA, &flags);
     }
+    // The low-speed guard does not stop a server that keeps sending slowly, so an ordinary request also has an
+    // overall limit. The streaming connection (handle_out set) is meant to stay open and has none. A flush
+    // deadline, when one is active, applies if it is the smaller.
+    long timeout_ms = handle_out == nullptr ? s.overall_timeout_ms : 0;
     if (const auto deadline = CurrentRequestDeadline()) {
         const auto left =
             std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
         if (left.count() <= 0)
             throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
-        curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
+        timeout_ms =
+            timeout_ms > 0 ? std::min(timeout_ms, static_cast<long>(left.count())) : static_cast<long>(left.count());
     }
+    if (timeout_ms > 0) curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, timeout_ms);
     if (body != nullptr) SetPostBody(h, *body);
     if (s.proxy) ApplyProxy(easy, *s.proxy);
     ApplyTls(h, s.tls, url);

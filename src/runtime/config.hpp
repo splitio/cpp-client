@@ -131,6 +131,11 @@ struct RuntimeConfig {
     Millis connect_timeout{5000};
     // Longest time without receiving a byte before a request fails.
     Millis read_timeout{5000};
+    // Longest a whole request may take, for a request that is not the streaming connection and has no
+    // ScopedRequestDeadline. Unset: the larger of five minutes and sixty times read_timeout, so a slow but
+    // steady download is never cut short while a server that drips bytes forever is. Internal (a test seam);
+    // the public configuration has no such field.
+    std::optional<Millis> request_timeout;
     Millis features_refresh_rate{60'000};
     Millis segments_refresh_rate{60'000};
     // Already validated and sorted flag sets; empty means no filter.

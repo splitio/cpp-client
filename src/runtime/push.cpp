@@ -556,7 +556,17 @@ bool ConnectOnce(const std::shared_ptr<Context>& ctx, std::uint64_t generation, 
     } catch (const ApiError& e) {
         // Destroy() aborts a request in flight; that is not an error to report.
         if (cancelled()) return false;
-        if (e.status() && *e.status() >= 400 && *e.status() < 500) ctx->Record(PushTelemetry::Kind::kAuthRejection);
+        const bool client_error = e.status() && *e.status() >= 400 && *e.status() < 500;
+        if (client_error) ctx->Record(PushTelemetry::Kind::kAuthRejection);
+        // A 4xx other than 408 (timeout) and 429 (rate limit) means the request itself is refused, typically a wrong
+        // SDK key: retrying the same request cannot succeed. Streaming stays off and polling goes on (like pushEnabled
+        // false); the error is logged once, because no retry follows.
+        if (client_error && *e.status() != 408 && *e.status() != 429) {
+            ctx->logger.Error("Streaming authentication was rejected with HTTP status " + std::to_string(*e.status()) +
+                              "; streaming is disabled and the SDK continues with polling. Check the SDK key.");
+            ctx->Feedback(generation, core::PushStatus::kNonRetryableError);
+            return false;
+        }
         if (!e.status()) ctx->logger.Error("Exception raised while authenticating");
         ctx->logger.Error("error performing sse auth request.");
         ctx->logger.Debug(std::string("auth error: ") + e.what());

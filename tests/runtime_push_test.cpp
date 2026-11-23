@@ -770,12 +770,30 @@ SPLIT_TEST(push_polls_on_the_supervisor_thread_when_no_thread_can_be_started_for
     CHECK_EQ(env.hub.Connections(), 0u);
 }
 
-SPLIT_TEST(push_rejected_auth_polls_and_retries) {
-    Env env(Response{401, ""});
-    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
-    CHECK(Until([&] { return env.Requests("/v2/auth") >= 3; }));
-    CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= 3; }));
-    CHECK_EQ(env.hub.Connections(), 0u);
+// A 4xx from /v2/auth (the SDK key is rejected) is not retried: streaming stays off and polling goes on.
+SPLIT_TEST(push_auth_client_errors_are_not_retried_and_polling_continues) {
+    for (const int status : {400, 401, 403, 404}) {
+        Env env(Response{status, ""});
+        CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+        CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));  // many backoff periods
+        CHECK_EQ(env.Requests("/v2/auth"), 1u);
+        CHECK_EQ(env.Count(PushTelemetry::Kind::kAuthRejection), 1u);
+        CHECK_EQ(env.hub.Connections(), 0u);
+        CHECK(env.Mode() == SyncMode::kPolling);
+        CHECK(env.Requests("/splitChanges") >= 3);  // polling keeps going at the normal rate
+    }
+}
+
+// Transient auth failures (408, 429, 5xx) keep the backoff and retry.
+SPLIT_TEST(push_auth_transient_errors_are_retried) {
+    for (const int status : {408, 429, 500, 503}) {
+        Env env(Response{status, ""});
+        CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+        CHECK(Until([&] { return env.Requests("/v2/auth") >= 3; }));
+        CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= (status < 500 ? 3u : 0u); }));
+        CHECK_EQ(env.hub.Connections(), 0u);
+    }
 }
 
 SPLIT_TEST(push_streaming_disabled_in_config_only_polls) {

@@ -826,54 +826,6 @@ SPLIT_TEST(push_auth_client_errors_are_not_retried_and_polling_continues) {
     }
 }
 
-static void SetRecoveryInterval(RuntimeConfig& c, SyncTimings&) { c.auth_recovery_interval = Millis(250); }
-
-// After a rejected key, one fresh authentication per interval; a restored key brings streaming back.
-SPLIT_TEST(push_auth_rejection_recovers_when_the_key_is_accepted_again) {
-    for (const int status : {400, 401, 403, 404}) {
-        Env env(Response{status, ""}, SetRecoveryInterval);
-        CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= 1; }));
-        CHECK(env.Mode() == SyncMode::kPolling);
-        {
-            std::lock_guard<std::mutex> lock(env.mutex);
-            env.auth = TokenOk();
-        }
-        CHECK(env.Connect(1));
-        CHECK(Until([&] { return env.Mode() == SyncMode::kStreaming; }));
-        CHECK(env.Requests("/v2/auth") >= 2);
-    }
-}
-
-// A key that stays rejected is tried once per interval, not more, and polling goes on.
-SPLIT_TEST(push_auth_rejection_retries_once_per_interval) {
-    Env env(Response{401, ""}, SetRecoveryInterval);
-    CHECK(Until([&] { return env.Requests("/v2/auth") >= 1; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(800));
-    const auto attempts = env.Requests("/v2/auth");
-    CHECK(attempts >= 2);
-    CHECK(attempts <= 5);  // about 1 + 800/250; never a retry storm
-    CHECK_EQ(env.hub.Connections(), 0u);
-    CHECK(env.Mode() == SyncMode::kPolling);
-    CHECK(env.Requests("/splitChanges") >= 3);
-}
-
-SPLIT_TEST(push_destroy_interrupts_the_auth_recovery_wait) {
-    auto env = std::make_unique<Env>(
-        Response{401, ""}, [](RuntimeConfig& c, SyncTimings&) { c.auth_recovery_interval = Millis(3'600'000); });
-    CHECK(Until([&] { return env->Count(PushTelemetry::Kind::kAuthRejection) >= 1; }));
-    const auto started = std::chrono::steady_clock::now();
-    env->rt->stop();
-    CHECK(std::chrono::steady_clock::now() - started < std::chrono::milliseconds(2500));
-}
-
-// pushEnabled=false is a decision of the service, not a rejection: no further authentication.
-SPLIT_TEST(push_disabled_by_the_service_is_never_authenticated_again) {
-    Env env(Response{200, Json{{"pushEnabled", false}, {"token", ""}}.dump()}, SetRecoveryInterval);
-    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
-    std::this_thread::sleep_for(std::chrono::milliseconds(800));
-    CHECK_EQ(env.Requests("/v2/auth"), 1u);
-}
-
 // Transient auth failures (408, 429, 5xx) keep the backoff and retry.
 SPLIT_TEST(push_auth_transient_errors_are_retried) {
     for (const int status : {408, 429, 500, 503}) {

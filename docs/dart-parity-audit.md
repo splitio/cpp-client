@@ -121,7 +121,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 | F11 | The base64 payload accepts input with or without `=` padding. | §12.2 | `DecodePushBase64` pads the input before decoding, so both forms work. | `core_push_test: push_payloads_accept_padded_and_unpadded_base64` | FIXED | Token-claims path stays strict. |
 | F12 | Membership strategies 0–3, with bitmap low 32 bits, a key list compared as 64-bit decimal strings, the murmur128 hash and the delay jitter. | §12.3 | `src/core/push.cpp` (`MembershipDelay`, parse); `src/runtime/segment_feed.cpp` | `runtime_device_push_test` (murmur128 hash, bitmap, key lists above 2^53, compressions) | COVERED | Import the spec's known-answer vectors (Appendix A.3, B.2) verbatim. P2 |
 | F13 | A membership notification goes only to the affected key. | §12.3 | `ClientMemberships`, `KeySink` | `runtime_device_push_test: device_streaming_covers_every_served_key_and_routes_updates_by_key` | COVERED | none |
-| F14 | A 401 or 403 from auth stops streaming for the session (SINGLE_SYNC). | §11.2 | A 4xx from auth (other than 408 and 429) stops streaming and the SDK keeps polling at the normal rate; then it makes ONE fresh auth attempt per hour (not exponential), resuming streaming if the key is accepted again. 408, 429, 5xx and network errors keep the backoff. `pushEnabled=false` is final. JS has no recovery; Dart does not retry. | `runtime_push_test: push_auth_client_errors_are_not_retried_and_polling_continues`, `push_auth_rejection_recovers_when_the_key_is_accepted_again`, `push_auth_rejection_retries_once_per_interval` | INTENTIONAL-DIFFERENCE | none: an intentional extra, closer to Dart's SINGLE_SYNC recovery spirit than a permanent stop. The interval is an internal seam (`RuntimeConfig::auth_recovery_interval`), not a public option. |
+| F14 | A 401 or 403 from auth stops streaming for the session (SINGLE_SYNC). | §11.2 | The SDK keeps polling and retries auth. | `runtime_push_test: push_rejected_auth_polls_and_retries` | GAP (by design) | Decide: Dart stops, C++ retries. Document. P3 |
 | F15 | `streaming_enabled=false` means polling only. | §14 | `Runtime::RunSync` | `runtime_device_push_test: device_streaming_can_be_turned_off` | COVERED | none |
 
 ## 7. Recorders, impressions, events, consent
@@ -215,7 +215,7 @@ P1 items: B13, A4, E3, E4, E8, F8, X1, X2.
 7. **H2 and H4, lifecycle.** A concurrent destroy waits for the flush. Decide whether a non-first `client.Destroy()` flushes, and whether a destroyed handle stays destroyed (A6).
 8. **I3, SDK version.** A per-flavor prefix and real version injection.
 9. **X1, conformance wiring.** Fix the CMake default.
-10. Lower priority: B11 (`c` omitted for not-ready), B12 (WARN level), E2 (one fetch per cycle), E6 (4xx taxonomy), F11 (unpadded base64), G8 and G9 (defaults, retry shape), C10 (`SplitView.treatments`), E13 (on-demand numbers).
+10. Lower priority: B11 (`c` omitted for not-ready), B12 (WARN level), E2 (one fetch per cycle), E6 (4xx taxonomy), F11 (unpadded base64), F14 (auth 401 stops streaming), G8 and G9 (defaults, retry shape), C10 (`SplitView.treatments`), E13 (on-demand numbers).
 
 ### 3. Cross-checks against Dart and other SDK repos
 

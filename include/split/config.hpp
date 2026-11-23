@@ -131,9 +131,7 @@ struct CommonConfig {
     Millis connection_timeout{5000};
     // Longest time a request may go without receiving a byte (`readTimeout`). Unset uses connection_timeout.
     std::optional<Millis> read_timeout;
-    // Receive updates over streaming, polling while streaming is down (`streamingEnabled`). If the streaming
-    // authentication is rejected with a 4xx (other than 408 and 429), streaming stays off and polling goes on; the
-    // SDK authenticates once more every hour and resumes streaming if the key is accepted again.
+    // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
     bool streaming_enabled = true;
     // Flag polling period (`featuresRefreshRate`). In localhost mode it is the refresh period. Unset picks
     // 60 s for a server_side::SplitFactory and for a client_side::SplitFactory (localhost: 30 s).

@@ -416,3 +416,39 @@ SPLIT_TEST(evaluator_single_partition_smaller_than_the_whole_does_not_always_win
                                      {"label", "rule"}}})}}));
     CHECK_EQ(LocalEvaluator().Evaluate(data, "k", std::nullopt, "f", nullptr).treatment, std::string("control"));
 }
+
+namespace {
+
+// Client-side data: the key "bad" is in the large segment "big".
+class LargeSegmentData : public SegmentData {
+public:
+    bool LargeSegmentContains(std::string_view name, std::string_view key) const override {
+        return name == "big" && key == "bad";
+    }
+    bool HasLargeSegments() const override { return true; }
+};
+
+Json LargeExclusion() {
+    return Json{{"keys", Json::array()}, {"segments", Json::array({{{"name", "big"}, {"type", "large"}}})}};
+}
+
+}  // namespace
+
+// A key in an excluded large segment is excluded client-side, as in the JavaScript SDK (Dart ignores them).
+SPLIT_TEST(evaluator_client_side_large_excluded_segment_excludes_its_members) {
+    LargeSegmentData data;
+    data.segments.emplace("outer", MakeSegment("outer", LargeExclusion()));
+    data.Add(RuleBasedSegmentFlag("f", "outer"));
+    LocalEvaluator evaluator;
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("off"));
+    CHECK_EQ(evaluator.Evaluate(data, "good", std::nullopt, "f", nullptr).treatment, std::string("on"));
+}
+
+// Server-side data has no large segments: the exclusion excludes nobody and does not fail the evaluation.
+SPLIT_TEST(evaluator_server_side_large_excluded_segment_excludes_nobody) {
+    SegmentData data;
+    data.segments.emplace("outer", MakeSegment("outer", LargeExclusion()));
+    data.Add(RuleBasedSegmentFlag("f", "outer"));
+    LocalEvaluator evaluator;
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("on"));
+}

@@ -29,6 +29,9 @@ public:
     virtual bool LargeSegmentContains(std::string_view, std::string_view) const {
         throw std::runtime_error("large-segment membership is unavailable");
     }
+    // Whether this backend has large-segment data at all (client-side). A large segment excluded from a
+    // rule-based segment excludes nobody where it has none.
+    virtual bool HasLargeSegments() const { return false; }
 };
 
 // Why an evaluation returned control (or its fallback) instead of a computed treatment.

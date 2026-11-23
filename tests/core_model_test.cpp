@@ -375,3 +375,18 @@ SPLIT_TEST(model_rule_based_segment_with_an_unsupported_matcher_uses_the_templat
     CHECK_EQ(s.conditions.size(), std::size_t(1));
     CHECK(!RuleBasedSegment::FromJson(ValidSegment(), OnlyAllKeys()).unsupported_matcher);
 }
+
+// A "large" excluded segment is its own kind; other types are unchanged (rule-based, standard, missing = standard).
+SPLIT_TEST(model_rule_based_segment_parses_a_large_excluded_segment) {
+    Json raw = Json{{"name", "s"},
+                    {"trafficTypeName", "user"},
+                    {"changeNumber", 1},
+                    {"status", "ACTIVE"},
+                    {"conditions", Json::array()},
+                    {"excluded", Json{{"keys", Json::array()},
+                                      {"segments", Json::array({Json{{"name", "big"}, {"type", "large"}},
+                                                                Json{{"name", "x"}, {"type", "unknown"}}})}}}};
+    const RuleBasedSegment s = RuleBasedSegment::FromJson(raw);
+    CHECK(s.excluded_segments[0].kind == split::core::ExcludedSegmentType::kLarge);
+    CHECK(s.excluded_segments[1].kind == split::core::ExcludedSegmentType::kStandard);
+}

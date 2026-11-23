@@ -71,7 +71,8 @@ struct Flag {
     const std::optional<std::string>* ConfigFor(const std::string& treatment) const;
 };
 
-enum class ExcludedSegmentType { kStandard, kRuleBased };
+// kLarge: a large segment, matched against the key's large-segment memberships (client-side only).
+enum class ExcludedSegmentType { kStandard, kRuleBased, kLarge };
 
 struct ExcludedSegment {
     std::string name;

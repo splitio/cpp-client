@@ -86,6 +86,7 @@ public:
     bool SegmentContains(std::string_view segment, std::string_view key) const override;
     // Client-side mode only; throws in server mode, where large segments are not synchronized.
     bool LargeSegmentContains(std::string_view segment, std::string_view key) const override;
+    bool HasLargeSegments() const override { return client_side_; }
     std::vector<std::string> FlagNamesBySets(const std::vector<std::string>& flag_sets) const override;
     bool TrafficTypeExists(std::string_view traffic_type) const override;
 

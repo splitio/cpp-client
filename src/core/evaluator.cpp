@@ -220,6 +220,10 @@ bool LocalEvaluator::ExcludedBySegments(const Ctx& ctx, const std::vector<Exclud
             if (ctx.data.SegmentContains(segment.name, ctx.key)) return true;
             continue;
         }
+        if (segment.kind == ExcludedSegmentType::kLarge) {
+            if (ctx.data.HasLargeSegments() && ctx.data.LargeSegmentContains(segment.name, ctx.key)) return true;
+            continue;
+        }
         // Being in the nested segment's excluded keys only means "not in the nested segment": keep
         // scanning, a later excluded segment can still exclude the key.
         if (in_rule_based_segment(ctx, segment.name, depth + 1)) return true;

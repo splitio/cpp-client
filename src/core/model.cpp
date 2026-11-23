@@ -187,8 +187,11 @@ RuleBasedSegment RuleBasedSegment::FromJson(const Json& raw, const ParseOptions&
                     ExcludedSegment e;
                     e.name = RequiredString(seg, "name");
                     const auto type = field::OptionalString(seg, "type");
-                    e.kind = type && *type == "rule-based" ? ExcludedSegmentType::kRuleBased
-                                                           : ExcludedSegmentType::kStandard;
+                    // Any other type stays a standard segment, as before.
+                    e.kind = !type                   ? ExcludedSegmentType::kStandard
+                             : *type == "rule-based" ? ExcludedSegmentType::kRuleBased
+                             : *type == "large"      ? ExcludedSegmentType::kLarge
+                                                     : ExcludedSegmentType::kStandard;
                     s.excluded_segments.push_back(std::move(e));
                 }
             }

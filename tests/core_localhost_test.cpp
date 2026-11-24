@@ -107,6 +107,19 @@ SPLIT_TEST(localhost_yaml_scalar_that_is_not_wholly_a_number_stays_text) {
     CHECK(config["signed"] == -5);
 }
 
+// The shared localhost conformance case (yaml-file) states that an integer whitelist key never matches, so `keys:`
+// keeps only the text entries. This pins that decision: a number in the list is dropped, not turned into text.
+SPLIT_TEST(localhost_yaml_numeric_whitelist_keys_are_dropped) {
+    const auto flags =
+        split::core::ParseYamlDefinitions("- f:\n    treatment: on\n    keys: [123, abc, 456]\n    config: x\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    if (flags.size() != 1) return;
+    const std::string dumped = flags[0].dump();
+    CHECK(dumped.find("\"abc\"") != std::string::npos);
+    CHECK(dumped.find("\"123\"") == std::string::npos);
+    CHECK(dumped.find("\"456\"") == std::string::npos);
+}
+
 SPLIT_TEST(localhost_store_segment_updates) {
     LocalhostStore store;
     CHECK(!store.SegmentChangeNumber("beta"));

@@ -381,6 +381,25 @@ SPLIT_TEST(sdk_layer_destroy_cancels_the_ready_timer_at_once) {
 
 // ---- the shared NoOp client ----
 
+// The client of a refused key answers like the factory would for an unready key: with the configured fallback
+// treatments, not with control.
+SPLIT_TEST(sdk_layer_the_shared_noop_client_answers_with_the_configured_fallback_treatments) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    config.fallback_treatments.by_flag["vip"] = split::FallbackTreatment{"fb-vip", std::string("{\"a\":1}")};
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    auto invalid = factory.client("");
+    CHECK_EQ(invalid.GetTreatment("anything"), "fb");
+    const auto vip = invalid.GetTreatmentWithConfig("vip");
+    CHECK(vip.treatment == "fb-vip" && vip.config == std::optional<std::string>("{\"a\":1}"));
+    CHECK((invalid.GetTreatments({"vip", "other"}) == split::Treatments{{"vip", "fb-vip"}, {"other", "fb"}}));
+    CHECK(!invalid.IsReady());
+    factory.Destroy();
+}
+
 SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) {
     Backend backend;
     auto logs = std::make_shared<Logs>();

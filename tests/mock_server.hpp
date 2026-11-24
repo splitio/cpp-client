@@ -4,7 +4,9 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -70,7 +72,13 @@ private:
     std::thread acceptor_;
     mutable std::mutex mutex_;
     std::vector<Request> requests_;
-    std::vector<std::thread> workers_;
+    // One thread per accepted connection. A finished thread keeps its stack mapped until it is joined, which
+    // adds up on a 32-bit address space, so Serve joins the finished ones before it starts another.
+    struct Worker {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> done;
+    };
+    std::list<Worker> workers_;
 };
 
 // A port nothing listens on.

@@ -106,7 +106,7 @@ for archive in "$out"/*.tar.gz; do
   tar -C "$out/prefixes" -xzf "$archive"
 done
 
-cmake -S examples/local-prefix -B build-local-components \
+cmake -S examples/client-side-package-consumer -B build-local-components \
   -DCMAKE_BUILD_TYPE=Release \
   "-DCMAKE_PREFIX_PATH=$out/prefixes/split-commons-0.0.0-darwin-arm64;$out/prefixes/split-client-side-0.0.0-darwin-arm64"
 cmake --build build-local-components --parallel

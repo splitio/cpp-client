@@ -59,7 +59,7 @@ CMAKE
 
 sample_for() {
     if [[ "$1" == client_side ]]; then
-        printf '%s' "$root/examples/local-prefix"
+        printf '%s' "$root/examples/client-side-package-consumer"
     else
         printf '%s' "$root/examples/offline"
     fi

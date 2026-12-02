@@ -67,8 +67,8 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
   system `.so` separate from applications, this is a constraint on them, so confirm with them.
 - **Exceptions.** Whether Comcast builds with exceptions is still unanswered (`docs/comcast-questions.md`); the
   constructors and `BlockUntilReady` throw by design.
-- **Version string.** `versions/client_side` is `0.0.0`, so the service sees `cpp_st-0.0.0`. The first release needs a
-  real number, and the backend must accept the new language tag (release gate 8 in the README).
+- **Version string.** `versions/client_side` is `0.1.0`, so the service sees `cpp_st-0.1.0`. The backend must accept
+  the new language tag (release gate 8 in the README).
 - **Semver for `Config`.** `config.hpp` promises fields are added, never removed or reordered within a major version.
   Aggregate initialization with positional values (`Config{...}`) would break on a new field; say that callers must
   set fields by name.

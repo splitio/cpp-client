@@ -4,7 +4,7 @@ The core both products share: evaluation, synchronization, streaming, impression
 machinery, and the optional OpenFeature provider. Versioned in `versions/commons`. A product requires the commons
 version it was built with.
 
-## 0.0.0 (unreleased)
+## 0.1.0 (unreleased)
 
 - First split from the single library: `split::commons` (headers `split/factory.hpp`, `config.hpp`, `types.hpp`,
   `version.hpp`), its own CMake package `split-commons`, Conan recipe and vcpkg port.

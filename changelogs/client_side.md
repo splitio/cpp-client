@@ -4,7 +4,7 @@ The client-side product: a client-side SDK key, a client bound to one key, sever
 readiness and events, persistent cache. Versioned in `versions/client_side`; reports `cpp_st-<version>` to the
 service. Requires `split-commons`.
 
-## 0.0.0 (unreleased)
+## 0.1.0 (unreleased)
 
 - Evaluation calls (`GetTreatment`, `GetTreatments`, the `WithConfig` and flag-set variants) take `const Attributes&` and `const EvaluationOptions&`, both optional. `Track` takes `const Properties&`, also optional. There are no pointer forms: pass attributes inline, as a variable, or leave them out.
 - Wire change in `Track`: an explicit empty properties map (`{}`) is now the same as passing none, so the event carries `"properties": null` where it used to carry `"properties": {}`. Likewise an empty attributes map reaches the impression listener as no attributes. Events with at least one property are unchanged.

@@ -422,6 +422,12 @@ endif()  # SPLIT_BUILD_TESTS
 
 include(cmake/install.cmake)
 
+if(SPLIT_BUILD_TESTS)
+add_test(NAME split_package_compatibility COMMAND ${CMAKE_COMMAND}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/package-compatibility-test
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/package-compatibility-test.cmake)
+endif()
+
 # Installs into SPLIT_PACKAGE_TEST_PREFIX and builds examples/offline against it with find_package.
 set(SPLIT_PACKAGE_TEST_PREFIX "" CACHE PATH
     "Install prefix for the split_package test; empty leaves the test unregistered")

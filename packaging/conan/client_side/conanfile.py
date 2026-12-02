@@ -1,5 +1,5 @@
 """Conan recipe of client-side: the client-side product: a client is bound to one key, several keys per factory, persistent cache.
-Its own version is the one in versions/client_side; it requires exactly the split-commons version it was built with.
+Its own version is the one in versions/client_side; its compatible split-commons range comes from versions/commons.
 
     conan create packaging/conan/commons --build=missing
     conan create packaging/conan/client_side --build=missing
@@ -50,16 +50,22 @@ class SplitClientSideConan(ConanFile):
 
     def export(self):
         # The commons version this source tree builds with, kept in the recipe so a recipe in the Conan
-        # cache (where versions/ is not) still requires exactly that version.
+        # cache (where versions/ is not) still derives the same compatible range.
         version = load(self, os.path.join(self.recipe_folder, REPO_ROOT, "versions", "commons")).strip()
         save(self, os.path.join(self.export_folder, "commons_version"), version)
 
     def _commons_version(self):
         return load(self, os.path.join(self.recipe_folder, "commons_version")).strip()
 
+    def _commons_requirement(self):
+        version = self._commons_version()
+        major, minor, _ = (int(part) for part in version.split("."))
+        upper = f"0.{minor + 1}.0" if major == 0 else f"{major + 1}.0.0"
+        return f"split-commons/[>={version} <{upper}]"
+
     def requirements(self):
-        # The same commons this source tree builds; a product is never mixed with another commons version.
-        self.requires(f"split-commons/{self._commons_version()}", transitive_headers=True, transitive_libs=True)
+        # Patches share a 0.x minor; post-1.0 releases share a major.
+        self.requires(self._commons_requirement(), transitive_headers=True, transitive_libs=True)
 
     def generate(self):
         CMakeDeps(self).generate()

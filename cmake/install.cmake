@@ -15,6 +15,7 @@
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+include(${CMAKE_CURRENT_LIST_DIR}/package-compatibility.cmake)
 
 set(SPLIT_PACKAGE_ROOT ${CMAKE_INSTALL_LIBDIR}/cmake)
 
@@ -144,6 +145,7 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NO
 # --- the package configs ---------------------------------------------------------------------------------------
 # One per library: cmake/<package>-config.cmake.in, versioned by the library's own version.
 function(split_install_package package component version)
+    split_package_version_compatibility(${version} _split_compatibility)
     set(_dir ${SPLIT_PACKAGE_ROOT}/${package})
     install(EXPORT ${package}-targets
         FILE ${package}-targets.cmake
@@ -157,7 +159,7 @@ function(split_install_package package component version)
     write_basic_package_version_file(
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake
         VERSION ${version}
-        COMPATIBILITY SameMajorVersion)
+        COMPATIBILITY ${_split_compatibility})
     install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake

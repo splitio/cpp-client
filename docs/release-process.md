@@ -16,8 +16,9 @@ service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>` (server side
 - Each library uses the independent semantic-versioning and API/ABI bump policy in `versions/README.md`. Before
   `1.0.0`, breaking API or ABI changes require a minor bump; patch releases preserve API and ABI compatibility. From
   `1.0.0` onward, breaking changes require a major bump.
-- A product package requires the `split_commons` version it was built against; a commons change that affects a
-  product means releasing that product too.
+- A product package records the `split_commons` version it was built against as its minimum. It accepts patches in
+  the same `0.x` minor series, or releases in the same major series from `1.0.0` onward, as defined in
+  `versions/README.md`; a commons change that affects a product means releasing that product too.
 - Shared libraries use the full version as `VERSION`. The soname is `major.minor` while the major is `0`, and `major`
   from `1.0.0` onward; therefore `0.1.0` has soname `0.1`. Consumers must rebuild when the soname changes. Release
   notes must call out API and ABI changes.
@@ -53,7 +54,8 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 5. Install the archive on a clean machine and build `examples/device` (client side) or `examples/offline` (server
    side) against it.
 6. Tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
-   changes, behaviour changes and known gaps from `docs/risk-strategy.md`.
+   changes, behaviour changes and known gaps from `docs/risk-strategy.md`. Product release notes must also identify
+   the commons version built against and link to the compatibility rule in `versions/README.md`.
 
 ## Rollback and support: decisions the owner has to make
 

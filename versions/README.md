@@ -38,6 +38,26 @@ rebuild when the minor version changes. Patch releases must preserve API and ABI
 minor and patch releases preserve backward API and ABI compatibility within the major version; `1.0.0` marks the start
 of that stable contract.
 
+## Commons-product compatibility
+
+Each product release records the commons version it was built against as its minimum compatible version. Before
+commons `1.0.0`, a product accepts patches in that same minor series. From commons `1.0.0` onward, a product accepts
+compatible releases in that same major series. It never accepts an older version than the minimum.
+
+| Product built against commons | Accepted commons versions | Examples rejected |
+|---|---|---|
+| `0.1.0` | `>=0.1.0 <0.2.0` | `0.0.x`, `0.2.0`, `1.0.0` |
+| `0.2.0` | `>=0.2.0 <0.3.0` | `0.1.x`, `0.3.0`, `1.0.0` |
+| `1.0.0` | `>=1.0.0 <2.0.0` | `0.x`, `2.0.0` |
+| `1.2.0` | `>=1.2.0 <2.0.0` | `1.1.x`, `2.0.0` |
+
+The installed product config expresses the minimum with
+`find_dependency(split-commons <built-version> CONFIG)`. The installed commons version file uses CMake's
+`SameMinorVersion` compatibility while the major is `0`, and `SameMajorVersion` from `1.0.0` onward, which enforces
+the upper boundary. Conan product requirements use the equivalent version range.
+
+This rule is published here and each product's release notes must identify the commons version it was built against.
+
 ## Shared-library soname
 
 CMake sets the shared library's `VERSION` to the full `<major>.<minor>.<patch>` version. Its `SOVERSION`, and therefore

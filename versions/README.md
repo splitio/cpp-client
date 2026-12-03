@@ -54,7 +54,8 @@ compatible releases in that same major series. It never accepts an older version
 The installed product config expresses the minimum with
 `find_dependency(split-commons <built-version> CONFIG)`. The installed commons version file uses CMake's
 `SameMinorVersion` compatibility while the major is `0`, and `SameMajorVersion` from `1.0.0` onward, which enforces
-the upper boundary. Conan product requirements use the equivalent version range.
+the upper boundary. Conan product requirements use the equivalent version range. Vcpkg product manifests record the
+same minimum with `version>=`; the installed CMake config enforces the upper compatibility boundary for consumers.
 
 This rule is published here and each product's release notes must identify the commons version it was built against.
 

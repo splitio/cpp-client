@@ -50,39 +50,28 @@ system="$(uname -s | tr '[:upper:]' '[:lower:]')"
 machine="$(uname -m)"
 name="split-${product//_/-}-${version}-${system}-${machine}"
 config="${CMAKE_BUILD_TYPE:-$(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "$build_dir/CMakeCache.txt")}"
+install_libdir="$(sed -n 's/^CMAKE_INSTALL_LIBDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
+install_libdir="${install_libdir:-lib}"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 prefix="$stage/$name"
+package_root="$prefix/$install_libdir/cmake"
 components=("$product")
 if [[ "$with_openfeature" == 1 ]]; then components+=(openfeature); fi
 for component in "${components[@]}"; do
     cmake --install "$build_dir" --prefix "$prefix" --component "$component" ${config:+--config "$config"} >/dev/null
 done
 
-# Product targets currently inherit their header search path from split-commons. When the packages have
-# different prefixes, the product must export its own prefix too.
-if [[ "$product" != "commons" ]]; then
-    package="split-${product//_/-}"
-    targets="$prefix/lib/cmake/$package/$package-targets.cmake"
-    [[ -f "$targets" ]] || { echo "package-release: missing $package target metadata" >&2; exit 1; }
-    {
-        printf '\n# Product header prefix for a separately installed split-commons.\n'
-        printf 'get_filename_component(_split_product_include "${CMAKE_CURRENT_LIST_DIR}/../../../include" ABSOLUTE)\n'
-        printf 'set_property(TARGET split::%s PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${_split_product_include}")\n' "$product"
-        printf 'unset(_split_product_include)\n'
-    } >>"$targets"
-fi
-
 # Only the selected component may ship in this archive.
 for other in commons server_side client_side; do
     [[ "$other" == "$product" ]] && continue
-    if [[ -e "$prefix/lib/cmake/split-${other//_/-}" ]]; then
+    if [[ -e "$package_root/split-${other//_/-}" ]]; then
         echo "package-release: the $product archive contains the $other component" >&2
         exit 1
     fi
 done
-if [[ "$product" != "commons" ]] && compgen -G "$prefix/lib/libsplit_commons*" >/dev/null; then
+if [[ "$product" != "commons" ]] && compgen -G "$prefix/$install_libdir/libsplit_commons*" >/dev/null; then
     echo "package-release: the $product archive contains a bundled split-commons library" >&2
     exit 1
 fi

@@ -173,8 +173,9 @@ jobs:
         run: |
           extra=""
           if [ "${{ matrix.openfeature }}" = "ON" ]; then extra="--with-openfeature"; fi
-          tools/package-release.sh server_side build "${{ runner.temp }}/dist" $extra
-          tools/package-release.sh client_side build "${{ runner.temp }}/dist" $extra
+          tools/package-release.sh commons build "${{ runner.temp }}/dist" $extra
+          tools/package-release.sh server_side build "${{ runner.temp }}/dist"
+          tools/package-release.sh client_side build "${{ runner.temp }}/dist"
           ls -l "${{ runner.temp }}/dist"
 
   # The Redis consumer round trips against throwaway local fixtures: a single node, a sentinel, a

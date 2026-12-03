@@ -166,5 +166,15 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${prefix} ${ROOT_WORK}/only-${product} ${product})
 endforeach()
 
+# 3. Commons and each product in different prefixes. The product target must carry its own install-interface
+# include directory instead of relying on the commons prefix for its public headers.
+foreach(product IN LISTS PRODUCTS)
+    set(commons_prefix "${ROOT_PREFIX}/separate-${product}-commons")
+    set(product_prefix "${ROOT_PREFIX}/separate-${product}")
+    split_install(${commons_prefix} commons ${components_extra})
+    split_install(${product_prefix} ${product})
+    split_consume("${commons_prefix};${product_prefix}" ${ROOT_WORK}/separate-${product} ${product})
+endforeach()
+
 # These unique directories were created by this run; never erase the configured parent paths.
 file(REMOVE_RECURSE "${ROOT_PREFIX}" "${ROOT_WORK}")

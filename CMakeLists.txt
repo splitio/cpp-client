@@ -187,7 +187,11 @@ function(split_add_product_library target export_name)
     add_library(${target} ${ARGN})
     add_library(split::${export_name} ALIAS ${target})
     set_target_properties(${target} PROPERTIES EXPORT_NAME ${export_name})
-    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(${target}
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:include>)
     target_link_libraries(${target} PUBLIC split_commons PRIVATE Threads::Threads)
     target_compile_features(${target} PUBLIC cxx_std_17)
     split_configure_target(${target})

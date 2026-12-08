@@ -227,11 +227,11 @@ Also inspect the product CMake config under the selected triplet:
 
 ```sh
 find dist/vcpkg-installed \
-  -path '*/lib/cmake/split-client-side/split-client-side-config.cmake' \
+  -path '*/share/split-client-side/split-client-side-config.cmake' \
   -exec grep -H 'find_dependency(split-commons' {} \;
 
 find dist/vcpkg-installed \
-  -path '*/lib/cmake/split-server-side/split-server-side-config.cmake' \
+  -path '*/share/split-server-side/split-server-side-config.cmake' \
   -exec grep -H 'find_dependency(split-commons' {} \;
 ```
 

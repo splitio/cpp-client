@@ -213,7 +213,7 @@ P1 items: B13, A4, E3, E4, E8, F8, X1, X2.
 5. **E8, non-positive rates.** Fall back to the default instead of a 1 ms busy loop. Check E9 (impressions rate clamp on client-side).
 6. **A4, key trimming, and A3, bucketing-key validation at `client(Key)`.** First decide the cross-SDK rule, because the conformance suite follows Python (untrimmed).
 7. **H2 and H4, lifecycle.** A concurrent destroy waits for the flush. Decide whether a non-first `client.Destroy()` flushes, and whether a destroyed handle stays destroyed (A6).
-8. **I3, SDK version.** A per-flavor prefix and real version injection.
+8. **I3, SDK version.** Check that the backend and telemetry accept the `cpp_st-0.1.0` and `cpp_mt-0.1.0` language tags.
 9. **X1, conformance wiring.** Fix the CMake default.
 10. Lower priority: B11 (`c` omitted for not-ready), B12 (WARN level), E2 (one fetch per cycle), E6 (4xx taxonomy), F11 (unpadded base64), F14 (auth 401 stops streaming), G8 and G9 (defaults, retry shape), C10 (`SplitView.treatments`), E13 (on-demand numbers).
 

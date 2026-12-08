@@ -140,7 +140,14 @@ expect_incompatible() {
 
 build_combined() {
     local prefix_path="$1"
-    cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path"
+    local package_args=()
+    if [[ "$#" -eq 4 ]]; then
+        for package_dir in "${@:2}"; do
+            [[ -d "$package_dir" ]] || { echo "ERROR: package config directory missing: $package_dir" >&2; exit 1; }
+        done
+        package_args=("-Dsplit-client-side_DIR=$2" "-Dsplit-server-side_DIR=$3" "-Dsplit-commons_DIR=$4")
+    fi
+    cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path" "${package_args[@]}"
     cmake --build "$work/build" --parallel
     "$work/build/split_package_acceptance"
 }
@@ -181,7 +188,10 @@ archive)
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)
     client_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-client-side-*' -print -quit)
     server_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-server-side-*' -print -quit)
-    build_combined "$commons_prefix;$client_prefix;$server_prefix"
+    build_combined "$commons_prefix;$client_prefix;$server_prefix" \
+        "$client_prefix/$install_libdir/cmake/split-client-side" \
+        "$server_prefix/$install_libdir/cmake/split-server-side" \
+        "$commons_prefix/$install_libdir/cmake/split-commons"
     expect_missing client_side "$client_prefix/$install_libdir/cmake/split-client-side"
     expect_missing server_side "$server_prefix/$install_libdir/cmake/split-server-side"
 

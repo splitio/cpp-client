@@ -72,8 +72,8 @@ for version in "$original_commons" "$compatible" "$incompatible"; do
             echo "ERROR: $product accepted incompatible commons $version" >&2
             exit 1
         fi
-        if ! grep -q 'not compatible' "$log"; then
-            echo "ERROR: $product did not report a clear commons version incompatibility" >&2
+        if ! grep -q 'split-commons' "$log" || ! grep -q "$original_commons" "$log" || ! grep -q "$version" "$log"; then
+            echo "ERROR: $product did not report the requested and installed commons versions" >&2
             exit 1
         fi
     else

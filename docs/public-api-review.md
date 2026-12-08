@@ -62,16 +62,16 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 
 ## Questions that need an owner, not a code change
 
-- **ABI.** A shared build is only compatible with code built against the same headers, and nothing is exported with a
-  stable ABI (stated in `config.hpp`). That is fine for a source-distributed SDK. If Comcast ships the library as a
-  system `.so` separate from applications, this is a constraint on them, so confirm with them.
+- **ABI.** Patch releases preserve API and ABI compatibility. A `0.x` minor release may change the API or ABI and
+  changes the soname; from `1.0.0`, minor and patch releases preserve compatibility within the major soname. A shared
+  library shipped as a system `.so` must be consumed under that rule (stated in `config.hpp` and `versions/README.md`).
 - **Exceptions.** Whether Comcast builds with exceptions is still unanswered (`docs/comcast-questions.md`); the
   constructors and `BlockUntilReady` throw by design.
 - **Version string.** `versions/client_side` is `0.1.0`, so the service sees `cpp_st-0.1.0`. The backend must accept
   the new language tag (release gate 8 in the README).
-- **Semver for `Config`.** `config.hpp` promises fields are added, never removed or reordered within a major version.
-  Aggregate initialization with positional values (`Config{...}`) would break on a new field; say that callers must
-  set fields by name.
+- **Semver for `Config`.** Callers must set fields by name rather than positional aggregate initialization. A new
+  defaulted field preserves existing source behavior but changes struct size and layout, so it is an ABI break: bump
+  the minor version before `1.0.0` and the major version from `1.0.0` onward.
 
 ## Decision log
 

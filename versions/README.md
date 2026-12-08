@@ -14,6 +14,7 @@ its vcpkg manifest to the same version. When commons changes, also update the `v
 vcpkg manifests to the new built-against version. `CMakeLists.txt` and the Conan recipes read the version files; the
 compiled-in constants, shared-library versions, installed package versions and Conan ranges come from them. The vcpkg
 versions and minimums are maintained explicitly, and `split_packaging_versions` checks that all of them stay synchronized.
+A product package records the `split_commons` version it was built against as its minimum.
 
 All three libraries start at `0.1.0`. Their versions are independent: releasing one library does not require changing
 the version of another.
@@ -33,7 +34,9 @@ vtables.
 
 Breaking changes include removing or reordering public fields, changing object size or layout, changing a public
 function signature or exported symbol, and changing a documented default, error kind or the meaning of a field. A new
-optional field or method is a minor change only when it does not break the existing ABI.
+optional field or method is a minor change only when it does not break the existing ABI. In particular, adding a
+field to a public struct such as `Config` changes its size and layout, so it is an ABI break even when it has a safe
+default.
 
 Before `1.0.0`, a minor release may contain breaking API or ABI changes, so consumers must review the changelog and
 rebuild when the minor version changes. Patch releases must preserve API and ABI compatibility. From `1.0.0` onward,

@@ -34,11 +34,17 @@ restore() {
 }
 trap restore EXIT
 
-case "$(uname -s)" in
-    Darwin) triplet=arm64-osx ;;
-    Linux) triplet=x64-linux ;;
-    *) echo "unsupported host: $(uname -s)" >&2; exit 2 ;;
-esac
+if [[ -n "${VCPKG_DEFAULT_TRIPLET:-}" ]]; then
+    triplet="$VCPKG_DEFAULT_TRIPLET"
+else
+    case "$(uname -s)-$(uname -m)" in
+        Darwin-arm64) triplet=arm64-osx ;;
+        Darwin-x86_64) triplet=x64-osx ;;
+        Linux-aarch64 | Linux-arm64) triplet=arm64-linux ;;
+        Linux-x86_64) triplet=x64-linux ;;
+        *) echo "unsupported host: $(uname -s) $(uname -m)" >&2; exit 2 ;;
+    esac
+fi
 
 mkdir -p "$work/empty"
 cat >"$work/main.cpp" <<'CPP'

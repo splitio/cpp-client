@@ -10,8 +10,8 @@
 #     split-client-side     (find_dependency(split-commons))
 #   openfeature             the OpenFeature provider and the OpenFeature C++ SDK            (with commons)
 #
-# A product is installed with the commons: `cmake --install build --component commons` and then
-# `--component server_side` (tools/package-release.sh does this and makes the release archive).
+# Install commons and a product separately: `cmake --install build --component commons` and then
+# `--component server_side`. tools/package-release.sh creates one release archive for each component.
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -119,8 +119,11 @@ if(SPLIT_INSTALL_OPENFEATURE)
 endif()
 
 # --- licence and third-party notices (with the commons) --------------------------------------------------
-# The SDK's approved licence is separate from its third-party notices.
+# The SDK's approved licence is separate from its third-party notices. The standalone commons archive also
+# carries its changelog.
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk COMPONENT commons)
+install(FILES changelogs/commons.md DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/changelogs
+    COMPONENT commons)
 
 # Third-party notices, in share/doc/split-sdk/third-party. This is not the SDK's own licence.
 set(SPLIT_NOTICE_DIR ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/third-party)

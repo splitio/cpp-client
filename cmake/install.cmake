@@ -117,10 +117,20 @@ if(SPLIT_INSTALL_OPENFEATURE)
     split_system_notice(Abseil "${absl_VERSION}, installed copy, linked by split::openfeature")
 endif()
 
-# --- licence and third-party notices (with the commons) --------------------------------------------------
+# --- licence and third-party notices (with every distributed component) ---------------------------------
 # The SDK's approved licence is separate from its third-party notices. The standalone commons archive also
-# carries its changelog.
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk COMPONENT commons)
+# carries its changelog. Product archives are independent distributions, so they need the same licence and
+# notice metadata even though they do not contain the commons component.
+set(SPLIT_NOTICE_COMPONENTS commons)
+if(SPLIT_SERVER_SIDE)
+    list(APPEND SPLIT_NOTICE_COMPONENTS server_side)
+endif()
+if(SPLIT_CLIENT_SIDE)
+    list(APPEND SPLIT_NOTICE_COMPONENTS client_side)
+endif()
+foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk COMPONENT ${component})
+endforeach()
 install(FILES changelogs/commons.md DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/changelogs
     COMPONENT commons)
 
@@ -135,14 +145,18 @@ foreach(name IN LISTS SPLIT_NOTICE_NAMES)
             message(FATAL_ERROR "split: licence file ${file} of ${name} not found")
         endif()
     endforeach()
-    install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name} COMPONENT commons)
+    foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+        install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name} COMPONENT ${component})
+    endforeach()
 endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt
     "Third-party software in this build of the Harness FME C++ SDK.\n"
     "Bundled components ship their upstream licence files unchanged in the directory named after them.\n"
     "Components used from the system are listed only; their notices come with the copy you install.\n\n"
     "${_split_notice_lines}")
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR} COMPONENT commons)
+foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR} COMPONENT ${component})
+endforeach()
 
 # --- the package configs ---------------------------------------------------------------------------------------
 # One per library: cmake/<package>-config.cmake.in, versioned by the library's own version.

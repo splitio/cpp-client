@@ -161,6 +161,8 @@ archive)
     [[ -f "$commons_archive" ]] || { echo "ERROR: missing commons archive: $commons_archive" >&2; exit 1; }
     commons_contents="$(tar -tzf "$commons_archive")"
     grep -q '/share/doc/split-sdk/changelogs/commons.md$' <<<"$commons_contents"
+    grep -q '/share/doc/split-sdk/LICENSE$' <<<"$commons_contents"
+    grep -q '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$commons_contents"
     for product in client server; do
         product_version="$(tr -d '[:space:]' <"$root/versions/${product}_side")"
         archive="$work/archives/split-${product}-side-$product_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
@@ -169,6 +171,11 @@ archive)
         if grep -q 'libsplit_commons' <<<"$archive_contents"; then
             echo "ERROR: $product archive contains commons" >&2
             exit 1
+        fi
+        grep -q '/share/doc/split-sdk/LICENSE$' <<<"$archive_contents"
+        grep -q '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$archive_contents"
+        if [[ "$product" == server ]] && grep -q 'libsplit_hiredis' <<<"$archive_contents"; then
+            grep -q '/share/doc/split-sdk/third-party/hiredis/COPYING$' <<<"$archive_contents"
         fi
     done
     cmake -S "$root" -B "$work/build-absolute-libdir" -G Ninja -DCMAKE_BUILD_TYPE=Release \

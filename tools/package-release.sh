@@ -15,7 +15,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -66,6 +66,13 @@ if [[ "$with_openfeature" == 1 ]]; then components+=(openfeature); fi
 for component in "${components[@]}"; do
     cmake --install "$build_dir" --prefix "$prefix" --component "$component" ${config:+--config "$config"} >/dev/null
 done
+
+notice_root="$prefix/share/doc/split-sdk"
+[[ -f "$notice_root/LICENSE" ]] || { echo "package-release: missing LICENSE in the $product archive" >&2; exit 1; }
+[[ -f "$notice_root/third-party/THIRD-PARTY.txt" ]] || {
+    echo "package-release: missing third-party notices in the $product archive" >&2
+    exit 1
+}
 
 # Only the selected component may ship in this archive.
 for other in commons server_side client_side; do

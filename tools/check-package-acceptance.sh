@@ -135,19 +135,15 @@ expect_incompatible() {
         echo "ERROR: $product accepted incompatible commons" >&2
         exit 1
     fi
-    grep -q 'not compatible' "$log"
+    if ! grep -q 'split-commons' "$log" || ! grep -q "$original_commons" "$log" || ! grep -q '9.9.9' "$log"; then
+        echo "ERROR: $product did not report the requested and installed commons versions" >&2
+        exit 1
+    fi
 }
 
 build_combined() {
     local prefix_path="$1"
-    local package_args=()
-    if [[ "$#" -eq 4 ]]; then
-        for package_dir in "${@:2}"; do
-            [[ -d "$package_dir" ]] || { echo "ERROR: package config directory missing: $package_dir" >&2; exit 1; }
-        done
-        package_args=("-Dsplit-client-side_DIR=$2" "-Dsplit-server-side_DIR=$3" "-Dsplit-commons_DIR=$4")
-    fi
-    cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path" "${package_args[@]}"
+    cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path"
     cmake --build "$work/build" --parallel
     "$work/build/split_package_acceptance"
 }
@@ -155,7 +151,7 @@ build_combined() {
 printf '== %s acceptance ==\n' "$method"
 case "$method" in
 archive)
-    cmake -S "$root" -B "$work/build-sdk" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64
+    cmake -S "$root" -B "$work/build-sdk" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib
     install_libdir="$(sed -n 's/^CMAKE_INSTALL_LIBDIR:[^=]*=//p' "$work/build-sdk/CMakeCache.txt")"
     cmake --build "$work/build-sdk" --target split_commons split_client_side split_server_side --parallel
     for product in commons client_side server_side; do
@@ -183,15 +179,25 @@ archive)
         exit 1
     fi
     grep -q 'CMAKE_INSTALL_LIBDIR must be relative' "$work/absolute-libdir.log"
+    cmake -S "$root" -B "$work/build-lib64" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64
+    cmake --build "$work/build-lib64" --target split_commons split_client_side split_server_side --parallel
+    for product in commons client_side server_side; do
+        "$root/tools/package-release.sh" "$product" "$work/build-lib64" "$work/lib64-archives"
+    done
+    for product in client server; do
+        product_version="$(tr -d '[:space:]' <"$root/versions/${product}_side")"
+        package="split-${product}-side"
+        archive="$work/lib64-archives/$package-$product_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
+        [[ -f "$archive" ]] || { echo "ERROR: missing lib64 $product archive: $archive" >&2; exit 1; }
+        archive_contents="$(tar -tzf "$archive")"
+        grep -q "/lib64/cmake/$package/$package-config.cmake$" <<<"$archive_contents"
+    done
     mkdir -p "$work/prefixes"
     for archive in "$work"/archives/*.tar.gz; do tar -C "$work/prefixes" -xzf "$archive"; done
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)
     client_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-client-side-*' -print -quit)
     server_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-server-side-*' -print -quit)
-    build_combined "$commons_prefix;$client_prefix;$server_prefix" \
-        "$client_prefix/$install_libdir/cmake/split-client-side" \
-        "$server_prefix/$install_libdir/cmake/split-server-side" \
-        "$commons_prefix/$install_libdir/cmake/split-commons"
+    build_combined "$commons_prefix;$client_prefix;$server_prefix"
     expect_missing client_side "$client_prefix/$install_libdir/cmake/split-client-side"
     expect_missing server_side "$server_prefix/$install_libdir/cmake/split-server-side"
 

@@ -12,6 +12,18 @@ after that component's version. Product archives do not include commons; their m
 installed commons version they require. The service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>`
 (server side).
 
+### Commons-only releases
+
+Commons has a release process independent of both product versions. Edit only `versions/commons` and
+`changelogs/commons.md`, then run `tools/check-commons-release.sh OUT_DIR`. The check configures a build with both
+products off, creates the archive and checksum, verifies that no product files are present, and builds and runs a
+consumer against only the extracted commons prefix. A tag passed as the optional second argument must be
+`split-commons-v<version>`, matching `versions/commons`.
+
+Tag the verified release commit `split-commons-v<version>` and push that tag. The `Commons release checks` workflow
+checks the tag and changelog version and repeats the standalone archive check without building either product. It
+does not upload artifacts, create a GitHub or Harness release, or publish to a package registry.
+
 ## Versioning and compatibility
 
 - Semantic versioning per library. The public headers in `include/split` are the contract (`CONTRIBUTING.md`, "Public
@@ -54,7 +66,8 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    require the matching separately packaged commons.
 5. Install the commons archive, then install each required product archive on top, and build `examples/device`
    (client side) or `examples/offline` (server side) against the resulting prefix.
-6. Tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
+6. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
+   tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
    changes, behaviour changes and known gaps from `docs/risk-strategy.md`.
 
 ## Rollback and support: decisions the owner has to make

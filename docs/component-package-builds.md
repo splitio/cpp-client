@@ -135,7 +135,9 @@ conan create packaging/conan/client_side --build=missing
 conan create packaging/conan/server_side --build=missing
 ```
 
-The client and server recipes install only their own component and require exactly the commons version recorded when the source was built. They do not package commons themselves.
+The client and server recipes install only their own component and do not package commons. They record the commons
+version built against as their minimum, accept patches in that same minor series before commons `1.0.0`, and accept
+releases in the same major series from `1.0.0` onward. See `versions/README.md` for the complete compatibility rule.
 
 ### Verify that the product imports commons
 
@@ -146,7 +148,8 @@ conan graph info --requires=split-client-side/0.0.0
 conan graph info --requires=split-server-side/0.0.0
 ```
 
-The graph must include `split-commons/0.0.0` for the current checkout. A product requiring a different commons version produces a dependency conflict rather than a bundled second copy.
+The graph must include a `split-commons` version that satisfies the product's range for the current checkout. An older
+minimum or an out-of-range commons version produces a dependency conflict rather than a bundled second copy.
 
 ### Verify that the product package folder excludes commons
 

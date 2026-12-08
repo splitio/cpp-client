@@ -143,9 +143,10 @@ expect_incompatible() {
 
 build_combined() {
     local prefix_path="$1"
-    cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path"
-    cmake --build "$work/build" --parallel
-    "$work/build/split_package_acceptance"
+    local suffix="${2:-}"
+    cmake -S "$work" -B "$work/build$suffix" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$prefix_path"
+    cmake --build "$work/build$suffix" --parallel
+    "$work/build$suffix/split_package_acceptance"
 }
 
 printf '== %s acceptance ==\n' "$method"
@@ -200,14 +201,22 @@ archive)
         grep -q "/lib64/cmake/$package/$package-config.cmake$" <<<"$archive_contents"
     done
     cmake -S "$root" -B "$work/build-custom-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_INSTALL_DATAROOTDIR=data -DSPLIT_CLIENT_SIDE=OFF -DSPLIT_BUILD_TESTS=OFF
-    cmake --build "$work/build-custom-dataroot" --target split_server_side --parallel
-    "$root/tools/package-release.sh" server_side "$work/build-custom-dataroot" "$work/dataroot-archives"
+        -DCMAKE_INSTALL_DATAROOTDIR=data -DCMAKE_INSTALL_INCLUDEDIR=headers -DSPLIT_BUILD_TESTS=OFF
+    cmake --build "$work/build-custom-dataroot" --target split_commons split_client_side split_server_side --parallel
+    for product in commons client_side server_side; do
+        "$root/tools/package-release.sh" "$product" "$work/build-custom-dataroot" "$work/dataroot-archives"
+    done
     server_version="$(tr -d '[:space:]' <"$root/versions/server_side")"
     archive="$work/dataroot-archives/split-server-side-$server_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
     archive_contents="$(tar -tzf "$archive")"
     grep -q '/data/doc/split-sdk/LICENSE$' <<<"$archive_contents"
     grep -q '/data/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$archive_contents"
+    mkdir -p "$work/dataroot-prefixes"
+    for archive in "$work"/dataroot-archives/*.tar.gz; do tar -C "$work/dataroot-prefixes" -xzf "$archive"; done
+    commons_prefix=$(find "$work/dataroot-prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)
+    client_prefix=$(find "$work/dataroot-prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-client-side-*' -print -quit)
+    server_prefix=$(find "$work/dataroot-prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-server-side-*' -print -quit)
+    build_combined "$commons_prefix;$client_prefix;$server_prefix" -custom-layout
     cmake -S "$root" -B "$work/build-absolute-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_DATAROOTDIR="$work/absolute-data"
     if "$root/tools/package-release.sh" commons "$work/build-absolute-dataroot" "$work/absolute-dataroot-archives" \

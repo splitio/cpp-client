@@ -9,9 +9,11 @@ Each library has its own version, in a one-line file here, the way each Dart pac
 | `server_side` | `split_server_side` | `cpp_mt-<version>` |
 | `client_side` | `split_client_side` | `cpp_st-<version>` |
 
-On a release, edit only the file of the library that changes, and its changelog (`changelogs/<library>.md`). `CMakeLists.txt` reads these files;
-the compiled-in constants, the shared-library version and the installed package versions all come from them. A product
-package requires the `split_commons` version it was built against, so no constraint is written by hand.
+On a release, edit the version file and changelog (`changelogs/<library>.md`) of each library that changes, and update
+its vcpkg manifest to the same version. When commons changes, also update the `version>=` minimum in both product
+vcpkg manifests to the new built-against version. `CMakeLists.txt` and the Conan recipes read the version files; the
+compiled-in constants, shared-library versions, installed package versions and Conan ranges come from them. The vcpkg
+versions and minimums are maintained explicitly, and `split_packaging_versions` checks that all of them stay synchronized.
 
 All three libraries start at `0.1.0`. Their versions are independent: releasing one library does not require changing
 the version of another.

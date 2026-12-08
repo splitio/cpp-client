@@ -46,7 +46,9 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 1. Create a release branch from the commit that passed the `nightly` profile of `cpp_client_ci` (arm64 and macOS
    inputs on). That run, not a local one, is the evidence.
 2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Update its vcpkg manifest
-   to match; `split_packaging_versions` checks this. Compiled-in and installed package versions come from `versions/`.
+   to match. When commons changes, also update the `version>=` minimum in both product vcpkg manifests to the new
+   built-against version; `split_packaging_versions` checks all of these values. Compiled-in and installed package
+   versions and Conan compatibility ranges come from `versions/`.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
 4. For each product, build and run `tools/package-release.sh PRODUCT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its

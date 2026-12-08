@@ -52,6 +52,10 @@ name="split-${product//_/-}-${version}-${system}-${machine}"
 config="${CMAKE_BUILD_TYPE:-$(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "$build_dir/CMakeCache.txt")}"
 install_libdir="$(sed -n 's/^CMAKE_INSTALL_LIBDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
 install_libdir="${install_libdir:-lib}"
+if [[ "$install_libdir" == /* ]]; then
+    echo "package-release: CMAKE_INSTALL_LIBDIR must be relative to the install prefix, not '$install_libdir'" >&2
+    exit 2
+fi
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT

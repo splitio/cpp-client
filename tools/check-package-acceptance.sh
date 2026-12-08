@@ -79,6 +79,33 @@ sample_for() {
     fi
 }
 
+conan_package_dir() {
+    local ref="$1"
+    local listing="$work/${ref%%/*}-packages.json"
+    conan list "$ref#*:*" --format=json >"$listing"
+    local binary_ref
+    binary_ref="$(python3 - "$ref" "$listing" <<'PY'
+import json
+import sys
+
+ref, listing = sys.argv[1:]
+with open(listing, encoding="utf-8") as stream:
+    recipes = json.load(stream)["Local Cache"]
+if len(recipes) != 1:
+    raise SystemExit(f"expected one Conan recipe for {ref}, found {len(recipes)}")
+revisions = next(iter(recipes.values()))["revisions"]
+if len(revisions) != 1:
+    raise SystemExit(f"expected one Conan recipe revision for {ref}, found {len(revisions)}")
+recipe_revision, revision = next(iter(revisions.items()))
+packages = revision.get("packages", {})
+if len(packages) != 1:
+    raise SystemExit(f"expected one Conan binary package for {ref}, found {len(packages)}")
+print(f"{ref}#{recipe_revision}:{next(iter(packages))}")
+PY
+)"
+    conan cache path "$binary_ref"
+}
+
 expect_missing() {
     local product="$1"
     local package_dir="$2"
@@ -121,15 +148,28 @@ archive)
     for product in commons client_side server_side; do
         "$root/tools/package-release.sh" "$product" "$work/build-sdk" "$work/archives"
     done
+    commons_archive="$work/archives/split-commons-$original_commons-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
+    [[ -f "$commons_archive" ]] || { echo "ERROR: missing commons archive: $commons_archive" >&2; exit 1; }
+    commons_contents="$(tar -tzf "$commons_archive")"
+    grep -q '/share/doc/split-sdk/changelogs/commons.md$' <<<"$commons_contents"
     for product in client server; do
         product_version="$(tr -d '[:space:]' <"$root/versions/${product}_side")"
         archive="$work/archives/split-${product}-side-$product_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
         [[ -f "$archive" ]] || { echo "ERROR: missing $product archive: $archive" >&2; exit 1; }
-        if tar -tzf "$archive" | grep -q 'libsplit_commons'; then
+        archive_contents="$(tar -tzf "$archive")"
+        if grep -q 'libsplit_commons' <<<"$archive_contents"; then
             echo "ERROR: $product archive contains commons" >&2
             exit 1
         fi
     done
+    cmake -S "$root" -B "$work/build-absolute-libdir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_LIBDIR="$work/absolute-lib"
+    if "$root/tools/package-release.sh" commons "$work/build-absolute-libdir" "$work/absolute-archives" \
+        >"$work/absolute-libdir.log" 2>&1; then
+        echo "ERROR: package-release accepted an absolute CMAKE_INSTALL_LIBDIR" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_LIBDIR must be relative' "$work/absolute-libdir.log"
     mkdir -p "$work/prefixes"
     for archive in "$work"/archives/*.tar.gz; do tar -C "$work/prefixes" -xzf "$archive"; done
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)
@@ -157,10 +197,12 @@ conan)
     conan create "$root/packaging/conan/commons" --build=missing >"$work/commons.log" 2>&1
     conan create "$root/packaging/conan/client_side" --build=missing >"$work/client.log" 2>&1
     conan create "$root/packaging/conan/server_side" --build=missing >"$work/server.log" 2>&1
-    client_pkg=$(grep '^Package folder ' "$work/client.log" | tail -1 | awk '{print $3}')
-    server_pkg=$(grep '^Package folder ' "$work/server.log" | tail -1 | awk '{print $3}')
+    client_pkg="$(conan_package_dir "split-client-side/$original_client")"
+    server_pkg="$(conan_package_dir "split-server-side/$original_server")"
     for pkg in "$client_pkg" "$server_pkg"; do
-        if find "$pkg" -name 'libsplit_commons*' -print -quit | grep -q .; then
+        [[ -d "$pkg" ]] || { echo "ERROR: Conan package directory missing: $pkg" >&2; exit 1; }
+        commons_files="$(find "$pkg" -name 'libsplit_commons*' -print -quit)"
+        if [[ -n "$commons_files" ]]; then
             echo "ERROR: private commons found in $pkg" >&2
             exit 1
         fi
@@ -199,7 +241,8 @@ vcpkg)
     for product in client-side server-side; do
         package_dir="$vcpkg_root/packages/split-${product}_$triplet"
         [[ -d "$package_dir" ]] || { echo "ERROR: vcpkg package directory missing: $package_dir" >&2; exit 1; }
-        if find "$package_dir" -name 'libsplit_commons*' -print -quit | grep -q .; then
+        commons_files="$(find "$package_dir" -name 'libsplit_commons*' -print -quit)"
+        if [[ -n "$commons_files" ]]; then
             echo "ERROR: private commons found in $package_dir" >&2
             exit 1
         fi

@@ -14,15 +14,16 @@ installed commons version they require. The service sees `cpp_st-<version>` (cli
 
 ### Commons-only releases
 
-Commons has a release process independent of both product versions. Edit only `versions/commons` and
-`changelogs/commons.md`, then run `tools/check-commons-release.sh OUT_DIR`. The check configures a build with both
-products off, creates the archive and checksum, verifies that no product files are present, and builds and runs a
-consumer against only the extracted commons prefix. A tag passed as the optional second argument must be
-`split-commons-v<version>`, matching `versions/commons`.
+Commons has a release process independent of both product versions. Edit `versions/commons`,
+`changelogs/commons.md`, and `packaging/vcpkg/ports/split-commons/vcpkg.json`; the manifest's `version` must match
+`versions/commons`. Then run `tools/check-commons-release.sh OUT_DIR`. The check validates that metadata, configures
+a build with both products off, creates the archive and checksum, verifies that no product files are present, and
+builds and runs a consumer against only the extracted commons prefix. A tag passed as the optional second argument
+must be `split-commons-v<version>`, matching `versions/commons`.
 
 Tag the verified release commit `split-commons-v<version>` and push that tag. The `Commons release checks` workflow
-checks the tag and changelog version and repeats the standalone archive check without building either product. It
-does not upload artifacts, create a GitHub or Harness release, or publish to a package registry.
+checks the tag, changelog, and vcpkg manifest versions and repeats the standalone archive check without building
+either product. It does not upload artifacts, create a GitHub or Harness release, or publish to a package registry.
 
 ## Versioning and compatibility
 
@@ -57,8 +58,8 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 
 1. Create a release branch from the commit that passed the `nightly` profile of `cpp_client_ci` (arm64 and macOS
    inputs on). That run, not a local one, is the evidence.
-2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Nothing else carries the
-   number.
+2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Keep the matching
+   `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync; `split_packaging_versions` checks all three ports.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
 4. For each component being released, including `commons` when it changed, build and run

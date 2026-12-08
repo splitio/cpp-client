@@ -15,6 +15,12 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out_dir="${1:-dist}"
 expected_tag="${2:-}"
 version="$(tr -d '[:space:]' <"$root/versions/commons")"
+vcpkg_manifest="$root/packaging/vcpkg/ports/split-commons/vcpkg.json"
+vcpkg_version="$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$vcpkg_manifest")"
+if [[ "$vcpkg_version" != "$version" ]]; then
+    echo "check-commons-release: $vcpkg_manifest has version '$vcpkg_version', expected '$version' from versions/commons" >&2
+    exit 1
+fi
 if [[ -n "$expected_tag" && "$expected_tag" != "split-commons-v$version" ]]; then
     echo "check-commons-release: tag '$expected_tag' does not match split-commons-v$version" >&2
     exit 1
@@ -33,8 +39,14 @@ cmake --build "$work/build" --target split_commons --parallel
 archive="$("$root/tools/package-release.sh" commons "$work/build" "$out_dir")"
 
 contents="$(tar -tzf "$archive")"
-grep -q '/share/doc/split-sdk/changelogs/commons.md$' <<<"$contents"
-grep -q '/split-commons-config-version.cmake$' <<<"$contents"
+if ! grep -q '/share/doc/split-sdk/changelogs/commons.md$' <<<"$contents"; then
+    echo "check-commons-release: the archive is missing share/doc/split-sdk/changelogs/commons.md" >&2
+    exit 1
+fi
+if ! grep -q '/split-commons-config-version.cmake$' <<<"$contents"; then
+    echo "check-commons-release: the archive is missing split-commons-config-version.cmake" >&2
+    exit 1
+fi
 if grep -Eq '/(libsplit_(server|client)_side|include/split/(server|client)_side)' <<<"$contents"; then
     echo "check-commons-release: the commons archive contains a product" >&2
     exit 1

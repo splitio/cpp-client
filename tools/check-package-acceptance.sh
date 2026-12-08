@@ -174,7 +174,7 @@ archive)
         fi
         grep -q '/share/doc/split-sdk/LICENSE$' <<<"$archive_contents"
         grep -q '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$archive_contents"
-        if [[ "$product" == server ]] && grep -q 'libsplit_hiredis' <<<"$archive_contents"; then
+        if [[ "$product" == server ]] && grep -q 'libhiredis' <<<"$archive_contents"; then
             grep -q '/share/doc/split-sdk/third-party/hiredis/COPYING$' <<<"$archive_contents"
         fi
     done
@@ -199,6 +199,23 @@ archive)
         archive_contents="$(tar -tzf "$archive")"
         grep -q "/lib64/cmake/$package/$package-config.cmake$" <<<"$archive_contents"
     done
+    cmake -S "$root" -B "$work/build-custom-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_DATAROOTDIR=data -DSPLIT_CLIENT_SIDE=OFF -DSPLIT_BUILD_TESTS=OFF
+    cmake --build "$work/build-custom-dataroot" --target split_server_side --parallel
+    "$root/tools/package-release.sh" server_side "$work/build-custom-dataroot" "$work/dataroot-archives"
+    server_version="$(tr -d '[:space:]' <"$root/versions/server_side")"
+    archive="$work/dataroot-archives/split-server-side-$server_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
+    archive_contents="$(tar -tzf "$archive")"
+    grep -q '/data/doc/split-sdk/LICENSE$' <<<"$archive_contents"
+    grep -q '/data/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$archive_contents"
+    cmake -S "$root" -B "$work/build-absolute-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_DATAROOTDIR="$work/absolute-data"
+    if "$root/tools/package-release.sh" commons "$work/build-absolute-dataroot" "$work/absolute-dataroot-archives" \
+        >"$work/absolute-dataroot.log" 2>&1; then
+        echo "ERROR: package-release accepted an absolute CMAKE_INSTALL_DATAROOTDIR" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_DATAROOTDIR must be relative' "$work/absolute-dataroot.log"
     mkdir -p "$work/prefixes"
     for archive in "$work"/archives/*.tar.gz; do tar -C "$work/prefixes" -xzf "$archive"; done
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)

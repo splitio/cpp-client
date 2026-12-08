@@ -88,6 +88,7 @@ class SplitServerSideConan(ConanFile):
         copy(self, "LICENSE", src=self.source_folder, dst=os.path.join(self.package_folder, "licenses"))
         # Only this product: the commons come from the split-commons package.
         CMake(self).install(component="server_side")
+        rmdir(self, os.path.join(self.package_folder, "share", "doc", "split-sdk"))
         rmdir(self, os.path.join(self.package_folder, "lib", "cmake"))
         rmdir(self, os.path.join(self.package_folder, "lib", "split-sdk"))
 

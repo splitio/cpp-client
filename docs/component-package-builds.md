@@ -10,7 +10,7 @@ This guide builds `split-commons`, `split-client-side`, and `split-server-side` 
 | Method | Product artifact | Where commons comes from |
 | --- | --- | --- |
 | `tools/package-release.sh` | One `.tar.gz` and `.sha256` per component | A separate commons archive, installed or extracted separately |
-| Conan | A package in the Conan cache | The separate `split-commons/<exact-version>` requirement |
+| Conan | A package in the Conan cache | The separate `split-commons` package satisfying the product's compatible range |
 | vcpkg | Files installed in the selected triplet's installation tree | The separate `split-commons` port in the same installation tree |
 
 **Important:** `tools/package-release.sh` accepts `commons`, `client_side`, or `server_side` and includes only that component in each archive. `--with-openfeature` is valid only with `commons` because the provider is a component of the commons package.

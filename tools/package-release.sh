@@ -3,7 +3,7 @@
 # other product. The archive is named after the product's own version and records the commons version it
 # carries, because the two are released independently (versions/).
 #
-#   tools/package-release.sh PRODUCT BUILD_DIR [OUT_DIR] [--with-openfeature]
+#   tools/package-release.sh PRODUCT BUILD_DIR [OUT_DIR]
 #
 # PRODUCT is server_side or client_side. BUILD_DIR is a configured and built tree (cmake --build). OUT_DIR
 # defaults to dist/. The archive is OUT_DIR/split-<product>-<version>-<system>-<machine>.tar.gz with a
@@ -23,10 +23,8 @@ build_dir="${2:-}"
 [[ -n "$product" && -n "$build_dir" ]] || usage
 shift 2
 out_dir="dist"
-with_openfeature=0
 for arg in "$@"; do
     case "$arg" in
-        --with-openfeature) with_openfeature=1 ;;
         -*) usage ;;
         *) out_dir="$arg" ;;
     esac
@@ -50,7 +48,6 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 prefix="$stage/$name"
 components=(commons "$product")
-if [[ "$with_openfeature" == 1 ]]; then components+=(openfeature); fi
 for component in "${components[@]}"; do
     cmake --install "$build_dir" --prefix "$prefix" --component "$component" ${config:+--config "$config"} >/dev/null
 done

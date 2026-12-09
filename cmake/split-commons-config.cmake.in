@@ -12,17 +12,4 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/split-commons-targets.cmake")
 
-# Optional component: find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature) gives split::openfeature.
-if("openfeature" IN_LIST split-commons_FIND_COMPONENTS)
-    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/split-commons-openfeature-targets.cmake")
-        find_dependency(Threads)
-        find_dependency(absl CONFIG)
-        include("${CMAKE_CURRENT_LIST_DIR}/split-commons-openfeature-targets.cmake")
-        set(split-commons_openfeature_FOUND TRUE)
-    else()
-        set(split-commons_openfeature_FOUND FALSE)
-        set(split-commons_NOT_FOUND_MESSAGE "split-commons was built without the OpenFeature provider (SPLIT_OPENFEATURE)")
-    endif()
-endif()
-
 check_required_components(split-commons)

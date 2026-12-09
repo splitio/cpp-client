@@ -10,7 +10,6 @@ Dependencies point downwards only. `tools/check-code-quality.sh` checks the firs
 
 ```
 include/split/        Public API. The only headers customers include.
-src/openfeature/      OpenFeature provider. Optional (-DSPLIT_OPENFEATURE=ON).
 src/sdk/              Glue: factory, clients, manager, configuration, events thread.
 src/runtime/          Everything with I/O or threads: HTTP, streaming, sync, delivery, storage.
 src/core/             Pure logic. No threads, files or network. Same input, same output.
@@ -21,7 +20,6 @@ src/core/             Pure logic. No threads, files or network. Same input, same
 | `src/core` | Evaluator, matchers, hashing (MurmurHash3), semver, regex, input validation, impressions manager, events manager, SSE and notification parsing, localhost file parsing | Standard library, nlohmann/json, PCRE2 |
 | `src/runtime` | `Runtime` (standalone sync and delivery threads), `Consumer` (reads what an external synchronizer wrote to Redis or a custom store), `Localhost` (flags from a file), HTTP over libcurl, streaming, device cache, recorder, telemetry, Redis | `core`, libcurl, hiredis |
 | `src/sdk` | `Inner` (state shared by the factory, clients and manager), `Dispatcher` (events thread), configuration sanitizing, the public classes | `core`, `runtime` |
-| `src/openfeature` | `SplitProvider` | public API only |
 | `include/split` | `server_side::SplitFactory`, `client_side::SplitFactory`, `SplitClient`, `Config`, types | standard library |
 
 Why `core` is kept pure: the evaluator is the part that must agree with every other Harness SDK.
@@ -173,7 +171,7 @@ used by the Elixir, PHP and Rust thin clients is a different mechanism and is no
 | --- | --- |
 | `tests/core_*_test.cpp` | Pure logic: evaluator, hashing, semver, regex, validation, localhost files, push parsing |
 | `tests/runtime_*_test.cpp` | Sync, streaming, delivery, recorder, storage, Redis, against `tests/mock_server.cpp` |
-| `tests/sdk_test.cpp`, `tests/openfeature_test.cpp` | Public behaviour end to end |
+| `tests/sdk_test.cpp` | Public behaviour end to end |
 | `conformance/` | The shared suite from the reference SDK: 300,000+ checks that treatments, hashes and validation agree |
 | `tests/shared_isolation_*` | A shared build exposes only the public symbols |
 

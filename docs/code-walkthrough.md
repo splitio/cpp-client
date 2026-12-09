@@ -12,7 +12,6 @@ packages `splitio_commons`, `splitio_server_side` and `splitio_client_side`.
 
 ```
 include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
-src/openfeature          optional OpenFeature provider (links split_commons only; takes a server_side or client_side factory through `EvaluationTarget`)
 src/server_side          split_server_side: localhost, consumer (Redis, storage wrapper), segment definitions,
                          the server flavor and edition
 src/client_side          split_client_side: memberships per key, key registry, persistent cache, the client flavor
@@ -225,9 +224,10 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 - Localhost (`src/server_side/localhost.cpp`, `src/server_side/localhost_file.cpp`): reads a YAML or JSON flags file, parses it into the same `Flag` model, and loads it into the same storage. Evaluation is unchanged. A `till == -1` update forces a reload, which is why `Stale()` allows it.
 - Consumer (`src/server_side/consumer.cpp`, `redis.cpp`, `pluggable.cpp`): no sync threads. Each evaluation reads flags from Redis or a custom storage wrapper, through `ClientData::prefetch`. Impressions and events are written back to the store.
 
-## 11. OpenFeature (`src/openfeature/provider.cpp`)
+## 11. OpenFeature
 
-A thin adapter. The OpenFeature evaluation context maps to a `Key` and `Attributes`, and the typed methods (bool, string, number, object) call `GetTreatmentWithConfig`. It maps treatments to typed values, and maps SDK errors to OpenFeature error codes.
+The provider lives in `split-openfeature-provider-cpp`. It uses the `EvaluationTarget` exposed by each product header,
+so this repository does not depend on the provider or the OpenFeature SDK.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 

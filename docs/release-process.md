@@ -22,20 +22,19 @@ service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>` (server side
 - No stable ABI. A shared build is only compatible with code compiled against the same headers (see `config.hpp`).
   Release notes say so on every release.
 - The first release must not be `0.0.0`: pick the number, and confirm with the service owners that the `cpp_st-` and
-  `cpp_mt-` language tags are accepted (README release gate 8).
+  `cpp_mt-` language tags are accepted (README release gate 7).
 
 ## Gates and where the evidence comes from
 
 | # | README gate | Evidence today | State |
 |---|---|---|---|
 | 1 | Unit tests and the full conformance suite, ASan + UBSan, TSan, C++17 and C++20 | Harness `cpp_client_ci`: Linux amd64 and arm64, macOS arm64. TSan on amd64 and arm64. Runs #10 and #11 passed | met on the runs checked; no MSVC job, no sanitizer on macOS |
-| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, 4 matrix jobs (shared on and off, OpenFeature on and off) | met on Linux; macOS install not checked in the pipeline, Windows not in it |
-| 3 | OpenFeature tests and package | `openfeature` and `package_install` stages | met |
-| 4 | `versions/` holds the release version | manual | open: all `0.0.0` |
-| 5 | Licence included | `LICENSE` in the repository and installed package | met; distribution approval is separate |
-| 6 | Third-party notices complete | `THIRD-PARTY.txt` is generated at install; system dependencies are listed only | open: nobody reviewed completeness |
-| 7 | Redis tests with every fixture | `redis_consumer` stage (`tools/redis-fixtures.sh`); run #12 passed | met |
-| 8 | Backend accepts the SDK version and telemetry; customer integration validated | none | open |
+| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, static and shared matrix jobs | met on Linux; macOS install not checked in the pipeline, Windows not in it |
+| 3 | `versions/` holds the release version | manual | open: all `0.0.0` |
+| 4 | Licence included | `LICENSE` in the repository and installed package | met; distribution approval is separate |
+| 5 | Third-party notices complete | `THIRD-PARTY.txt` is generated at install; system dependencies are listed only | open: nobody reviewed completeness |
+| 6 | Redis tests with every fixture | `redis_consumer` stage (`tools/redis-fixtures.sh`); run #12 passed | met |
+| 7 | Backend accepts the SDK version and telemetry; customer integration validated | none | open |
 
 README gate 1 also names MSVC, and gate 2 names macOS and Windows installs. The Harness pipeline has no Windows
 stage, so those parts cannot be met until one is added or the gate is reworded.

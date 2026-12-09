@@ -10,8 +10,8 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Useful variants: `-DSPLIT_SANITIZER=address|undefined|thread`, `-DSPLIT_OPENFEATURE=ON`,
-`-DSPLIT_DEVICE_PROFILE=ON`. The conformance suite is found at `../rust-client/conformance` or through
+Useful variants: `-DSPLIT_SANITIZER=address|undefined|thread` and `-DSPLIT_DEVICE_PROFILE=ON`.
+The conformance suite is found at `../rust-client/conformance` or through
 `-DSPLIT_CONFORMANCE_DIR`.
 
 ## Before you commit

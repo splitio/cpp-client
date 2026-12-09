@@ -11,7 +11,6 @@ vcpkg_cmake_configure(
         -DSPLIT_FETCH_DEPENDENCIES=OFF
         -DSPLIT_SERVER_SIDE=OFF
         -DSPLIT_CLIENT_SIDE=ON
-        -DSPLIT_OPENFEATURE=OFF
         -DSPLIT_WARNINGS_AS_ERRORS=OFF)
 vcpkg_cmake_build()
 split_install_component(client_side)

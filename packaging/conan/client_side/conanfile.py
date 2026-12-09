@@ -68,7 +68,6 @@ class SplitClientSideConan(ConanFile):
         tc.variables["SPLIT_FETCH_DEPENDENCIES"] = False
         tc.variables["SPLIT_SERVER_SIDE"] = False
         tc.variables["SPLIT_CLIENT_SIDE"] = True
-        tc.variables["SPLIT_OPENFEATURE"] = False
         tc.variables["SPLIT_WARNINGS_AS_ERRORS"] = False
         tc.generate()
 

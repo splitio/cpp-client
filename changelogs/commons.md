@@ -1,8 +1,7 @@
 # split-commons
 
-The core both products share: evaluation, synchronization, streaming, impression and event recording, the factory
-machinery, and the optional OpenFeature provider. Versioned in `versions/commons`. A product requires the commons
-version it was built with.
+The core both products share: evaluation, synchronization, streaming, impression and event recording, and the
+factory machinery. Versioned in `versions/commons`. A product requires the commons version it was built with.
 
 ## 0.0.0 (unreleased)
 
@@ -13,4 +12,4 @@ version it was built with.
   `client()` belongs to the products.
 - `SplitManager::Names()` lists the flag names, as `names` does in the Dart and JavaScript SDKs (the manager had
   `SplitNames()`; Go, Python and Ruby say `splitNames`).
-- `split::EvaluationTarget` / `SplitProvider` take a factory of either product.
+- `split::EvaluationTarget` lets an external adapter take a factory of either product.

@@ -151,5 +151,14 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${prefix} ${ROOT_WORK}/only-${product} ${product})
 endforeach()
 
+# 3. Both products in separate archives, with commons discovered from the other product's prefix. Each product
+# target must carry its own public include path rather than relying on whichever commons prefix CMake selects first.
+if("server_side" IN_LIST PRODUCTS AND "client_side" IN_LIST PRODUCTS)
+    split_consume("${ROOT_PREFIX}/only-client_side;${ROOT_PREFIX}/only-server_side"
+        "${ROOT_WORK}/separate-prefixes-server" server_side)
+    split_consume("${ROOT_PREFIX}/only-server_side;${ROOT_PREFIX}/only-client_side"
+        "${ROOT_WORK}/separate-prefixes-client" client_side)
+endif()
+
 # These unique directories were created by this run; never erase the configured parent paths.
 file(REMOVE_RECURSE "${ROOT_PREFIX}" "${ROOT_WORK}")

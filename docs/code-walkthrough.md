@@ -226,8 +226,9 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 11. OpenFeature
 
-The provider lives in `split-openfeature-provider-cpp`. It uses the `EvaluationTarget` exposed by each product header,
-so this repository does not depend on the provider or the OpenFeature SDK.
+The provider lives in `split-openfeature-provider-cpp`. It uses only public SDK headers and the `EvaluationTarget`
+extension point exposed by each product header, so this repository does not depend on the provider or the OpenFeature
+SDK. FME-22723 keeps that extension point stable within a major version; `detail::DetailsAccess` remains internal.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 

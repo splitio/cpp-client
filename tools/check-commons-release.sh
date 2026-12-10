@@ -15,12 +15,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out_dir="${1:-dist}"
 expected_tag="${2:-}"
 version="$(tr -d '[:space:]' <"$root/versions/commons")"
-vcpkg_manifest="$root/packaging/vcpkg/ports/split-commons/vcpkg.json"
-vcpkg_version="$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$vcpkg_manifest")"
-if [[ "$vcpkg_version" != "$version" ]]; then
-    echo "check-commons-release: $vcpkg_manifest has version '$vcpkg_version', expected '$version' from versions/commons" >&2
-    exit 1
-fi
+cmake -DSOURCE_DIR="$root" -DLIBRARIES=commons -P "$root/cmake/check-packaging-versions.cmake"
 if [[ -n "$expected_tag" && "$expected_tag" != "split-commons-v$version" ]]; then
     echo "check-commons-release: tag '$expected_tag' does not match split-commons-v$version" >&2
     exit 1

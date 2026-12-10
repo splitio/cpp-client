@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.24)
+
 # Fails when a package-manager recipe disagrees with the library versions in versions/. Conan reads the
 # files itself; a vcpkg manifest holds the version as text, so it has to be kept in step. Run with cmake -P and
 # -DSOURCE_DIR=<repository root>. LIBRARIES optionally limits the check, for example -DLIBRARIES=commons.

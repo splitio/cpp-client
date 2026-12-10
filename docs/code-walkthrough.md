@@ -226,8 +226,13 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 11. OpenFeature
 
-The provider lives in `split-openfeature-provider-cpp`. It uses the `EvaluationTarget` exposed by each product header,
-so this repository does not depend on the provider or the OpenFeature SDK.
+The provider lives in `split-openfeature-provider-cpp`. Its supported cross-repository contract is the public
+`EvaluationTarget` / `MakeEvaluationTarget` extension point exposed by each product header, not the internal
+`detail::DetailsAccess` helper used to implement it. FME-22723 makes that source/API stability contract explicit and
+adds package-consumer coverage. For this migration, the provider is tested against archives from the companion
+`cpp-client` revision. Independent releases will declare bounded, compatible `split-commons` and product package
+versions; FME-22722 owns selecting and enforcing those ranges, so the provider will not use an open-ended `>=`
+dependency. This repository does not depend on the provider or the OpenFeature SDK.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 

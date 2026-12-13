@@ -213,13 +213,19 @@ private:
     Key first_key_;
 };
 
-// How an adapter (the OpenFeature provider) evaluates through this product's factory: for its bound key only.
-inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
-    const SplitClient client = factory.client();
+// How an adapter (the OpenFeature provider) evaluates through this product's factory for one key.
+// Passing a different key creates or reuses that key's client on the same factory and connection.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory, const Key& key) {
+    const SplitClient client = factory.client(key);
     return EvaluationTarget{factory, client.key().matching_key,
                             [client](const std::string&, const std::string& flag, const Attributes& attributes) {
                                 return detail::DetailsAccess::Get(client, flag, &attributes);
                             }};
+}
+
+// The default target is the key the factory was created with.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
+    return MakeEvaluationTarget(factory, factory.client().key());
 }
 
 }  // namespace split::client_side

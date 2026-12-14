@@ -1,0 +1,102 @@
+pipeline:
+  name: cpp-client package
+  identifier: cpp_client_package
+  projectIdentifier: Harness_Split
+  orgIdentifier: PROD
+  description: Builds the three standalone release archives (split-commons, split-server-side, split-client-side), checks that each holds only its own component, verifies the checksums, and installs the commons plus one product archive into a clean prefix to build a consumer. Nothing is published.
+  tags:
+    sdk: cpp
+  properties:
+    ci:
+      codebase:
+        repoName: cpp-client
+        build: <+input>
+  variables:
+    - name: cxx_standard
+      type: String
+      description: C++ standard of the build (the device target is C++20 with GCC 11).
+      required: true
+      value: <+input>.default(20).allowedValues(17,20)
+  stages:
+    - stage:
+        name: Package Archives
+        identifier: Package_Archives
+        description: Release build on Ubuntu 22.04 (GCC 11), then one archive per library.
+        type: CI
+        spec:
+          cloneCodebase: true
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec:
+              size: flex
+          execution:
+            steps:
+              - step:
+                  type: Run
+                  name: Build and package
+                  identifier: build_and_package
+                  spec:
+                    connectorRef: dockerhub
+                    image: ubuntu:22.04
+                    shell: Bash
+                    envVariables:
+                      CXX_STANDARD: <+pipeline.variables.cxx_standard>
+                    command: |
+                      set -euo pipefail
+                      export DEBIAN_FRONTEND=noninteractive
+                      apt-get update -qq
+                      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates ninja-build \
+                        python3-pip libcurl4-openssl-dev zlib1g-dev >/dev/null
+                      PIP_BREAK_SYSTEM_PACKAGES=1 pip3 install -q 'cmake>=3.24'
+                      g++ --version | head -1
+                      cmake --version | head -1
+
+                      cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD="$CXX_STANDARD" \
+                        -DSPLIT_WARNINGS_AS_ERRORS=ON -DSPLIT_BUILD_TESTS=OFF -DSPLIT_REDIS=OFF
+                      cmake --build build --target split_commons split_server_side split_client_side
+
+                      dist=/harness/dist
+                      for component in commons server_side client_side; do
+                        tools/package-release.sh "$component" build "$dist"
+                      done
+                      ls -l "$dist"
+
+                      # Each archive must verify against its checksum and hold only its own component.
+                      (cd "$dist" && sha256sum -c ./*.sha256)
+                      for archive in "$dist"/*.tar.gz; do
+                        listing="$(tar -tzf "$archive")"
+                        case "$archive" in
+                          *split-commons-*)
+                            if grep -Eq 'split-(server|client)-side' <<<"$listing"; then echo "commons archive carries a product: $archive"; exit 1; fi ;;
+                          *split-server-side-*)
+                            if grep -Eq 'include/split/client_side|split-client-side|split-commons/' <<<"$listing"; then echo "server-side archive carries another component: $archive"; exit 1; fi ;;
+                          *split-client-side-*)
+                            if grep -Eq 'include/split/server_side|split-server-side|split-commons/' <<<"$listing"; then echo "client-side archive carries another component: $archive"; exit 1; fi ;;
+                        esac
+                      done
+
+                      # Install commons plus one product from the archives alone and build a consumer against them.
+                      for product in server-side client-side; do
+                        work="/tmp/consume-$product"
+                        mkdir -p "$work/prefix" "$work/src"
+                        for archive in "$dist"/split-commons-*.tar.gz "$dist"/split-$product-*.tar.gz; do
+                          tar -xzf "$archive" -C "$work/prefix"
+                        done
+                        prefixes="$(printf '%s;' "$work"/prefix/*)"
+                        target="split::${product//-/_}"
+                        cat >"$work/src/CMakeLists.txt" <<CMAKE
+                      cmake_minimum_required(VERSION 3.24)
+                      project(consumer CXX)
+                      find_package(split-$product CONFIG REQUIRED)
+                      add_executable(consumer main.cpp)
+                      target_link_libraries(consumer PRIVATE $target)
+                      CMAKE
+                        printf '#include <split/version.hpp>\nint main() { return 0; }\n' >"$work/src/main.cpp"
+                        cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_PREFIX_PATH="$prefixes"
+                        cmake --build "$work/build"
+                        "$work/build/consumer"
+                      done
+                  timeout: 45m

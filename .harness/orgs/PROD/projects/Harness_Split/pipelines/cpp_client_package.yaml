@@ -94,7 +94,14 @@ pipeline:
                       add_executable(consumer main.cpp)
                       target_link_libraries(consumer PRIVATE $target)
                       CMAKE
-                        printf '#include <split/version.hpp>\nint main() { return 0; }\n' >"$work/src/main.cpp"
+                        # A consumer of the product itself: its public header, and a factory call that must link the
+                        # product library. The invalid arguments make the SDK throw before any network or file access.
+                        if [ "$product" = server_side ]; then
+                          ctor='split::server_side::SplitFactory factory("", split::server_side::Config{});'
+                        else
+                          ctor='split::client_side::SplitFactory factory("", split::Key("k"));'
+                        fi
+                        printf '#include <split/%s.hpp>\nint main() {\n  try {\n    %s\n    return 1;\n  } catch (const split::SdkError&) {\n    return 0;\n  }\n}\n' "$product" "$ctor" >"$work/src/main.cpp"
                         cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_PREFIX_PATH="$prefixes"
                         cmake --build "$work/build"
                         "$work/build/consumer"

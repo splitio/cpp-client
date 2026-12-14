@@ -213,37 +213,6 @@ private:
     Key first_key_;
 };
 
-namespace adapter {
-
-inline EvaluationTarget MakeClientEvaluationTarget(const SplitFactory& factory, const SplitClient& client) {
-    EvaluationTarget target{factory,
-                            client.key().matching_key,
-                            [client](const std::string&, const std::string& flag, const Attributes& attributes) {
-                                return split::detail::DetailsAccess::Get(client, flag, &attributes);
-                            },
-                            {}};
-    target.rebind = [factory](const std::string& key, std::chrono::milliseconds timeout) {
-        const SplitClient next = factory.client(Key(key));
-        next.BlockUntilReady(timeout);
-        return MakeClientEvaluationTarget(factory, next);
-    };
-    return target;
-}
-
-}  // namespace adapter
-
-// How an adapter (the OpenFeature provider) evaluates through this product's factory for one key.
-// Passing a different key creates or reuses that key's client on the same factory and connection. Rebinding retains
-// each key's registration until factory shutdown, matching the Dart provider; a factory serves at most 100 keys.
-inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory, const Key& key) {
-    return adapter::MakeClientEvaluationTarget(factory, factory.client(key));
-}
-
-// The default target uses the original no-argument client call, preserving its lifecycle and post-fork behavior.
-inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
-    return adapter::MakeClientEvaluationTarget(factory, factory.client());
-}
-
 }  // namespace split::client_side
 
 #endif

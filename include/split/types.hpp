@@ -65,8 +65,7 @@ struct TreatmentDetails {
     std::string treatment;
     std::optional<std::string> config;
     // Rule that matched, e.g. "default rule", "killed", "not ready". Empty when the call stopped
-    // before evaluating. Public adapters may inspect "killed", "default rule" and the "fallback - "
-    // prefix; those values are stable within a major version.
+    // before evaluating.
     std::optional<std::string> label;
     std::optional<std::int64_t> change_number;
     // Set for the errors listed above. An existing flag can evaluate to control (or its

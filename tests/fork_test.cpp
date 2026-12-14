@@ -22,7 +22,6 @@
 #include "core/json.hpp"
 #include "mock_server.hpp"
 #include "runtime/fork.hpp"
-#include "split/client_side.hpp"
 #include "split/server_side.hpp"
 
 using namespace std::chrono_literals;
@@ -283,42 +282,6 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
     stop = true;
     for (auto& worker : workers) worker.join();
     CHECK_EQ(failures, 0);
-}
-
-SPLIT_TEST(client_evaluation_target_inherited_through_fork_keeps_original_client) {
-    if (kAsanForkUnsafe) SKIP_TEST("fork under ASan can hang or kill the child (sanitizer runtime locks)");
-    split_test::MockServer server([](const split_test::Request& r) -> split_test::Response {
-        if (EndsWith(r.path, "/splitChanges")) {
-            const bool first = r.Param("since") == "-1";
-            const Json flags = first ? Json::array({MakeFlag("f1", "on")}) : Json::array();
-            return {200, Json{{"ff", {{"d", flags}, {"s", first ? -1 : 10}, {"t", 10}}},
-                              {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}}
-                             .dump()};
-        }
-        if (r.path.rfind("/api/memberships/", 0) == 0) {
-            return {200, Json{{"ms", {{"k", Json::array()}}}, {"ls", {{"k", Json::array()}}}}.dump()};
-        }
-        return {200, ""};
-    });
-    split::client_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(server.Url());
-    config.streaming_enabled = false;
-    config.logger = [](split::LogLevel, const std::string&) {};
-    auto factory = split::client_side::SplitFactory::Create("fork-test-client-key", "device-1", config);
-    factory.BlockUntilReady(5s);
-    const auto target = split::client_side::MakeEvaluationTarget(factory);
-
-    const pid_t pid = ::fork();
-    CHECK(pid >= 0);
-    if (pid == 0) {
-        const auto details = target.evaluate("device-1", "f1", {});
-        ::_exit(details.error == split::EvaluationError::kException ? 0 : 2);
-    }
-    int status = 0;
-    CHECK_EQ(::waitpid(pid, &status, 0), pid);
-    CHECK(WIFEXITED(status));
-    CHECK_EQ(WEXITSTATUS(status), 0);
-    factory.Destroy();
 }
 
 // The generation counter is what tells an object it was inherited through a fork: it stays put

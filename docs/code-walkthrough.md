@@ -44,7 +44,7 @@ auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY", config);
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 ```
 
-Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
+Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has takes a `Factory`.
 
 The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `BlockUntilReady(timeout)`, which throws `SdkError(kTimeout)` on timeout.
 
@@ -226,9 +226,9 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 11. OpenFeature
 
-The provider lives in `split-openfeature-provider-cpp`. It uses only public SDK headers and the `EvaluationTarget`
-extension point exposed by each product header, so this repository does not depend on the provider or the OpenFeature
-SDK. FME-22723 keeps that extension point stable within a major version; `detail::DetailsAccess` remains internal.
+The provider lives in `split-openfeature-provider-cpp`. It uses only the public SDK API (`GetTreatmentWithConfig`), as the Dart and
+JavaScript providers do, so this repository does not depend on the provider or the OpenFeature SDK.
+`detail::DetailsAccess` remains internal.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 

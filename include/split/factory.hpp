@@ -92,7 +92,7 @@ private:
 // This is the part of a factory that both products share. Create one with
 // server_side::SplitFactory or client_side::SplitFactory, which add the client (the server-side
 // client takes the key on every call; the client-side client is bound to its key). Code that does
-// not care which product it has takes a Factory by reference, or an EvaluationTarget.
+// not care which product it has takes a Factory by reference.
 //
 // Names. The Dart SDK names everything in lowerCamelCase (client(), manager(), isReady); in C++ the same
 // split is by what the member is: a handle or value the factory just hands back is a snake_case noun
@@ -143,27 +143,6 @@ protected:
 
 private:
     std::shared_ptr<detail::Inner> inner_;
-};
-
-// Public extension point for adapters such as the OpenFeature provider. It exposes the shared lifecycle,
-// the one key a client-side factory is bound to, and detailed evaluation without exposing a product-specific
-// client. Each product header provides `MakeEvaluationTarget(const SplitFactory&)` for its own factory.
-//
-// EvaluationTarget, MakeEvaluationTarget and the TreatmentDetails / EvaluationError types they use are a
-// supported public API, stable within a major version: fields and functions are not removed or changed
-// incompatibly. This is source/API stability, not a stable ABI (see <split/config.hpp>). By contrast,
-// detail::DetailsAccess and the clients' GetTreatmentDetails methods remain private implementation details;
-// adapters must use this extension point instead.
-struct EvaluationTarget {
-    Factory factory;
-    // Set for a client-side factory: the only key it evaluates for. Empty for a server-side factory.
-    std::optional<std::string> bound_key;
-    // Evaluates `flag` for `key` (a bound target ignores `key` and uses its own).
-    std::function<TreatmentDetails(const std::string& key, const std::string& flag, const Attributes& attributes)>
-        evaluate;
-    // Optional product-owned rebinding hook. Client-side targets wait for the new key and return another target on
-    // the same factory; server-side and directly constructed targets may leave this empty.
-    std::function<EvaluationTarget(const std::string& key, std::chrono::milliseconds ready_timeout)> rebind;
 };
 
 }  // namespace split

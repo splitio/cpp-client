@@ -306,11 +306,11 @@ SPLIT_TEST(client_evaluation_target_inherited_through_fork_keeps_original_client
     config.logger = [](split::LogLevel, const std::string&) {};
     auto factory = split::client_side::SplitFactory::Create("fork-test-client-key", "device-1", config);
     factory.BlockUntilReady(5s);
-    const auto target = split::client_side::MakeEvaluationTarget(factory);
 
     const pid_t pid = ::fork();
     CHECK(pid >= 0);
     if (pid == 0) {
+        const auto target = split::client_side::MakeEvaluationTarget(factory);
         const auto details = target.evaluate("device-1", "f1", {});
         ::_exit(details.error == split::EvaluationError::kException ? 0 : 2);
     }

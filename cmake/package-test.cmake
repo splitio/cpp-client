@@ -1,6 +1,6 @@
-# Installs the built SDK and consumes it with find_package alone, three ways: everything at once, and
-# each product on its own (the commons plus that product, as a release archive carries it), which must
-# not contain the other product. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
+# Installs the built SDK and consumes it with find_package alone, three ways: everything at once, each
+# product with a separate commons install (matching the separate release archives), and separate prefixes.
+# The other product must be absent. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
 # and optionally -DCONFIG, -DGENERATOR, -DPRODUCTS=server_side,client_side and
 # -DEXTRA_PREFIX_PATH (where the consumer finds additional dependencies).
 
@@ -131,8 +131,8 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${all_prefix} ${ROOT_WORK}/all-${product} ${product})
 endforeach()
 
-# 2. One product on its own: the commons and that product, as a release archive carries them. The other
-# product must be absent, and the product's sample builds against it.
+# 2. Commons and one product, matching the separate commons and product release archives.
+# The other product must be absent, and the product's sample builds against the two components.
 foreach(product IN LISTS PRODUCTS)
     set(prefix "${ROOT_PREFIX}/only-${product}")
     split_install(${prefix} commons ${product})
@@ -151,14 +151,15 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${prefix} ${ROOT_WORK}/only-${product} ${product})
 endforeach()
 
-# 3. Both products in separate archives, with commons discovered from the other product's prefix. Each product
-# target must carry its own public include path rather than relying on whichever commons prefix CMake selects first.
-if("server_side" IN_LIST PRODUCTS AND "client_side" IN_LIST PRODUCTS)
-    split_consume("${ROOT_PREFIX}/only-client_side;${ROOT_PREFIX}/only-server_side"
-        "${ROOT_WORK}/separate-prefixes-server" server_side)
-    split_consume("${ROOT_PREFIX}/only-server_side;${ROOT_PREFIX}/only-client_side"
-        "${ROOT_WORK}/separate-prefixes-client" client_side)
-endif()
+# 3. Commons and each product in different prefixes. The product target must carry its own install-interface
+# include directory instead of relying on the commons prefix for its public headers.
+foreach(product IN LISTS PRODUCTS)
+    set(commons_prefix "${ROOT_PREFIX}/separate-${product}-commons")
+    set(product_prefix "${ROOT_PREFIX}/separate-${product}")
+    split_install(${commons_prefix} commons)
+    split_install(${product_prefix} ${product})
+    split_consume("${commons_prefix};${product_prefix}" ${ROOT_WORK}/separate-${product} ${product})
+endforeach()
 
 # These unique directories were created by this run; never erase the configured parent paths.
 file(REMOVE_RECURSE "${ROOT_PREFIX}" "${ROOT_WORK}")

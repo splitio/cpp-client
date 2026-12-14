@@ -29,7 +29,7 @@ class SplitCommonsConan(ConanFile):
 
     def export_sources(self):
         root = os.path.join(self.recipe_folder, REPO_ROOT)
-        for pattern in ("CMakeLists.txt", "LICENSE", "versions/*", "cmake/*", "include/*", "src/*"):
+        for pattern in ("CMakeLists.txt", "LICENSE", "versions/*", "changelogs/commons.md", "cmake/*", "include/*", "src/*"):
             copy(self, pattern, src=root, dst=self.export_sources_folder)
 
     def config_options(self):

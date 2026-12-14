@@ -49,10 +49,12 @@ private:
 // How an adapter (the OpenFeature provider) evaluates through this product's factory.
 inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
     return EvaluationTarget{
-        factory, std::nullopt,
+        factory,
+        std::nullopt,
         [client = factory.client()](const std::string& key, const std::string& flag, const Attributes& attributes) {
             return detail::DetailsAccess::Get(client, Key(key), flag, &attributes);
-        }};
+        },
+        {}};
 }
 
 }  // namespace split::server_side

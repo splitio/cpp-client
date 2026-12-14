@@ -216,10 +216,12 @@ private:
 namespace detail {
 
 inline EvaluationTarget MakeClientEvaluationTarget(const SplitFactory& factory, const SplitClient& client) {
-    EvaluationTarget target{factory, client.key().matching_key,
+    EvaluationTarget target{factory,
+                            client.key().matching_key,
                             [client](const std::string&, const std::string& flag, const Attributes& attributes) {
                                 return split::detail::DetailsAccess::Get(client, flag, &attributes);
-                            }};
+                            },
+                            {}};
     target.rebind = [factory](const std::string& key, std::chrono::milliseconds timeout) {
         const SplitClient next = factory.client(Key(key));
         next.BlockUntilReady(timeout);

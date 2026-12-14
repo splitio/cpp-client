@@ -161,6 +161,9 @@ struct EvaluationTarget {
     // Evaluates `flag` for `key` (a bound target ignores `key` and uses its own).
     std::function<TreatmentDetails(const std::string& key, const std::string& flag, const Attributes& attributes)>
         evaluate;
+    // Optional product-owned rebinding hook. Client-side targets wait for the new key and return another target on
+    // the same factory; server-side and directly constructed targets may leave this empty.
+    std::function<EvaluationTarget(const std::string& key, std::chrono::milliseconds ready_timeout)> rebind;
 };
 
 }  // namespace split

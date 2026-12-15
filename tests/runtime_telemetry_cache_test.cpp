@@ -63,7 +63,7 @@ SPLIT_TEST(device_cache_concurrent_writers_use_unique_private_temp_files) {
 #ifndef _WIN32
     struct stat info {};
     CHECK_EQ(::stat(reader.path().c_str(), &info), 0);
-    CHECK_EQ(info.st_mode & 0777, 0600);
+    CHECK_EQ(static_cast<unsigned int>(info.st_mode & 0777), 0600u);
 #endif
     std::filesystem::remove_all(directory);
 }

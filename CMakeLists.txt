@@ -125,7 +125,7 @@ set_source_files_properties(src/version.cpp PROPERTIES
     COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_CONFIGS)
-    target_sources(split_sdk PRIVATE src/core/configs.cpp src/runtime/configs.cpp)
+    target_sources(split_sdk PRIVATE src/core/configs.cpp src/runtime/configs.cpp src/sdk/configs.cpp)
 endif()
 if(SPLIT_HIREDIS_TARGET)
     target_sources(split_sdk PRIVATE src/runtime/redis.cpp)
@@ -204,6 +204,9 @@ add_executable(split_tests
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)
+if(SPLIT_CONFIGS)
+    target_sources(split_tests PRIVATE tests/configs_test.cpp)
+endif()
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
 # version_test reads the project VERSION back out of this file to check the compiled-in one against it.
 set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS

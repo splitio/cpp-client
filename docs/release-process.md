@@ -32,8 +32,9 @@ GitHub or Harness release, or publish to a package registry.
 - Each library uses the independent semantic-versioning and API/ABI bump policy in `versions/README.md`. Before
   `1.0.0`, breaking API or ABI changes require a minor bump; patch releases preserve API and ABI compatibility. From
   `1.0.0` onward, breaking changes require a major bump.
-- A product package requires the `split_commons` version it was built against; a commons change that affects a
-  product means releasing that product too.
+- A product package records the `split_commons` version it was built against as its minimum. It accepts patches in
+  the same `0.x` minor series, or releases in the same major series from `1.0.0` onward, as defined in
+  `versions/README.md`; a commons change that affects a product means releasing that product too.
 - Shared libraries use the full version as `VERSION`. The soname is `major.minor` while the major is `0`, and `major`
   from `1.0.0` onward; therefore `0.1.0` has soname `0.1`. Consumers must rebuild when the soname changes. Release
   notes must call out API and ABI changes.
@@ -45,7 +46,7 @@ GitHub or Harness release, or publish to a package registry.
 | # | README gate | Evidence today | State |
 |---|---|---|---|
 | 1 | Unit tests and the full conformance suite, ASan + UBSan, TSan, C++17 and C++20 | Harness `cpp_client_ci`: Linux amd64 and arm64, macOS arm64. TSan on amd64 and arm64. Runs #10 and #11 passed | met on the runs checked; no MSVC job, no sanitizer on macOS |
-| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, matrix jobs (shared on and off) | met on Linux; macOS install not checked in the pipeline, Windows not in it |
+| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, static and shared matrix jobs | met on Linux; macOS install not checked in the pipeline, Windows not in it |
 | 3 | `versions/` holds the release version | `split_packaging_versions` and `version_test` | met for the initial development version: all `0.1.0` |
 | 4 | Licence included | `LICENSE` in the repository and installed package | met; distribution approval is separate |
 | 5 | Third-party notices complete | `THIRD-PARTY.txt` is generated at install; system dependencies are listed only | open: nobody reviewed completeness |
@@ -60,8 +61,9 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 1. Create a release branch from the commit that passed the `nightly` profile of `cpp_client_ci` (arm64 and macOS
    inputs on). That run, not a local one, is the evidence.
 2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Keep the matching
-   `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync; `split_packaging_versions` checks all three ports.
-   Compiled-in and installed package versions come from `versions/`.
+   `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync. When commons changes, also update the `version>=`
+   minimum in both product vcpkg manifests to the new built-against version; `split_packaging_versions` checks all
+   of these values. Compiled-in and installed package versions and Conan compatibility ranges come from `versions/`.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
 4. For each component being released, including `commons` when it changed, build and run
@@ -71,7 +73,8 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    (client side) or `examples/offline` (server side) against the resulting prefix.
 6. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
    tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
-   changes, behaviour changes and known gaps from `docs/risk-strategy.md`.
+   changes, behaviour changes and known gaps from `docs/risk-strategy.md`. Product release notes must also identify
+   the commons version built against and link to the compatibility rule in `versions/README.md`.
 
 ## Rollback and support: decisions the owner has to make
 

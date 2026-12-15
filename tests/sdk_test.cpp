@@ -414,6 +414,24 @@ SPLIT_TEST(sdk_localhost_client_evaluates_and_tracks) {
     factory.Destroy();
 }
 
+SPLIT_TEST(sdk_empty_attributes_are_absent_from_the_impression_listener) {
+    std::mutex mutex;
+    std::vector<split::ImpressionData> seen;
+    auto config = MakeLocalhostConfig();
+    config.impression_listener = [&](const split::ImpressionData& data) {
+        std::lock_guard<std::mutex> lock(mutex);
+        seen.push_back(data);
+    };
+    auto factory = ReadyLocalhost(config);
+    CHECK_EQ(factory.client().GetTreatment("user-1", "f1", {}), "on");
+    CHECK(factory.client().Track("user-1", "user", "checkout", std::nullopt, {}));
+    factory.Destroy();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(seen.size(), static_cast<std::size_t>(1));
+    if (!seen.empty()) CHECK(!seen[0].attributes.has_value());
+}
+
 SPLIT_TEST(sdk_track_rejects_a_value_that_is_not_a_finite_number) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     auto client = factory.client();

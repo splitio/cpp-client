@@ -34,7 +34,6 @@ case "$product" in
     commons | server_side | client_side) ;;
     *) echo "package-release: PRODUCT must be commons, server_side, or client_side, not '$product'" >&2; exit 2 ;;
 esac
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "$build_dir/CMakeCache.txt" ]] || { echo "package-release: $build_dir is not a CMake build tree" >&2; exit 2; }
 

@@ -11,8 +11,9 @@ conan create packaging/conan/server_side --build=missing     # or client_side
 ```
 
 Each recipe reads its version from `versions/`, and has a `test_package/` that links the package and runs. A product
-recipe requires exactly the commons version in `versions/commons`. Consume with `find_package(split-server-side)` and
-`split::server_side` (or `split-client-side`, `split::client_side`).
+recipe records the commons version in `versions/commons` as its minimum and accepts the compatible range documented
+in `versions/README.md`: patches in the same `0.x` minor series, or releases in the same major series from `1.0.0`.
+Consume with `find_package(split-server-side)` and `split::server_side` (or `split-client-side`, `split::client_side`).
 
 ## vcpkg
 

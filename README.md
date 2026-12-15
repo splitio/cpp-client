@@ -6,7 +6,7 @@ The native client, factory and manager support server evaluation, impression and
 
 **Choose the mode explicitly.** The default uses a server-side SDK key on trusted servers. Creating a `split::client_side::SplitFactory` with a key selects local evaluation for that identity (and any others you ask the factory for) and requires a **client-side SDK key**. Never embed a server-side key on a device. The SDK cannot determine credential scope from the key string; choosing the correct credential is the application's responsibility.
 
-Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service; it has **not** been verified on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
+Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
 
 **Two entry points, one engine.** Like the Dart SDK, each flavor has its own namespace and header, and both call their factory `SplitFactory`:
 
@@ -239,7 +239,7 @@ The historical results below cover the server SDK before device support. They ar
 | Linux ARMv7 hard-float and AArch64, cross-built on x86_64, run under QEMU (Ubuntu 22.04 sysroot) | GCC 11.4 cross, C++20, device profile, `MinSizeRel` | Builds with warnings as errors; unit cases (except three fork cases qemu-user cannot run) and conformance pass; installed package consumed through `find_package`, also with static libstdc++ (Harness pipeline `cpp_client_rdk_dev`, run 8, 24 November 2026; not yet in `cpp_client_ci`). Emulation, not hardware: see `docs/building-for-devices.md` |
 | Windows x86_64 | MSVC 2022 | Not built. `.github/workflows/ci.yml` describes a job, but it has never run and the Harness pipeline has no Windows stage |
 
-The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` is the CI that has run; it has no automatic trigger yet, so a person starts it. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
+The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` runs automatically on pull-request creation, updates and reopening through the `cpp_client_pr` trigger, and can also be started manually. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
 
 The current conformance corpus contains 354 behavior cases and 310,423 hash-vector lines. Their combined total is not a count of distinct SDK feature scenarios. Redis integration coverage requires actual fixtures, not just a successful unit-test process without them.
 

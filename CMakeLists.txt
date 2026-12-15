@@ -115,6 +115,7 @@ add_executable(split_tests
     tests/junit.cpp
     tests/junit_test.cpp
     tests/version_test.cpp
+    tests/core_evaluator_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
     tests/core_pycompat_test.cpp

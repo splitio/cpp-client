@@ -1,7 +1,6 @@
 #include "split/split.hpp"
 
 #include "sdk/inner.hpp"
-#include "sdk/try_create.hpp"
 
 namespace split {
 
@@ -113,21 +112,6 @@ std::optional<SplitView> SplitManager::Split(const std::string& name) const { re
 
 void SplitManager::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
 
-ServerSideFactory::ServerSideFactory(const std::string& sdk_key, const Config& config)
-    : Factory(detail::Inner::Create(sdk_key, config, std::nullopt)) {}
-
-ClientSideFactory::ClientSideFactory(const std::string& sdk_key, const std::string& device_key, const Config& config)
-    : Factory(detail::Inner::Create(sdk_key, config, device_key)) {}
-
-CreateResult<ServerSideFactory> ServerSideFactory::TryCreate(const std::string& sdk_key, const Config& config) {
-    return detail::TryCreate<ServerSideFactory>([&] { return ServerSideFactory(sdk_key, config); });
-}
-
-CreateResult<ClientSideFactory> ClientSideFactory::TryCreate(const std::string& sdk_key, const std::string& device_key,
-                                                             const Config& config) {
-    return detail::TryCreate<ClientSideFactory>([&] { return ClientSideFactory(sdk_key, device_key, config); });
-}
-
 SplitClient Factory::client() const { return SplitClient(inner_); }
 
 SplitManager Factory::Manager() const { return SplitManager(inner_); }
@@ -139,6 +123,10 @@ void Factory::SetUserConsent(UserConsent consent) const { inner_->SetUserConsent
 UserConsent Factory::user_consent() const { return inner_->user_consent(); }
 
 void Factory::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
+
+bool Factory::WaitUntilReady(std::chrono::milliseconds timeout) const {
+    return inner_->WaitReady(inner_->device_key().value_or(""), timeout);
+}
 
 bool Factory::IsReady() const { return inner_->IsReady(); }
 

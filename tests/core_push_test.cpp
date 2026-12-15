@@ -143,6 +143,16 @@ SPLIT_TEST(push_base64_is_strict) {
     CHECK(ThrowsParseError([] { Base64Decode("a", true); }));
 }
 
+SPLIT_TEST(push_payloads_accept_padded_and_unpadded_base64) {
+    // "{\"a\":1}" is 7 bytes: its base64 ends in two pad characters.
+    CHECK_EQ(DecodePayload("eyJhIjoxfQ==", Compression::kNone).dump(), "{\"a\":1}");
+    CHECK_EQ(DecodePayload("eyJhIjoxfQ", Compression::kNone).dump(), "{\"a\":1}");
+    // "{\"a\":12}" is 8 bytes: its base64 ends in a single pad.
+    CHECK_EQ(DecodePayload("eyJhIjoxMn0=", Compression::kNone).dump(), "{\"a\":12}");
+    CHECK_EQ(DecodePayload("eyJhIjoxMn0", Compression::kNone).dump(), "{\"a\":12}");
+    CHECK(ThrowsParseError([] { DecodePayload("a", Compression::kNone); }));
+}
+
 SPLIT_TEST(push_payloads_decompress_and_are_capped) {
     const std::string json = "{\"name\":\"f\",\"n\":[1,2,3]}";
     CHECK_EQ(DecodePayload(Encode64(json), Compression::kNone).dump(), Json::parse(json).dump());

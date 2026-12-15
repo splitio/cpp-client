@@ -9,6 +9,7 @@
 
 #include "runtime/flavor.hpp"
 #include "sdk/inner.hpp"
+#include "split/version.hpp"
 
 namespace split {
 
@@ -183,8 +184,6 @@ void CopyRecording(const Config& config, runtime::RuntimeConfig& rc, core::Logs&
         rc.metrics_refresh_rate = std::chrono::seconds(3600);
     }
     rc.impressions_mode = ToCore(config.impressions_mode);
-    rc.impressions_refresh_rate =
-        runtime::RuntimeConfig::SanitizeImpressionsRefreshRate(rc.impressions_mode, config.impressions_refresh_rate);
     rc.impressions_bulk_size = config.impressions_bulk_size;
     rc.impressions_queue_size = config.impressions_queue_size;
     if (config.impressions_queue_size == 0) {
@@ -226,6 +225,7 @@ void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
 void ApplyClientSide(const Config& config, const std::string& device_key, runtime::RuntimeConfig& rc,
                      core::Logs& logs) {
     rc.flavor = runtime::MakeClientSideFlavor(device_key);
+    rc.sdk_version = ClientSideSdkVersion();
     rc.max_response_bytes = config.device_max_response_bytes;
     if (config.device_cache) {
         if (config.device_cache->directory.empty()) {
@@ -303,6 +303,9 @@ Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs&
     rc.retry_enabled = config.retry_enabled;
     rc.flush_timeout = config.flush_timeout;
     if (device_key) ApplyClientSide(config, *device_key, rc, logs);
+    // After the flavor is known: the client-side flavor keeps any positive impressions period.
+    rc.impressions_refresh_rate = runtime::RuntimeConfig::SanitizeImpressionsRefreshRate(
+        rc.impressions_mode, config.impressions_refresh_rate, *rc.flavor);
     rc.features_refresh_rate = config.features_refresh_rate.value_or(rc.flavor->DefaultPollRate());
     rc.segments_refresh_rate = config.segments_refresh_rate.value_or(rc.flavor->DefaultPollRate());
     ApplyFlagSets(config, rc, logs, consumer);

@@ -30,8 +30,14 @@ enum class SdkInternalEvent {
 class EventsManager {
 public:
     // Registers a handler. Returns true when it must be called right away (SDK_READY already
-    // fired). A second registration for the same event is ignored and returns false.
+    // fired). The manager holds one subscription per event: a second registration for the same event is
+    // ignored and returns false. The SDK keeps all the handlers itself and asks ReplaysToLateHandler for the
+    // later ones.
     bool RegisterHandler(SdkEvent event);
+    // Whether a handler registered now, after the first one, must be called right away: the event fired and
+    // is replayed to late subscribers (SDK_READY, SDK_READY_FROM_CACHE, and SDK_READY_TIMED_OUT while the SDK
+    // is not ready). SDK_UPDATE is never replayed.
+    bool ReplaysToLateHandler(SdkEvent event) const;
     void Unregister(SdkEvent event);
     // Records an internal event and returns the public events whose handlers must be called.
     std::vector<SdkEvent> NotifyInternalEvent(SdkInternalEvent internal);

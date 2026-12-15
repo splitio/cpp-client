@@ -461,7 +461,7 @@ void ConsumerRecorder::ClearUniqueKeysFilter() {
 
 Consumer::Consumer(RuntimeConfig config, std::shared_ptr<ConsumerBackend> backend,
                    std::optional<Millis> local_cache_ttl)
-    : config_(std::move(config)),
+    : config_(std::move(config).Normalized()),
       storage_(std::make_shared<ConsumerStorage>(backend, local_cache_ttl, config_.logger)),
       recorder_(std::make_shared<ConsumerRecorder>(backend, Metadata{SdkMetadata::FromConfig(config_)},
                                                    config_.impressions_mode, config_.logger)),
@@ -491,7 +491,10 @@ void Consumer::Start() {
 }
 
 void Consumer::stop() {
-    {
+    // The worker thread cannot join itself. A stop from there leaves `stopped_` alone, so that the next
+    // `stop`, from another thread, still takes over and joins.
+    const bool on_worker = std::this_thread::get_id() == worker_id_.load();
+    if (!on_worker) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_) return;
         stopped_ = true;
@@ -501,10 +504,12 @@ void Consumer::stop() {
         std::lock_guard<std::mutex> lock(mutex_);
     }
     flush_early_.notify_all();
+    if (on_worker) return;
     if (thread_.joinable()) thread_.join();
 }
 
 void Consumer::Run() {
+    worker_id_.store(std::this_thread::get_id());
     using Clock = std::chrono::steady_clock;
     Millis delay(1000);
     while (!health_->IsReady()) {

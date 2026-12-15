@@ -13,9 +13,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(SPLIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 set(SPLIT_SANITIZER "" CACHE STRING "Sanitizer for the build: address, undefined, thread, or empty")
-set(SPLIT_CONFORMANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rust-client/conformance"
-    CACHE PATH "The shared conformance suite (cases/ and vectors/)")
 option(SPLIT_REQUIRE_CONFORMANCE "Fail configuration when the conformance suite is missing" OFF)
+# SPLIT_CONFORMANCE_DIR, the location of the shared conformance suite, is declared and searched for in
+# cmake/conformance.cmake.
+set(SPLIT_DART_FIXTURES_DIR "" CACHE PATH
+    "The Dart SDK's shared evaluation fixtures (dart-client/packages/e2e/test/shared_data); empty skips them")
 # Tests run on the build host, so a cross build skips them unless asked.
 if(CMAKE_CROSSCOMPILING)
     set(_split_tests_default OFF)
@@ -23,6 +25,7 @@ else()
     set(_split_tests_default ON)
 endif()
 option(SPLIT_BUILD_TESTS "Build the unit tests and the conformance runner and register them with CTest" ${_split_tests_default})
+option(SPLIT_TEST_JUNIT_CASES "Have ctest's split_tests also write one JUnit <testcase> per test case to <build>/junit-cases.xml" OFF)
 option(SPLIT_CONFIGS "Build the Harness Configs and AI config client (include/split/configs.hpp; beta wire protocol)" ON)
 option(SPLIT_DEVICE_PROFILE "Lean build for devices: turns the Redis consumer (hiredis, OpenSSL) off" OFF)
 if(SPLIT_DEVICE_PROFILE)
@@ -95,6 +98,7 @@ add_library(split_sdk
     src/runtime/flavor.cpp
     src/runtime/fork.cpp
     src/runtime/http.cpp
+    src/runtime/key_registry.cpp
     src/runtime/localhost.cpp
     src/runtime/net.cpp
     src/runtime/pluggable.cpp
@@ -107,12 +111,18 @@ add_library(split_sdk
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
-    src/sdk/client.cpp
+    src/sdk/client_side.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
     src/sdk/inner.cpp
+    src/sdk/ready_timer.cpp
+    src/sdk/server_side.cpp
     src/sdk/split.cpp)
 add_library(split::sdk ALIAS split_sdk)
+# The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
+# "cpp_mt-<version>" from it (see include/split/version.hpp).
+set_source_files_properties(src/version.cpp PROPERTIES
+    COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 if(SPLIT_CONFIGS)
     target_sources(split_sdk PRIVATE src/core/configs.cpp src/runtime/configs.cpp src/sdk/configs.cpp)
@@ -149,12 +159,15 @@ split_configure_target(split_sdk)
 if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
-include(cmake/shared-isolation.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
     tests/main.cpp
+    tests/junit.cpp
+    tests/junit_test.cpp
     tests/version_test.cpp
+    tests/sdk_version_test.cpp
+    tests/shared_fixture_test.cpp
     tests/core_evaluator_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
@@ -174,13 +187,23 @@ add_executable(split_tests
     tests/runtime_device_push_test.cpp
     tests/runtime_outage_test.cpp
     tests/runtime_http_test.cpp
+    tests/client_side_api_test.cpp
+    tests/sdk_layer_test.cpp
+    tests/parity_consent_test.cpp
+    tests/parity_events_test.cpp
+    tests/parity_impressions_test.cpp
+    tests/parity_pii_test.cpp
+    tests/runtime_callback_test.cpp
+    tests/runtime_keys_test.cpp
     tests/runtime_push_test.cpp
+    tests/runtime_rates_test.cpp
     tests/runtime_flavor_test.cpp
     tests/runtime_recorder_test.cpp
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
     tests/sdk_test.cpp
+    tests/runtime_telemetry_cache_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)
@@ -188,6 +211,9 @@ if(SPLIT_CONFIGS)
     target_sources(split_tests PRIVATE tests/configs_test.cpp)
 endif()
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
+# version_test reads the project VERSION back out of this file to check the compiled-in one against it.
+set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS
+    "SPLIT_TEST_CMAKE_LISTS=\"${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt\";SPLIT_TEST_PROJECT_VERSION=\"${PROJECT_VERSION}\"")
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)
     target_link_libraries(split_tests PRIVATE ws2_32)
@@ -207,7 +233,7 @@ endif()  # SPLIT_BUILD_TESTS
 
 include(cmake/openfeature.cmake)
 if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
-    add_executable(split_openfeature_tests tests/main.cpp tests/openfeature_test.cpp tests/mock_server.cpp)
+    add_executable(split_openfeature_tests tests/main.cpp tests/junit.cpp tests/openfeature_test.cpp tests/mock_server.cpp)
     target_include_directories(split_openfeature_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(split_openfeature_tests PRIVATE split_openfeature Threads::Threads)
     if(WIN32)
@@ -218,6 +244,7 @@ endif()
 
 if(SPLIT_BUILD_TESTS)
 enable_testing()
+include(cmake/shared-isolation.cmake)
 add_test(NAME split_tests COMMAND split_tests)
 add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
     -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -230,15 +257,13 @@ if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
     add_test(NAME split_openfeature_tests COMMAND split_openfeature_tests)
     list(APPEND SPLIT_TESTS split_openfeature_tests)
 endif()
-if(IS_DIRECTORY "${SPLIT_CONFORMANCE_DIR}/cases")
-    add_test(NAME split_conformance COMMAND split_conformance "${SPLIT_CONFORMANCE_DIR}")
+include(cmake/conformance.cmake)
+split_find_conformance_suite()
+include(cmake/dart-fixtures.cmake)
+split_register_dart_fixtures()
+if(SPLIT_CONFORMANCE_FOUND)
+    add_test(NAME split_conformance COMMAND split_conformance "${SPLIT_CONFORMANCE_FOUND}")
     list(APPEND SPLIT_TESTS split_conformance)
-elseif(SPLIT_REQUIRE_CONFORMANCE)
-    message(FATAL_ERROR "Conformance suite not found at ${SPLIT_CONFORMANCE_DIR}. "
-                        "Set SPLIT_CONFORMANCE_DIR to rust-client/conformance.")
-else()
-    message(WARNING "Conformance suite not found at ${SPLIT_CONFORMANCE_DIR}; the conformance test is not registered. "
-                    "Set SPLIT_CONFORMANCE_DIR to rust-client/conformance.")
 endif()
 if(SPLIT_SANITIZER STREQUAL "address" OR SPLIT_SANITIZER STREQUAL "undefined")
     add_executable(split_ubsan_failure_probe tests/ubsan_failure_probe.cpp)
@@ -265,6 +290,11 @@ if(APPLE AND SPLIT_SANITIZER STREQUAL "address")
     set_target_properties(split_asan_dyld_shim PROPERTIES OUTPUT_NAME asan-dyld-shim)
     set_tests_properties(${SPLIT_TESTS} PROPERTIES ENVIRONMENT
         "ASAN_OPTIONS=detect_leaks=0;DYLD_INSERT_LIBRARIES=$<TARGET_FILE:split_asan_dyld_shim>")
+endif()
+# `split_tests` is one ctest entry holding every case. Its own runner can write a JUnit file with one entry per
+# case (`split_tests --junit=<path>`); this option does so under ctest, next to ctest's own --output-junit file.
+if(SPLIT_TEST_JUNIT_CASES)
+    set_property(TEST split_tests APPEND PROPERTY ENVIRONMENT "SPLIT_TEST_JUNIT=${CMAKE_CURRENT_BINARY_DIR}/junit-cases.xml")
 endif()
 endif()  # SPLIT_BUILD_TESTS
 

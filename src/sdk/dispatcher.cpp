@@ -13,16 +13,25 @@ namespace {
 struct Internal {
     core::SdkInternalEvent event;
     std::optional<EventMetadata> metadata;
+    // The scope that hears it; every scope when empty.
+    std::optional<std::string> scope;
 };
 struct Register {
+    std::string scope;
     SdkEvent event;
     EventHandler handler;
+};
+struct OpenScope {
+    std::string scope;
+};
+struct CloseScope {
+    std::string scope;
 };
 struct Impressions {
     std::vector<core::Impression> impressions;
     std::optional<Attributes> attributes;
 };
-using Control = std::variant<Internal, Register>;
+using Control = std::variant<Internal, Register, OpenScope, CloseScope>;
 
 core::SdkEvent ToCore(SdkEvent e) {
     switch (e) {
@@ -82,9 +91,19 @@ struct Dispatcher::State {
     bool done = false;
     std::condition_variable finished;
 
-    // Touched by the events thread only, except `has_listener`, which never changes.
-    core::EventsManager manager;
-    std::map<SdkEvent, EventHandler> handlers;
+    // One set of readiness state and handlers per scope; the scope "" always exists. A client-side SDK
+    // serving several keys has one scope per key. Touched by the events thread only, except
+    // `has_listener`, which never changes.
+    struct Scope {
+        core::EventsManager manager;
+        // Every handler of an event, in registration order.
+        std::map<SdkEvent, std::vector<EventHandler>> handlers;
+        // What kSdkReady and kSdkReadyFromCache carry for this scope, kept so a late handler's replay gets it too.
+        // The cache event falls back to the ready one: with no cache it fires together with, and before, kSdkReady.
+        std::optional<EventMetadata> ready_metadata;
+        std::optional<EventMetadata> cache_metadata;
+    };
+    std::map<std::string, Scope> scopes;
     ImpressionListener listener;
     bool has_listener = false;
     std::string instance_id;
@@ -104,26 +123,83 @@ struct Dispatcher::State {
         signal.notify_one();
     }
 
-    void DeliverEvent(SdkEvent event, const std::optional<EventMetadata>& metadata) {
-        auto it = handlers.find(event);
-        if (it == handlers.end() || !it->second) return;
-        const EventMetadata* meta = event == SdkEvent::kSdkUpdate && metadata ? &*metadata : nullptr;
+    // One handler; a throwing handler is logged and never stops the others.
+    void Invoke(const EventHandler& handler, SdkEvent event, const EventMetadata* metadata) {
         try {
-            it->second(event, meta);
+            handler(event, metadata);
         } catch (...) {
             logger.Error(std::string("Error running the ") + EventName(event) + " event handler");
         }
     }
 
+    // The metadata an event carries: the update's own, or what this scope recorded for the readiness events.
+    static const EventMetadata* MetadataFor(const Scope& scope, SdkEvent event,
+                                            const std::optional<EventMetadata>& update) {
+        switch (event) {
+            case SdkEvent::kSdkUpdate: return update ? &*update : nullptr;
+            case SdkEvent::kSdkReady: return scope.ready_metadata ? &*scope.ready_metadata : nullptr;
+            case SdkEvent::kSdkReadyFromCache:
+                if (scope.cache_metadata) return &*scope.cache_metadata;
+                return scope.ready_metadata ? &*scope.ready_metadata : nullptr;
+            case SdkEvent::kSdkReadyTimedOut: return nullptr;
+        }
+        return nullptr;
+    }
+
+    // Every handler of the event, in registration order. They only change on this thread, between messages.
+    void DeliverEvent(Scope& scope, SdkEvent event, const std::optional<EventMetadata>& update) {
+        const auto it = scope.handlers.find(event);
+        if (it == scope.handlers.end()) return;
+        const EventMetadata* metadata = MetadataFor(scope, event, update);
+        for (const auto& handler : it->second) Invoke(handler, event, metadata);
+    }
+
+    void Notify(Scope& scope, const Internal& internal) {
+        if (internal.metadata && internal.event == core::SdkInternalEvent::kSdkReady) {
+            scope.ready_metadata = internal.metadata;
+        } else if (internal.metadata && internal.event == core::SdkInternalEvent::kSdkReadyFromCache) {
+            scope.cache_metadata = internal.metadata;
+        }
+        for (auto e : scope.manager.NotifyInternalEvent(internal.event)) {
+            DeliverEvent(scope, FromCore(e), internal.metadata);
+        }
+    }
+
     void Handle(Control& message) {
         if (auto* internal = std::get_if<Internal>(&message)) {
-            for (auto e : manager.NotifyInternalEvent(internal->event)) DeliverEvent(FromCore(e), internal->metadata);
+            if (!internal->scope) {
+                for (auto& entry : scopes) Notify(entry.second, *internal);
+            } else if (auto it = scopes.find(*internal->scope); it != scopes.end()) {
+                Notify(it->second, *internal);
+            }
+            return;
+        }
+        if (auto* add = std::get_if<OpenScope>(&message)) {
+            scopes.try_emplace(add->scope);
+            return;
+        }
+        if (auto* remove = std::get_if<CloseScope>(&message)) {
+            // The handlers may hold SDK handles, so they are released here, on the events thread.
+            auto dropped = scopes.find(remove->scope);
+            if (dropped == scopes.end()) return;
+            Scope gone = std::move(dropped->second);
+            scopes.erase(dropped);
+            gone.manager.Destroy();
             return;
         }
         auto& reg = std::get<Register>(message);
-        if (handlers.count(reg.event)) return;
-        handlers.emplace(reg.event, std::move(reg.handler));
-        if (manager.RegisterHandler(ToCore(reg.event))) DeliverEvent(reg.event, std::nullopt);
+        const auto it = scopes.find(reg.scope);
+        if (it == scopes.end()) return;
+        Scope& scope = it->second;
+        auto& handlers = scope.handlers[reg.event];
+        const bool first = handlers.empty();
+        handlers.push_back(std::move(reg.handler));
+        // The manager holds one subscription per event; a later handler asks it whether the event is replayed.
+        const core::SdkEvent core_event = ToCore(reg.event);
+        const bool replay =
+            first ? scope.manager.RegisterHandler(core_event) : scope.manager.ReplaysToLateHandler(core_event);
+        // Only the new handler hears the replay: the earlier ones were called when the event happened.
+        if (replay) Invoke(handlers.back(), reg.event, MetadataFor(scope, reg.event, std::nullopt));
     }
 
     void Handle(Impressions& message) {
@@ -160,11 +236,11 @@ struct Dispatcher::State {
             if (impression_message) Handle(*impression_message);
         }
         // Destroy clears the events state and drops the callbacks, which may hold SDK handles.
-        manager.Destroy();
         {
-            auto dropped_handlers = std::move(handlers);
+            auto dropped_scopes = std::move(scopes);
             auto dropped_listener = std::move(listener);
-            handlers.clear();
+            for (auto& entry : dropped_scopes) entry.second.manager.Destroy();
+            scopes.clear();
             listener = nullptr;
         }
         {
@@ -178,6 +254,7 @@ struct Dispatcher::State {
 Dispatcher::Dispatcher(ImpressionListener listener, std::string instance_id, std::string sdk_version,
                        std::size_t capacity, runtime::Logger logger)
     : state_(std::make_shared<State>(capacity)) {
+    state_->scopes.try_emplace("");
     state_->has_listener = static_cast<bool>(listener);
     state_->listener = std::move(listener);
     state_->instance_id = std::move(instance_id);
@@ -198,44 +275,75 @@ runtime::EventSink Dispatcher::Sink() const {
         switch (event) {
             case runtime::InternalEvent::kFlagsUpdated:
                 state->PushControl(Internal{core::SdkInternalEvent::kFlagsUpdated,
-                                            EventMetadata{EventMetadata::Type::kFlagUpdate, names}});
+                                            EventMetadata{EventMetadata::Type::kFlagUpdate, names}, std::nullopt});
                 break;
             case runtime::InternalEvent::kRuleBasedSegmentsUpdated:
                 state->PushControl(Internal{core::SdkInternalEvent::kRuleBasedSegmentsUpdated,
-                                            EventMetadata{EventMetadata::Type::kSegmentsUpdate, {}}});
+                                            EventMetadata{EventMetadata::Type::kSegmentsUpdate, {}}, std::nullopt});
                 break;
             case runtime::InternalEvent::kSegmentsUpdated:
                 state->PushControl(Internal{core::SdkInternalEvent::kSegmentsUpdated,
-                                            EventMetadata{EventMetadata::Type::kSegmentsUpdate, names}});
+                                            EventMetadata{EventMetadata::Type::kSegmentsUpdate, {}}, std::nullopt});
                 break;
         }
     };
 }
 
-std::function<void()> Dispatcher::ReadyNotifier() const {
+std::function<void(const std::string&, const runtime::NameSet&)> Dispatcher::KeySink() const {
     std::weak_ptr<State> weak = state_;
-    return [weak] {
-        if (auto state = weak.lock()) state->PushControl(Internal{core::SdkInternalEvent::kSdkReady, std::nullopt});
-    };
-}
-
-std::function<void()> Dispatcher::ReadyFromCacheNotifier() const {
-    std::weak_ptr<State> weak = state_;
-    return [weak] {
+    return [weak](const std::string& key, const runtime::NameSet&) {
         if (auto state = weak.lock()) {
-            state->PushControl(Internal{core::SdkInternalEvent::kSdkReadyFromCache, std::nullopt});
+            // The SDK events spec: a membership change names no flags.
+            state->PushControl(Internal{core::SdkInternalEvent::kSegmentsUpdated,
+                                        EventMetadata{EventMetadata::Type::kSegmentsUpdate, {}}, key});
         }
     };
 }
 
-void Dispatcher::Notify(core::SdkInternalEvent event) { state_->PushControl(Internal{event, std::nullopt}); }
+std::function<void()> Dispatcher::ReadyNotifier(std::function<EventMetadata()> metadata) const {
+    std::weak_ptr<State> weak = state_;
+    return [weak, metadata = std::move(metadata)] {
+        if (auto state = weak.lock()) {
+            state->PushControl(Internal{core::SdkInternalEvent::kSdkReady, metadata(), std::nullopt});
+        }
+    };
+}
+
+std::function<void()> Dispatcher::ReadyFromCacheNotifier(std::function<EventMetadata()> metadata) const {
+    std::weak_ptr<State> weak = state_;
+    return [weak, metadata = std::move(metadata)] {
+        if (auto state = weak.lock()) {
+            state->PushControl(Internal{core::SdkInternalEvent::kSdkReadyFromCache, metadata(), std::nullopt});
+        }
+    };
+}
+
+void Dispatcher::Notify(core::SdkInternalEvent event) {
+    state_->PushControl(Internal{event, std::nullopt, std::nullopt});
+}
+
+void Dispatcher::Notify(core::SdkInternalEvent event, const std::string& scope) {
+    state_->PushControl(Internal{event, std::nullopt, scope});
+}
+
+void Dispatcher::Notify(core::SdkInternalEvent event, const std::string& scope, EventMetadata metadata) {
+    state_->PushControl(Internal{event, std::move(metadata), scope});
+}
+
+void Dispatcher::AddScope(const std::string& scope) { state_->PushControl(OpenScope{scope}); }
+
+void Dispatcher::RemoveScope(const std::string& scope) { state_->PushControl(CloseScope{scope}); }
 
 void Dispatcher::RegisterHandler(SdkEvent event, EventHandler handler) {
+    RegisterHandler("", event, std::move(handler));
+}
+
+void Dispatcher::RegisterHandler(const std::string& scope, SdkEvent event, EventHandler handler) {
     if (!handler) {
         state_->logger.Warning(std::string("on: the ") + EventName(event) + " event handler is empty; ignoring it");
         return;
     }
-    state_->PushControl(Register{event, std::move(handler)});
+    state_->PushControl(Register{scope, event, std::move(handler)});
 }
 
 void Dispatcher::impressions(std::vector<core::Impression> impressions, const Attributes* attributes) {

@@ -1,5 +1,6 @@
 // Evaluates flags from a local file with the SDK key "localhost". Nothing is sent over the network.
 #include <split/split.hpp>
+#include "split/server_side.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -10,7 +11,7 @@ int main(int argc, char** argv) {
     config.split_file = argc > 1 ? argv[1] : SPLIT_SAMPLE_FLAGS;
 
     try {
-        split::SplitFactory factory("localhost", config);
+        split::server_side::SplitFactory factory("localhost", config);
         factory.BlockUntilReady(std::chrono::seconds(5));
         split::SplitClient client = factory.client();
 

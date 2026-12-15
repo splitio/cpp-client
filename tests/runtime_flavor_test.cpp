@@ -94,9 +94,9 @@ SPLIT_TEST(flavor_recording_limits_are_bounded_for_devices_only) {
 
 SPLIT_TEST(flavor_creates_storage_for_its_product) {
     const auto server = MakeServerSideFlavor()->MakeStorage({});
-    CHECK(!server->snapshot()->device_key());
+    CHECK(!server->snapshot()->client_side());
     const auto client = MakeClientSideFlavor("device-1")->MakeStorage({});
-    CHECK(client->snapshot()->device_key() == std::optional<std::string>("device-1"));
+    CHECK(client->snapshot()->client_side());
 }
 
 SPLIT_TEST(flavor_server_unique_keys_go_to_the_server_endpoint_grouped_by_feature) {

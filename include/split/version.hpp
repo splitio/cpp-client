@@ -3,9 +3,18 @@
 
 namespace split {
 
-// Reported with telemetry once the SDK talks to Harness. Kept here so the
-// scaffold has a real symbol to compile and link before any behaviour lands.
+// The SDK release number, "<major>.<minor>.<patch>". It comes from the CMake project VERSION, which
+// is the only place it is written down.
 const char* Version() noexcept;
+
+// What each flavor reports as its SDK version: in the `SplitSDKVersion` header, in telemetry, in
+// Redis metadata and to impression listeners. The form is "<language>_<flavor>-<version>", like the
+// Dart SDK's `dart_st-x.y.z` and `dart_mt-x.y.z`.
+//
+// Client-side flavor: "cpp_st-<version>".
+const char* ClientSideSdkVersion() noexcept;
+// Server-side flavor (and the Redis consumer and localhost modes): "cpp_mt-<version>".
+const char* ServerSideSdkVersion() noexcept;
 
 }  // namespace split
 

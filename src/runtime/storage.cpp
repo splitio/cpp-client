@@ -101,26 +101,27 @@ const core::RuleBasedSegment* Snapshot::rule_based_segment(std::string_view name
     return it == rule_based_segments_.end() ? nullptr : it->second.get();
 }
 
-const MembershipState& Snapshot::memberships() const {
+const MembershipState& Snapshot::memberships(const std::string& key) const {
     static const MembershipState empty;
-    return memberships_ ? *memberships_ : empty;
+    const auto it = memberships_.find(key);
+    return it == memberships_.end() ? empty : *it->second;
 }
 
 bool Snapshot::SegmentContains(std::string_view segment, std::string_view key) const {
-    if (device_key_) {
-        if (key != *device_key_)
-            throw std::runtime_error("segment membership requested for a key other than the device key");
-        return memberships().segments.count(std::string(segment)) > 0;
+    if (client_side_) {
+        const auto it = memberships_.find(std::string(key));
+        if (it == memberships_.end()) throw std::runtime_error("segment membership requested for a key not served");
+        return it->second->segments.count(std::string(segment)) > 0;
     }
     const auto it = segments_.find(std::string(segment));
     return it != segments_.end() && it->second->keys.count(std::string(key)) > 0;
 }
 
 bool Snapshot::LargeSegmentContains(std::string_view segment, std::string_view key) const {
-    if (!device_key_) throw std::runtime_error("large segments are not supported in server-side mode");
-    if (key != *device_key_)
-        throw std::runtime_error("large segment membership requested for a key other than the device key");
-    return memberships().large_segments.count(std::string(segment)) > 0;
+    if (!client_side_) throw std::runtime_error("large segments are not supported in server-side mode");
+    const auto it = memberships_.find(std::string(key));
+    if (it == memberships_.end()) throw std::runtime_error("large segment membership requested for a key not served");
+    return it->second->large_segments.count(std::string(segment)) > 0;
 }
 
 std::vector<std::string> Snapshot::FlagNamesBySets(const std::vector<std::string>& flag_sets) const {
@@ -160,10 +161,9 @@ bool Snapshot::RemoveFlag(const std::string& name) {
     return true;
 }
 
-InMemoryStorage::InMemoryStorage(FlagSetsFilter filter, std::optional<std::string> device_key)
-    : filter_(std::move(filter)) {
+InMemoryStorage::InMemoryStorage(FlagSetsFilter filter, bool client_side) : filter_(std::move(filter)) {
     auto initial = std::make_shared<Snapshot>();
-    initial->device_key_ = std::move(device_key);
+    initial->client_side_ = client_side;
     current_ = std::move(initial);
 }
 
@@ -304,13 +304,14 @@ bool InMemoryStorage::KillLocally(const std::string& name, const std::string& de
     });
 }
 
-NameSet InMemoryStorage::ReplaceMemberships(MembershipState next) {
+NameSet InMemoryStorage::ReplaceMemberships(const std::string& key, MembershipState next) {
     return Modify([&](Snapshot& s) {
-        if (!s.device_key_) throw std::logic_error("memberships are only stored in client-side mode");
-        const MembershipState& old = s.memberships();
+        if (!s.client_side_) throw std::logic_error("memberships are only stored in client-side mode");
+        const auto stored = s.memberships_.find(key);
+        const MembershipState& old = s.memberships(key);
         const auto& old_cn = old.large_segments_change_number;
         const auto& new_cn = next.large_segments_change_number;
-        if (s.memberships_ && old_cn && (!new_cn || *new_cn < *old_cn)) {
+        if (stored != s.memberships_.end() && old_cn && (!new_cn || *new_cn < *old_cn)) {
             next.large_segments = old.large_segments;
             next.large_segments_change_number = old_cn;
         }
@@ -319,9 +320,13 @@ NameSet InMemoryStorage::ReplaceMemberships(MembershipState next) {
                                       next.segments.end(), std::inserter(changed, changed.end()));
         std::set_symmetric_difference(old.large_segments.begin(), old.large_segments.end(), next.large_segments.begin(),
                                       next.large_segments.end(), std::inserter(changed, changed.end()));
-        s.memberships_ = std::make_shared<const MembershipState>(std::move(next));
+        s.memberships_[key] = std::make_shared<const MembershipState>(std::move(next));
         return changed;
     });
+}
+
+bool InMemoryStorage::RemoveMemberships(const std::string& key) {
+    return Modify([&](Snapshot& s) { return s.memberships_.erase(key) > 0; });
 }
 
 }  // namespace split::runtime

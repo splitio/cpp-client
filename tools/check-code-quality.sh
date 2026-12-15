@@ -38,18 +38,38 @@ check_absent "src/runtime must not depend on sdk or openfeature" \
     '#include "(sdk|openfeature)/' src/runtime
 
 # --- 2. Function size and complexity -----------------------------------------------------------
+LIZARD_REQUESTED="${LIZARD:-}"
 LIZARD="${LIZARD:-lizard}"
 if ! command -v "$LIZARD" >/dev/null 2>&1; then
-    echo "lizard not found (pip install lizard, or set LIZARD)." >&2
-    # A check that silently does not run is worse than none: fail in CI.
-    if [ -n "${CI:-}" ]; then exit 2; fi
+    echo "lizard not found: '$LIZARD' (pip install lizard, or set LIZARD)." >&2
+    # A check that silently does not run is worse than none: fail in CI, and when LIZARD was set on
+    # purpose to a path that does not work.
+    if [ -n "${CI:-}" ] || [ -n "$LIZARD_REQUESTED" ]; then exit 2; fi
     echo "skipping the function size check." >&2
     exit "$status"
 fi
 
+# `-i` keeps lizard's exit status at 0 however many warnings it prints, so a non-zero status means lizard
+# itself failed (bad arguments, crash, unreadable sources) and must not be read as "no violations".
+lizard_err=$(mktemp)
+trap 'rm -f "$lizard_err"' EXIT
+if ! lizard_out=$("$LIZARD" src include -l cpp -x '*/unicode_tables.cpp' -w -i 1000000 -L "$MAX_NLOC" -C "$MAX_CCN" \
+    2>"$lizard_err"); then
+    echo "code quality check failed: '$LIZARD' exited with an error, so the function size check did not run." >&2
+    sed 's/^/    /' "$lizard_err" >&2
+    exit 2
+fi
+
 # One line per offending function, without line numbers so that the baseline survives edits.
-current=$("$LIZARD" src include -l cpp -x '*/unicode_tables.cpp' -w -L "$MAX_NLOC" -C "$MAX_CCN" 2>/dev/null |
-    sed -E 's/^([^:]+):[0-9]+: warning: ([^ ]+) has .*/\1 \2/' | sort -u || true)
+current=$(printf '%s\n' "$lizard_out" |
+    sed -E -n 's/^([^:]+):[0-9]+: warning: ([^ ]+) has .*/\1 \2/p' | sort -u)
+
+# A baseline that lists functions while lizard reported none means lizard did not analyse the sources.
+if [ "${1:-}" != "--update" ] && [ -z "$current" ] && [ -n "$(sed '/^$/d' "$BASELINE")" ]; then
+    echo "code quality check failed: '$LIZARD' reported no functions above the limits, but $BASELINE lists some." >&2
+    echo "    lizard probably did not analyse src/ and include/; refusing to pass." >&2
+    exit 2
+fi
 
 if [ "${1:-}" = "--update" ]; then
     printf '%s\n' "$current" | sed '/^$/d' >"$BASELINE"

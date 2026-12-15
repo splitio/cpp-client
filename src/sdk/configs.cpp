@@ -20,6 +20,13 @@ constexpr const char* kEmptyObject = "{}";
 constexpr const char* kDestroyedMessage = "Client has already been destroyed - no calls possible";
 constexpr std::chrono::milliseconds kMinInterval{1000};
 
+// A non-positive period means "not set" and falls back to the default (as RuntimeConfig::NormalizeRates
+// does); a positive one below the minimum is raised to it.
+std::chrono::milliseconds Interval(std::chrono::milliseconds requested, std::chrono::milliseconds fallback) {
+    if (requested <= std::chrono::milliseconds(0)) return fallback;
+    return std::max(requested, kMinInterval);
+}
+
 core::Input KeyInput(const Key& key) {
     if (!key.bucketing_key) return core::Input::string(key.matching_key);
     return core::Input::key(core::Input::string(key.matching_key), core::Input::string(*key.bucketing_key));
@@ -118,8 +125,9 @@ public:
             runtime::ConfigsRuntimeOptions ro;
             ro.configs_url = options.configs_url;
             ro.events_url = options.events_url;
-            ro.poll_interval = std::max(options.polling_interval, kMinInterval);
-            ro.impressions_interval = std::max(options.impressions_push_interval, kMinInterval);
+            ro.poll_interval = Interval(options.polling_interval, ConfigsOptions{}.polling_interval);
+            ro.impressions_interval =
+                Interval(options.impressions_push_interval, ConfigsOptions{}.impressions_push_interval);
             ro.impressions_queue_size = std::max<std::size_t>(options.impressions_queue_size, 1);
             ro.flush_timeout = options.flush_timeout;
             runtime_ = std::make_unique<runtime::ConfigsRuntime>(MakeRuntimeConfig(sdk_key, options, logger_), ro);

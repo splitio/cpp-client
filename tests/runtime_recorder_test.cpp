@@ -118,6 +118,15 @@ SPLIT_TEST(senders_impressions_grouped_by_sorted_feature) {
                                Json{{"f", "b"}, {"i", Json::array({row("k1"), row("k3")})}}}));
 }
 
+SPLIT_TEST(senders_impression_without_a_change_number_leaves_out_c) {
+    Impression imp = Imp("f", "k1", nullptr);
+    imp.change_number.reset();
+    const Json bulk = ImpressionsBulk({imp});
+    const Json& row = bulk[0]["i"][0];
+    CHECK(!row.contains("c"));
+    CHECK_EQ(row["k"].get<std::string>(), std::string("k1"));
+}
+
 SPLIT_TEST(senders_counters_and_events_format) {
     CHECK(CountersBulk({{"f", 3'600'000, 2}}) == Json::parse(R"({"pf":[{"f":"f","m":3600000,"rc":2}]})"));
     Event e = MakeEvent(1024);

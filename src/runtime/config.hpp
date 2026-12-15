@@ -102,6 +102,17 @@ struct CacheConfig {
     std::string prefix;
 };
 
+// Replaces a period that is not positive with `fallback`, logging a warning that names it. A zero or
+// negative period would otherwise spin a polling loop.
+void UsePositiveRate(Millis& rate, Millis fallback, const char* name, const Logger& logger);
+
+// Defaults of the periods the SDK repeats (the flag and segment poll default belongs to the flavor).
+inline constexpr Millis kDefaultEventsPushRate{10'000};
+inline constexpr Millis kDefaultMetricsRefreshRate{3'600'000};
+inline constexpr Millis kDefaultImpressionsCountRefreshRate{30 * 60'000};
+inline constexpr Millis kDefaultUniqueKeysRefreshRate{15 * 60'000};
+inline constexpr Millis kDefaultUniqueKeysClearRate{24 * 3'600'000};
+
 struct RuntimeConfig {
     explicit RuntimeConfig(std::string key);
 
@@ -134,16 +145,16 @@ struct RuntimeConfig {
     Millis impressions_refresh_rate{300'000};
     std::size_t impressions_bulk_size = 5000;
     std::size_t impressions_queue_size = 10000;
-    Millis events_push_rate{10'000};
+    Millis events_push_rate = kDefaultEventsPushRate;
     // Non-zero and shorter than the push rate: when the first events push happens.
     Millis events_first_push_window{0};
     std::size_t events_bulk_size = 5000;
     std::size_t events_queue_size = 10000;
     // Usage statistics (`metricsRefreshRate`).
-    Millis metrics_refresh_rate{3'600'000};
-    Millis impressions_count_refresh_rate{30 * 60'000};
-    Millis unique_keys_refresh_rate{15 * 60'000};
-    Millis unique_keys_clear_rate{24 * 3'600'000};
+    Millis metrics_refresh_rate = kDefaultMetricsRefreshRate;
+    Millis impressions_count_refresh_rate = kDefaultImpressionsCountRefreshRate;
+    Millis unique_keys_refresh_rate = kDefaultUniqueKeysRefreshRate;
+    Millis unique_keys_clear_rate = kDefaultUniqueKeysClearRate;
     // How long stopping the runtime may spend flushing queued data.
     Millis flush_timeout{5000};
     TelemetryInit telemetry_init;
@@ -159,8 +170,23 @@ struct RuntimeConfig {
     std::optional<CacheConfig> cache;
 
     // `_sanitize_impressions_mode`: Debug defaults to 60 s with a 1 s minimum, the other modes
-    // default to 300 s with a 60 s minimum.
+    // default to 300 s with a 60 s minimum. A requested period that is not positive picks the default.
+    // This overload is the server-side behaviour; the flavor overload applies the minimum only when
+    // the flavor does (the client-side SDK keeps any positive period, like Dart).
     static Millis SanitizeImpressionsRefreshRate(core::ImpressionsMode mode, std::optional<Millis> requested);
+    static Millis SanitizeImpressionsRefreshRate(core::ImpressionsMode mode, std::optional<Millis> requested,
+                                                 const Flavor& flavor);
+
+    // Replaces every polling and recording period that is not positive with its default, logging a
+    // warning for each (Dart: a rate <= 0 falls back to the default). The flag and segment polls pick
+    // the flavor's default. Positive values are kept as they are. The runtime does this on creation, so
+    // a zero never turns into a busy loop.
+    void NormalizeRates();
+    // This configuration with `NormalizeRates` applied, for member initializers.
+    RuntimeConfig Normalized() && {
+        NormalizeRates();
+        return std::move(*this);
+    }
 };
 
 // Masks an SDK key for logs, keeping only its last 4 characters.

@@ -4,7 +4,7 @@
 // OpenFeature provider for the Harness FME (Split) SDK. Link split::openfeature (build with
 // -DSPLIT_OPENFEATURE=ON).
 //
-//     split::ServerSideFactory factory("YOUR_SDK_KEY");
+//     auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
 //     auto& api = openfeature::OpenFeatureAPI::GetInstance();
 //     api.SetProviderAndWait(std::make_shared<split::SplitProvider>(factory));
 //     auto ctx = openfeature::EvaluationContext::Builder().WithTargetingKey("user-1").build();
@@ -13,7 +13,7 @@
 // Follows the Split providers for Go and Java:
 // - The targeting key is the Split key; every other attribute is passed to the evaluation.
 //   A missing or empty targeting key returns the default with TARGETING_KEY_MISSING.
-// - With a ClientSideFactory the provider is bound to the factory's single target:
+// - With a client_side::SplitFactory the provider is bound to the factory's single target:
 //   a missing or empty targeting key evaluates that target, and any other targeting key
 //   returns the default with INVALID_CONTEXT without evaluating or recording an impression.
 //   Changing the target means a new factory and provider.

@@ -1,5 +1,6 @@
 // The same local flags through the OpenFeature C++ API and the Split provider.
 #include <split/openfeature.hpp>
+#include "split/server_side.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -11,7 +12,7 @@
 int main(int argc, char** argv) {
     split::Config config;
     config.split_file = argc > 1 ? argv[1] : SPLIT_SAMPLE_FLAGS;
-    split::SplitFactory factory("localhost", config);
+    split::server_side::SplitFactory factory("localhost", config);
 
     auto& api = openfeature::OpenFeatureAPI::GetInstance();
     api.SetProviderAndWait(std::make_shared<split::SplitProvider>(factory, std::chrono::seconds(5)));

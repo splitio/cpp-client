@@ -97,7 +97,10 @@ struct SplitView {
 // Whether impressions and events may be sent to Harness. Granted (the default) sends them.
 // Declined records nothing and discards what is queued. Unknown records them in the bounded
 // queues and sends nothing until consent becomes Granted (or discards them on Declined). The
-// impression listener is not affected. Telemetry that holds no user data is still sent.
+// impression listener hears every impression while Granted or Unknown; while Declined it hears none.
+// The status can go from Unknown to Granted or Declined, and between those two, but never back
+// to Unknown: SetUserConsent(kUnknown) on a Granted or Declined factory logs a warning and keeps the
+// status. Config::user_consent may start at Unknown. Telemetry that holds no user data is still sent.
 enum class UserConsent { kGranted, kDeclined, kUnknown };
 
 // Public SDK events.
@@ -108,14 +111,34 @@ enum class UserConsent { kGranted, kDeclined, kUnknown };
 // up to date with Harness; kSdkReadyTimedOut still lets the SDK become ready later.
 enum class SdkEvent { kSdkReady, kSdkReadyTimedOut, kSdkUpdate, kSdkReadyFromCache };
 
-// Passed to kSdkUpdate handlers: what changed.
+// Passed to the kSdkUpdate, kSdkReady and kSdkReadyFromCache handlers.
+//
+// kSdkUpdate: `type` says what changed and `names` lists the changed flags. A flag (or flag and
+// rule-based segment) change is kFlagUpdate with the flag names. A membership, segment or
+// rule-based-segment-only change is kSegmentsUpdate with EMPTY `names`: names are flag names only, and
+// the SDK cannot tell which flags a segment change touches.
+//
+// kSdkReady and kSdkReadyFromCache (SDK events spec, "Event metadata keys"): `initial_cache_load` and
+// `last_update_timestamp` describe the data this run started from, and are the same for both events of
+// one key. With a usable persisted cache (Config::device_cache) for that key, `initial_cache_load` is
+// false and `last_update_timestamp` is when the cache was last written, in milliseconds since the epoch.
+// Without one (a first run, an expired, cleared or foreign cache, or no cache configured)
+// `initial_cache_load` is true, `last_update_timestamp` is empty, and kSdkReadyFromCache fires together
+// with kSdkReady. Only the first key of a client-side factory is cached; the other keys always report
+// true and empty. Localhost and consumer (Redis, storage wrapper) modes report false and empty: their
+// definitions do not come from Harness through this process. `type` and `names` mean nothing for these
+// two events.
 struct EventMetadata {
     enum class Type { kFlagUpdate, kSegmentsUpdate };
     Type type = Type::kFlagUpdate;
     std::set<std::string> names;
+    bool initial_cache_load = false;
+    // Initializers keep `EventMetadata{type, names}` warning-free for existing callers.
+    std::optional<std::int64_t> last_update_timestamp = std::nullopt;
 };
 
-// Called on the SDK events thread. `metadata` is set for kSdkUpdate only.
+// Called on the SDK events thread. `metadata` is set for kSdkUpdate, kSdkReady and kSdkReadyFromCache,
+// and null for kSdkReadyTimedOut.
 using EventHandler = std::function<void(SdkEvent event, const EventMetadata* metadata)>;
 
 // One recorded evaluation: which key got which treatment for which flag, and why.
@@ -138,7 +161,7 @@ struct ImpressionData {
     std::optional<Attributes> attributes;
     // Machine name, or "NA" when IP addresses are disabled.
     std::string instance_id;
-    // "cpp-<version>".
+    // "cpp_mt-<version>" (server-side) or "cpp_st-<version>" (client-side).
     std::string sdk_language_version;
 };
 
@@ -188,9 +211,12 @@ private:
 // made. Exactly one of `value` and `error` is set. A host built without exceptions uses these
 // instead of the throwing constructors.
 //
-//     auto created = split::ServerSideFactory::TryCreate("YOUR_SDK_KEY");
+//     auto created = split::server_side::SplitFactory::TryCreate("YOUR_SDK_KEY");
 //     if (!created) { Log(created.error->what()); return; }
-//     split::ServerSideFactory& factory = *created.value;
+//     split::server_side::SplitFactory& factory = *created.value;
+//
+// `Create` is the variant that never throws and never returns an error: it logs it and returns a
+// factory that does nothing.
 template <typename T>
 struct CreateResult {
     std::optional<T> value;

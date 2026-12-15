@@ -3,12 +3,14 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -20,12 +22,14 @@
 #include "core/validation.hpp"
 #include "runtime/config.hpp"
 #include "runtime/consumer.hpp"
+#include "runtime/flavor.hpp"
 #include "runtime/fork.hpp"
 #include "runtime/localhost.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/telemetry.hpp"
 #include "sdk/dispatcher.hpp"
 #include "sdk/evaluation_mode.hpp"
+#include "sdk/ready_timer.hpp"
 #include "split/config.hpp"
 #include "split/types.hpp"
 
@@ -64,9 +68,15 @@ std::string HomeDirectory();
 class Inner {
 public:
     // Validates, builds and starts the SDK. Throws SdkError. `device_key` is the one identity of a
-    // client-side factory; nullopt builds the server-side SDK.
+    // client-side factory (with its `bucketing_key`, which is validated like the matching key); nullopt builds
+    // the server-side SDK.
     static std::shared_ptr<Inner> Create(const std::string& sdk_key, const Config& config,
-                                         const std::optional<std::string>& device_key);
+                                         const std::optional<std::string>& device_key,
+                                         const std::optional<std::string>& bucketing_key = std::nullopt);
+    // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
+    // returns control, false or nothing, and nothing is recorded or sent. Reports itself destroyed.
+    static std::shared_ptr<Inner> CreateNoOp(const Config& config);
+    static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger);
     ~Inner();
     Inner(const Inner&) = delete;
     Inner& operator=(const Inner&) = delete;
@@ -74,17 +84,50 @@ public:
     bool IsDestroyed() const { return destroyed_.load(); }
     // Client-side mode's matching key; nullopt otherwise.
     const std::optional<std::string>& device_key() const noexcept { return device_key_; }
+    // The factory started as a no-op; see CreateNoOp.
+    bool IsNoOp() const noexcept { return noop_; }
+    // For a client-side factory this is the readiness of its first key.
     bool IsReady() const;
     core::SdkState state() const;
     Status status() const;
+    // Throws SdkError(kTimeout), after recording the timeout and firing kSdkReadyTimedOut.
     void BlockUntilReady(std::chrono::milliseconds timeout);
+    // The same, for the scope of `key` (client-side) or the factory, without throwing: false on timeout, on a
+    // destroyed factory and for a key that is not served.
+    bool WaitReady(const std::string& key, std::chrono::milliseconds timeout);
+
+    // Client-side factories serve several matching keys. The key the factory was created with is always served.
+    // AddKey validates `key`, starts fetching its memberships in the background and returns true when it is
+    // served afterwards; false (with the reason logged) for an invalid key, a full registry, a destroyed
+    // factory and a flavor that serves every key anyway.
+    // `bucketing_key` is validated with the matching key; an empty or over-long one makes the key invalid.
+    bool AddKey(const std::string& key, const std::optional<std::string>& bucketing_key = std::nullopt);
+    // The one NoOp factory shared by every client handed out for an invalid key; created on first use.
+    std::shared_ptr<Inner> SharedNoOp();
+    // Stops serving a key and drops its events and memberships. False for the first key and for a key not served.
+    bool RemoveKey(const std::string& key);
+    // Client destroy for a key other than the first: sends the queued data of the factory (impressions and
+    // events share one recorder, so the key's are in it), then stops serving the key. False when nothing was
+    // unregistered (first key, key not served).
+    bool DestroyKey(const std::string& key);
+    // Whether evaluations and events for `key` are accepted; server-side factories serve every key.
+    bool ServesKey(const std::string& key) const;
+    // Flags are ready and the memberships of `key` are loaded (server-side: the factory is ready).
+    bool KeyReady(const std::string& key) const;
+    // Registers a handler for the events of one key's scope (the factory's, outside client-side mode).
+    void On(const std::string& key, SdkEvent event, EventHandler handler);
+    // Idempotent. A second call, from another thread, returns only once the first has finished, so the final
+    // flush is done. A call from the events thread, or re-entered from the thread that is destroying, returns
+    // at once: it could never be served.
     void Destroy();
     // Sends queued data now (standalone and device modes); see SplitClient::flush.
     bool Flush(std::chrono::milliseconds timeout);
+    std::chrono::milliseconds flush_timeout() const noexcept { return flush_timeout_; }
     void SetUserConsent(UserConsent consent);
     UserConsent user_consent() const;
 
-    // Evaluation and tracking, ported from `client.rs`.
+    // Evaluation and tracking, ported from `client.rs`. In client-side mode each key is ready on its own: a key
+    // whose memberships are not loaded yet gets control and a "not ready" impression.
     core::EvaluationResult Treatment(core::Method method, const Key& key, const std::string& flag,
                                      const Attributes* attributes, const EvaluationOptions* options);
     core::Treatments treatments(core::Method method, const Key& key, const std::vector<std::string>& targets,
@@ -128,9 +171,34 @@ private:
     void AbandonBackends() noexcept;
 
     template <typename R, typename Run, typename Fallback>
-    R Evaluate(core::Method method, const Attributes* attributes, Fallback fallback, Run run);
-    // Client-side mode: false, with an error logged, for any matching key but the device key.
+    R Evaluate(core::Method method, const std::string& key, const Attributes* attributes, Fallback fallback, Run run);
+    // Client-side mode: false, with an error logged, for any matching key the factory does not serve.
     bool AcceptsKey(const std::string& matching_key, const char* op) const;
+    // The waits behind WaitReady: until the memberships of another key are loaded, and until the backend of
+    // the factory (or of its first key) is ready.
+    bool WaitForKey(const std::string& key, std::chrono::milliseconds timeout);
+    bool WaitForBackend(std::chrono::milliseconds timeout);
+    // The state evaluations of `key` see: readiness is per key in client-side mode.
+    core::SdkState StateFor(const std::string& key) const;
+    // Client-side readiness, called from sync threads.
+    // What kSdkReady and kSdkReadyFromCache carry for `key`'s scope (see EventMetadata).
+    EventMetadata ReadyMetadata(const std::string& key) const;
+    void OnFlagsReady();
+    void OnMembershipsLoaded(const std::string& key);
+    // The events scope of a key: the key in client-side mode, "" otherwise.
+    std::string ScopeOf(const std::string& key) const;
+    // The ready timeout (Config::ready_timeout): starts the timer thread and arms the factory's own scope with
+    // the deadline `created + timeout`; ArmReadyTimer arms another scope (see Config::ready_timeout).
+    void StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created);
+    void ArmReadyTimer(const std::string& scope);
+    // On the timer thread: fires kSdkReadyTimedOut for `scope` unless it is ready or the factory is destroyed.
+    void OnReadyTimeout(const std::string& scope);
+    // Whether `scope` reached SDK_READY (not just a cache hit).
+    bool ScopeReady(const std::string& scope) const;
+    // Flag-set calls evaluate nothing before the key is ready; logs, and says whether this is that case.
+    bool FlagSetsNotReady(core::Method method, const std::string& key);
+    // Blocks a second Destroy until the first one is done; see Destroy.
+    void WaitDestroyed();
 
     std::string sdk_key_;
     // Client-side mode's only matching key; fixed for the factory's lifetime.
@@ -141,13 +209,34 @@ private:
     core::ClientOptions options_;
     std::chrono::milliseconds flush_timeout_{5000};
     std::atomic<bool> destroyed_{false};
+    // Destroy hand-over: `destroy_done_` once the first Destroy has finished; `destroyer_` is its thread.
+    std::mutex destroy_mutex_;
+    std::condition_variable destroy_cv_;
+    bool destroy_done_ = false;
+    std::thread::id destroyer_;
+    std::mutex noop_mutex_;
+    std::shared_ptr<Inner> shared_noop_;
+    std::chrono::milliseconds ready_timeout_{0};
+    std::chrono::steady_clock::time_point ready_deadline_;
+    bool noop_ = false;
     std::atomic<bool> registered_{false};
+    // Client-side mode: which keys are served, from the flavor the runtime uses.
+    std::shared_ptr<const runtime::Flavor> flavor_;
+    // Client-side readiness. Flags are ready once the first sync completed; a key is ready when, in addition,
+    // its memberships came from the service. Guarded by `ready_mutex_`, which also protects the hand-over from
+    // either event to the other, so a key is never left waiting for a notification that already went by.
+    mutable std::mutex ready_mutex_;
+    std::condition_variable ready_cv_;
+    bool flags_ready_ = false;
+    std::set<std::string> loaded_keys_;
     // `runtime::ForkGeneration()` when the threads started.
     std::uint64_t fork_generation_ = 0;
     mutable std::atomic<bool> fork_logged_{false};
     std::shared_ptr<runtime::TelemetryStorage> telemetry_;
     // Declared before the backends so it outlives them: their threads feed it.
     std::unique_ptr<Dispatcher> dispatcher_;
+    // After the dispatcher, which it feeds, so it stops first. Null when Config::ready_timeout is not positive.
+    std::unique_ptr<ReadyTimer> ready_timer_;
     std::unique_ptr<runtime::Runtime> runtime_;
     std::unique_ptr<runtime::Localhost> localhost_;
     std::unique_ptr<runtime::Consumer> consumer_;

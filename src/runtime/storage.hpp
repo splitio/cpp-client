@@ -48,7 +48,7 @@ struct Segment {
     std::int64_t change_number = -1;
 };
 
-// Segment memberships of the device key, replaced as a whole on every successful fetch.
+// Segment memberships of one matching key, replaced as a whole on every successful fetch.
 struct MembershipState {
     NameSet segments;
     NameSet large_segments;
@@ -59,12 +59,13 @@ struct MembershipState {
 // Immutable view of all stored definitions.
 class Snapshot : public core::ClientData {
 public:
-    // Client-side mode: segment answers come from the key's memberships, and only for that key.
-    const std::optional<std::string>& device_key() const noexcept { return device_key_; }
-    // True once memberships were stored.
-    bool MembershipsLoaded() const noexcept { return memberships_ != nullptr; }
-    // Empty until memberships are loaded.
-    const MembershipState& memberships() const;
+    // Client-side mode: segment answers come from the memberships stored for the key asked about,
+    // and only for keys that have some stored.
+    bool client_side() const noexcept { return client_side_; }
+    // True once memberships were stored for `key`.
+    bool MembershipsLoaded(const std::string& key) const { return memberships_.count(key) > 0; }
+    // Empty until memberships are loaded for `key`.
+    const MembershipState& memberships(const std::string& key) const;
 
     std::int64_t flag_change_number() const noexcept { return flag_change_number_; }
     std::int64_t RuleBasedSegmentChangeNumber() const noexcept { return rbs_change_number_; }
@@ -81,7 +82,7 @@ public:
 
     const core::Flag* flag(std::string_view name) const override;
     const core::RuleBasedSegment* rule_based_segment(std::string_view name) const override;
-    // Client-side mode answers from the memberships and throws for any other key.
+    // Client-side mode answers from the memberships of `key` and throws for a key that has none stored.
     bool SegmentContains(std::string_view segment, std::string_view key) const override;
     // Client-side mode only; throws in server mode, where large segments are not synchronized.
     bool LargeSegmentContains(std::string_view segment, std::string_view key) const override;
@@ -102,8 +103,9 @@ private:
     std::unordered_map<std::string, std::int64_t> local_kills_;
     std::unordered_map<std::string, std::size_t> traffic_types_;
     std::unordered_map<std::string, NameSet> flag_sets_;
-    std::optional<std::string> device_key_;
-    std::shared_ptr<const MembershipState> memberships_;
+    bool client_side_ = false;
+    // Client-side mode: the memberships of every key the SDK serves.
+    std::unordered_map<std::string, std::shared_ptr<const MembershipState>> memberships_;
 };
 
 // Thread-safe storage: reads take a short lock to copy a pointer; updates are serialized and
@@ -112,7 +114,8 @@ private:
 // `clear` (API spec version switch) and `till == -1` (localhost reload) are always applied.
 class InMemoryStorage {
 public:
-    explicit InMemoryStorage(FlagSetsFilter filter = {}, std::optional<std::string> device_key = std::nullopt);
+    // `client_side` stores segment memberships per matching key instead of segment definitions.
+    explicit InMemoryStorage(FlagSetsFilter filter = {}, bool client_side = false);
 
     const FlagSetsFilter& flag_sets_filter() const noexcept { return filter_; }
 
@@ -145,11 +148,15 @@ public:
     // (`KillLocally`).
     bool KillLocally(const std::string& name, const std::string& default_treatment, std::int64_t change_number);
 
-    // Client-side mode: replaces both membership namespaces in one swap. A large-segment change
-    // number lower than the stored one keeps the stored large memberships (the regular ones are
-    // unversioned and always replaced). Returns the segment names whose membership changed.
+    // Client-side mode: replaces both membership namespaces of `key` in one swap. A large-segment
+    // change number lower than the stored one keeps the stored large memberships (the regular ones
+    // are unversioned and always replaced). Returns the segment names whose membership changed.
     // Throws std::logic_error in server mode.
-    NameSet ReplaceMemberships(MembershipState next);
+    NameSet ReplaceMemberships(const std::string& key, MembershipState next);
+
+    // Client-side mode: forgets the memberships of `key`, so it is no longer evaluated. True when
+    // there were some.
+    bool RemoveMemberships(const std::string& key);
 
 private:
     template <typename F>

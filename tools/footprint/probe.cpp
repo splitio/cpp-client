@@ -1,5 +1,5 @@
 // Measures what the client-side SDK costs in memory and threads on this machine (Linux only: it
-// reads /proc/self/status). It creates a ClientSideFactory against a fake service that serves
+// reads /proc/self/status). It creates a client_side::SplitFactory against a fake service that serves
 // N_FLAGS flags (see fake_service.py), waits for ready, evaluates every flag several times, and
 // prints resident memory (VmRSS) and its high-water mark (VmHWM) at each stage, in kB.
 //
@@ -14,6 +14,7 @@
 #include <string>
 
 #include <split/split.hpp>
+#include "split/client_side.hpp"
 
 namespace {
 
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
         config.urls = split::ServiceUrls::FromSplitProxy(url);
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};
-        split::ClientSideFactory factory("probe-sdk-key", "device-1", config);
+        split::client_side::SplitFactory factory("probe-sdk-key", "device-1", config);
         factory.BlockUntilReady(std::chrono::seconds(120));
         Report("ready");
         // Hand freed memory back: what is left is close to what the SDK really holds.
@@ -62,7 +63,7 @@ int main(int argc, char** argv) {
         auto client = factory.client();
         int on = 0;
         for (int r = 0; r < rounds; ++r) {
-            for (int i = 0; i < flags; ++i) on += client.GetTreatment("device-1", "flag_" + std::to_string(i)) == "on";
+            for (int i = 0; i < flags; ++i) on += client.GetTreatment("flag_" + std::to_string(i)) == "on";
         }
         Report("after evaluations");
         std::printf("%d flags, %d evaluation rounds, %d treatments were \"on\"\n", flags, rounds, on);

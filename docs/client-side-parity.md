@@ -15,29 +15,28 @@ backend.
 | Client-side SDK key, never a server key | Yes | Yes (documented; not detectable) |
 | Rules downloaded from `/splitChanges`, evaluated in-process | Yes | Yes |
 | Segments from `/memberships/{key}` only, never `/segmentChanges` | Yes | Yes |
-| One fixed matching key per client | Yes | Yes, per factory |
+| One client bound to one matching key; several keys per factory (JavaScript, Java, Dart: `factory.client(key)`) | Yes | Yes: `factory.client()` and `factory.client(key)`, up to 100 keys, readiness and events per key |
 | Impressions (optimized, debug, none), events, listener, `Destroy()` flush | Yes | Yes |
 | Fallback treatments, flag sets, flag-set filter, `sync_enabled` | Yes | Yes |
 | Ready timeout that keeps retrying, `SDK_UPDATE` with metadata | Yes | Yes |
 | Localhost mode, proxy, header hook | Yes | Yes (localhost is not combinable with device mode) |
 | Persistent cache, `SDK_READY_FROM_CACHE` | Yes | Yes (`Config::device_cache`) |
 | Streaming | On by default, polling as fallback | Yes (`Config::streaming_enabled`, membership notifications) |
-| Attributes bound to the client | `setAttribute` and friends | Yes (`Client::SetAttribute`, `SetAttributes`, `ClearAttributes`) |
-| `Flush()` without destroying | Yes | Yes (`Client::flush`, `SplitFactory::flush`) |
+| Attributes bound to the client | `setAttribute` and friends | No, as in Dart (C11 in `dart-parity-audit.md`); `client_side::SplitClient` takes attributes per call |
+| `Flush()` without destroying | Yes | Yes (`client_side::SplitClient::Flush`) |
 | User consent | `GRANTED`, `DECLINED`, `UNKNOWN` | Yes (`Config::user_consent`, `SetUserConsent`) |
-| Default traffic type | Yes | Yes (`Client::Options::default_traffic_type`) |
+| Default traffic type | Yes | No: `client_side::SplitClient::Track` takes the traffic type on every call |
 | Certificate pinning | Android, iOS | Yes (`Config::tls.pinned_public_keys`) |
 
 ## Still different
 
 | # | Difference | Harness client SDKs | C++ today | Why it matters |
 | --- | --- | --- | --- | --- |
-| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both in a `ClientSideFactory` unless set (30 s for server-side and localhost). `Config::features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
+| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both in a `client_side::SplitFactory` unless set (30 s for server-side and localhost). `Config::features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
 | 2 | Startup tuning | JS: `readyTimeout` 10 s, `requestTimeoutBeforeReady` 5 s, `retriesOnFailureBeforeReady` 1. | `BlockUntilReady(timeout)`, `connection_timeout` 1.5 s, `events_first_push_window` exists but defaults to 0; no startup-specific request timeout. | Behaviour on slow links. |
 | 3 | Queue defaults | Impressions queue 30,000 (JS, Android); events queue 500 (JS), 10,000 (Android). | 10,000 and 10,000. Device impression dedupe cache is 500. | Keep deliberate, memory-driven values and document them. |
 | 4 | Background pause | Mobile SDKs pause sync in the background. | Not applicable on a box without an app lifecycle; `sync_enabled` and `Flush` are the controls. | Optional. |
 | 5 | Thin (remote) mode | Separate thin SDKs call the Remote Evaluator, cache results, refetch on target change. | Not built. The Remote Evaluator contract is not in this repo. | Only needed if the customer does not want rules on the device. Tracked as question 2 in `docs/open-questions.md`. |
-| 6 | Several clients per factory | JS can create clients for several keys or traffic types. | One immutable key per factory by design. | Acceptable; document one factory per identity. |
 
 ## Attribute rules: decided 6 November 2026
 
@@ -50,7 +49,7 @@ The SDKs do not agree, so the choice is recorded here (checked in the source of 
 | Java | No match (only `Integer` and `Long` are read) | Milliseconds |
 | Go, Python, Rust conformance suite | No match (integers only) | Seconds (the rule's milliseconds are divided by 1000) |
 
-**Decision:** the client-side SDK (`ClientSideFactory`, `AttributeRules::kBrowser`) follows the browser SDK and the
+**Decision:** the client-side SDK (`client_side::SplitFactory`, `AttributeRules::kBrowser`) follows the browser SDK and the
 Dart SDK: any number is compared as a number, and a date attribute is milliseconds, the unit of the rule's own date.
 The server-side SDK keeps the server rules (`AttributeRules::kServer`), which is what the shared conformance suite
 asks for, so the 310,777 conformance cases are unchanged. The choice is made once per flavor in

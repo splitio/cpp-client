@@ -1,6 +1,7 @@
 #ifndef SPLIT_RUNTIME_LOCALHOST_HPP_
 #define SPLIT_RUNTIME_LOCALHOST_HPP_
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -64,7 +65,8 @@ public:
     // One refresh tick on the calling thread: JSON definitions, then every referenced segment.
     void Refresh();
 
-    // Stops the background thread and waits for it.
+    // Stops the background thread and waits for it. Called from the ready callback, which runs on that
+    // thread, it only requests the stop; the next `stop` from another thread, or the destructor, joins.
     void stop();
 
 private:
@@ -92,6 +94,8 @@ private:
     ReadyCallback ready_callback_;
     bool started_ = false;
     std::thread thread_;
+    // Set by the worker thread when it starts; lets `stop` recognise a call made from that thread.
+    std::atomic<std::thread::id> worker_id_{};
 
     // Last content applied, so unchanged files are skipped (Python compares digests).
     std::mutex applied_mutex_;

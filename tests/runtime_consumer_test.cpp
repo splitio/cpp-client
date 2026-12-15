@@ -12,8 +12,12 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "runtime/pluggable.hpp"
+#include "split/server_side.hpp"
 #include "split/split.hpp"
+#include "split/version.hpp"
+#include "watchdog.hpp"
 
+using namespace std::chrono_literals;
 using namespace split::runtime;
 using split::core::Json;
 
@@ -286,7 +290,7 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     cfg.machine_name = "host-a";
     cfg.logger = [](split::LogLevel, const std::string&) {};
     {
-        split::SplitFactory factory("consumer-sdk-key", cfg);
+        split::server_side::SplitFactory factory("consumer-sdk-key", cfg);
         factory.BlockUntilReady(std::chrono::seconds(5));
         CHECK(factory.status().ready && factory.status().mode == split::SyncMode::kIdle);
         auto client = factory.client();
@@ -313,8 +317,8 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
         CHECK_EQ(first["m"]["n"].get<std::string>(), "host-a");
     }
     CHECK_EQ(memory->lists["SPLITIO.events"].size(), 1u);
-    CHECK(memory->values.count("SPLITIO.telemetry.init::cpp-" + std::string(split::Version()) + "/host-a/10.0.0.1") ==
-          1);
+    CHECK(memory->values.count("SPLITIO.telemetry.init::" + std::string(split::ServerSideSdkVersion()) +
+                               "/host-a/10.0.0.1") == 1);
     bool latencies = false;
     for (const auto& [k, _] : memory->counters) latencies = latencies || k.find("SPLITIO.telemetry.latencies::") == 0;
     CHECK(latencies);
@@ -327,9 +331,48 @@ SPLIT_TEST(consumer_sdk_rejects_redis_and_a_wrapper_together) {
     cfg.logger = [](split::LogLevel, const std::string&) {};
     bool threw = false;
     try {
-        split::SplitFactory factory("consumer-sdk-key", cfg);
+        split::server_side::SplitFactory factory("consumer-sdk-key", cfg);
     } catch (const split::SdkError& e) {
         threw = e.kind() == split::SdkError::Kind::kStorage;
     }
     CHECK(threw);
+}
+
+// `stop` on the worker thread cannot join that thread. It only requests the stop; the thread writes what
+// is pending and ends by itself, and the next `stop` from another thread, or the destructor, joins.
+SPLIT_TEST(consumer_stop_from_the_ready_callback_does_not_join_its_own_thread) {
+    auto memory = std::make_shared<Memory>();
+    split_test::RunWithWatchdog("a stop from the consumer ready callback", 30s, [&] {
+        Consumer consumer(MakeConfig(), std::make_shared<PluggableBackend>(memory, std::string("pfx")), std::nullopt);
+        std::atomic<bool> called{false};
+        consumer.OnReady([&] {
+            consumer.stop();
+            consumer.stop();  // Repeating it on the worker thread changes nothing.
+            called = true;
+        });
+        consumer.Start();
+        for (int i = 0; i < 1000 && !called.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(called.load());
+        CHECK(consumer.IsReady());
+        consumer.stop();  // From this thread: joins the worker, twice.
+        consumer.stop();
+    });
+}
+
+SPLIT_TEST(consumer_stopped_from_the_ready_callback_is_joined_by_its_destructor) {
+    auto memory = std::make_shared<Memory>();
+    split_test::RunWithWatchdog("a destructor after a stop from the consumer ready callback", 30s, [&] {
+        std::atomic<bool> called{false};
+        {
+            Consumer consumer(MakeConfig(), std::make_shared<PluggableBackend>(memory, std::string("pfx")),
+                              std::nullopt);
+            consumer.OnReady([&] {
+                consumer.stop();
+                called = true;
+            });
+            consumer.Start();
+            for (int i = 0; i < 1000 && !called.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            CHECK(called.load());
+        }
+    });
 }

@@ -90,6 +90,9 @@ public:
 
     // Polling period for flags and segments when the configuration leaves it unset.
     virtual Millis DefaultPollRate() const = 0;
+    // Whether the SDK raises a configured recording period to a minimum. The server-side SDK does
+    // (impressions: 1 s debug, 60 s otherwise); the client-side SDK keeps any positive period.
+    virtual bool EnforcesRateMinimums() const = 0;
     // How the first synchronization waits between attempts: the longest wait, and whether each
     // wait is randomized so devices that start together do not retry in step.
     struct InitialSyncRetry {

@@ -98,13 +98,8 @@ std::vector<core::Impression> Recorder::RecordTreatment(Operation operation, std
                        [&](const core::DecoratedImpression& d) { return !flavor_->Serves(d.impression.key_name); }),
         impressions.end());
     if (impressions.empty()) return {};
-    if (consent_.load() == Consent::kDeclined) {
-        // The impression listener still sees every impression; nothing is queued or counted.
-        std::vector<core::Impression> for_listener;
-        for_listener.reserve(impressions.size());
-        for (auto& d : impressions) for_listener.push_back(std::move(d.impression));
-        return for_listener;
-    }
+    // Declined: nothing is queued or counted and the impression listener hears nothing either.
+    if (consent_.load() == Consent::kDeclined) return {};
     std::vector<std::pair<core::Impression, bool>> pairs;
     pairs.reserve(impressions.size());
     for (auto& d : impressions) pairs.emplace_back(std::move(d.impression), d.disabled);

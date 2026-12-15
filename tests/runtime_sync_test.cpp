@@ -114,7 +114,8 @@ SPLIT_TEST(sync_initial_sync_fetches_flags_and_segments_then_evaluates) {
     CHECK_EQ(flags.size(), static_cast<std::size_t>(2));
     if (flags.empty()) return;
     CHECK_EQ(flags[0].raw_query, std::string("s=1.3&since=-1&rbSince=-1"));
-    CHECK_EQ(flags[0].header("cache-control"), std::string("no-cache"));
+    // The initial sync does not bypass caches (Dart sends no-cache only for streaming-triggered fetches).
+    for (const auto& r : flags) CHECK(r.headers.count("cache-control") == 0);
     CHECK_EQ(server.Requests("segmentChanges/s1")[0].raw_query, std::string("since=-1"));
     CHECK_EQ(h.health->status().last_successful_sync.size(), static_cast<std::size_t>(2));
     bool flag_event = false, segment_event = false;
@@ -388,6 +389,137 @@ SPLIT_TEST(sync_on_demand_fetch_bypasses_cdn_when_till_not_reached) {
     CHECK_EQ(with_till, static_cast<std::size_t>(2));
     CHECK_EQ(reqs.size(), static_cast<std::size_t>(6));
     CHECK(reqs.size() > 4 && reqs[4].Param("till") == "10");
+}
+
+namespace {
+
+Json MakeRbs(const std::string& name, std::int64_t cn, const std::vector<std::string>& excluded_keys) {
+    return Json{{"name", name},
+                {"trafficTypeName", "user"},
+                {"changeNumber", cn},
+                {"status", "ACTIVE"},
+                {"excluded", {{"keys", excluded_keys}, {"segments", Json::array()}}},
+                {"conditions", Json::array()}};
+}
+
+Response RbsPage(std::vector<Json> flags, std::int64_t ff_s, std::int64_t ff_t, std::vector<Json> rbs,
+                 std::int64_t rbs_s, std::int64_t rbs_t) {
+    return {200,
+            Json{{"ff", {{"d", flags}, {"s", ff_s}, {"t", ff_t}}}, {"rbs", {{"d", rbs}, {"s", rbs_s}, {"t", rbs_t}}}}
+                .dump()};
+}
+
+}  // namespace
+
+// Cursors only move forward (Dart spec 10.4): an older page (till below the stored cursor), for example
+// from a stale CDN node, is discarded for flags and for rule-based segments, and does not clobber data
+// that arrived in place from a streaming notification either.
+SPLIT_TEST(sync_stale_flag_and_rule_based_segment_pages_are_discarded) {
+    std::atomic<bool> stale{false};
+    std::atomic<int> stale_served{0};
+    MockServer server([&](const Request& r) {
+        const std::int64_t since = std::stoll(r.Param("since"));
+        const std::int64_t rbs_since = std::stoll(r.Param("rbSince"));
+        if (since == -1) {
+            return RbsPage({MakeFlag("f", 10, {}, "v10")}, -1, 10, {MakeRbs("r1", 5, {"kept"})}, -1, 5);
+        }
+        if (stale && stale_served.fetch_add(1) == 0) {
+            // Older than both stored cursors, with different content.
+            return RbsPage({MakeFlag("f", 3, {}, "stale")}, 2, 3, {MakeRbs("r1", 2, {"stale"})}, 1, 2);
+        }
+        return RbsPage({}, since, since, {}, rbs_since, rbs_since);
+    });
+    Harness h(server);
+    CHECK(h.ctx->SyncAll(true) == SyncAllResult::kSynced);
+    const split::core::LocalEvaluator ev;
+    CHECK_EQ(h.ctx->storage().snapshot()->flag_change_number(), 10);
+    CHECK_EQ(h.ctx->storage().snapshot()->RuleBasedSegmentChangeNumber(), 5);
+
+    // An in-place update moves the flag cursor ahead, as a SPLIT_UPDATE notification does.
+    h.ctx->WithFlagLock([&] {
+        std::vector<split::core::Flag> flags;
+        flags.push_back(split::core::Flag::FromJson(MakeFlag("f", 12, {}, "v12"), split::core::ParseOptions{}));
+        h.ctx->storage().UpdateFlags(std::move(flags), 12, false);
+    });
+    stale = true;
+    h.ctx->SynchronizeFlags(std::nullopt, std::nullopt);
+    CHECK(stale_served.load() >= 1);
+    const auto snap = h.ctx->storage().snapshot();
+    CHECK_EQ(snap->flag_change_number(), 12);
+    CHECK_EQ(ev.Evaluate(*snap, "k", std::nullopt, "f", nullptr).treatment, std::string("v12"));
+    CHECK_EQ(snap->flag("f")->change_number, 12);
+    CHECK_EQ(snap->RuleBasedSegmentChangeNumber(), 5);
+    const auto* r1 = snap->rule_based_segment("r1");
+    CHECK(r1 != nullptr && r1->change_number == 5 && r1->excluded_keys.count("kept") == 1 &&
+          r1->excluded_keys.count("stale") == 0);
+}
+
+// 4xx statuses other than 408 and 429 cannot be fixed by asking again, so the initial sync does not retry
+// them (Dart `HttpStatusAction.doNotRetry`); 408, 429 and 5xx are transient and are retried.
+SPLIT_TEST(sync_client_errors_are_not_retried_by_the_initial_sync) {
+    for (const int status : {400, 401, 403, 404, 405, 413, 422}) {
+        MockServer server([&](const Request&) { return Response{status, ""}; });
+        Harness h(server);
+        CHECK(h.ctx->SyncAll(true) == SyncAllResult::kFailed);
+        CHECK(!h.ctx->synced());
+        // The 400 of a proxy that does not know spec 1.3 gets one request in spec 1.1; no other status
+        // is asked twice.
+        std::size_t spec_13 = 0;
+        for (const auto& r : server.Requests("splitChanges")) spec_13 += r.Param("s") == "1.3" ? 1 : 0;
+        CHECK_EQ(spec_13, static_cast<std::size_t>(1));
+        CHECK(server.Requests("splitChanges").size() <= 2);
+    }
+    for (const int status : {408, 429, 500, 503}) {
+        std::atomic<int> failures{2};
+        MockServer server([&](const Request& r) {
+            if (failures > 0) {
+                --failures;
+                return Response{status, ""};
+            }
+            return r.Param("since") == "-1" ? Page({MakeFlag("f", 4, {}, "on")}, -1, 4) : Page({}, 4, 4);
+        });
+        Harness h(server);
+        CHECK(h.ctx->SyncAll(true) == SyncAllResult::kSynced);
+        CHECK(server.Requests("splitChanges").size() >= 3);
+    }
+}
+
+// `Cache-Control: no-cache` goes out only on fetches that a streaming notification triggered, together
+// with their CDN-bypass retry; never on the initial sync or a poll cycle.
+SPLIT_TEST(sync_cache_control_is_sent_only_on_streaming_triggered_flag_fetches) {
+    std::atomic<int> version{1};
+    MockServer server([&](const Request& r) {
+        const std::int64_t since = std::stoll(r.Param("since"));
+        if (since == -1) return Page({MakeFlag("f", 1, {}, "v1")}, -1, 1);
+        if (since == 1 && version == 2) return Page({MakeFlag("f", 2, {}, "v2")}, 1, 2);
+        return Page({}, since, since);
+    });
+    Harness h(server);
+    CHECK(h.ctx->SyncAll(true) == SyncAllResult::kSynced);
+    std::thread poller([&] { h.ctx->Poll(Millis(10), Millis(10)); });
+    const auto wait_for_polls = [&](std::size_t at_least) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (server.Requests("splitChanges").size() < at_least && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(Millis(2));
+        }
+    };
+    wait_for_polls(6);
+    h.stop->RequestStop();
+    poller.join();
+    const auto polled = server.Requests("splitChanges");
+    CHECK(polled.size() >= 6);
+    for (const auto& r : polled) CHECK(r.headers.count("cache-control") == 0);
+
+    // A notification-triggered fetch asks the CDN for fresh data, and so does its bypass retry.
+    const std::size_t before = server.Requests("splitChanges").size();
+    version = 2;
+    h.ctx->SynchronizeFlags(2, std::nullopt, FetchTrigger::kStreaming);
+    const auto all = server.Requests("splitChanges");
+    CHECK(all.size() > before);
+    for (std::size_t i = before; i < all.size(); ++i) {
+        CHECK_EQ(all[i].header("cache-control"), std::string("no-cache"));
+    }
+    CHECK(h.ctx->storage().snapshot()->flag("f")->change_number == 2);
 }
 
 SPLIT_TEST(sync_polling_applies_updates_and_stops_promptly) {

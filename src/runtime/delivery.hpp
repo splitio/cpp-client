@@ -31,8 +31,10 @@ struct Unsent {
     bool init_config = false;
 };
 
-// The server rejected the payload itself (400, 413, 422): resending can never succeed and
-// would block newer data. Other failures (auth, wrong URL, 5xx, network) are retried.
+// The server answered with a client error (a 4xx other than 408 and 429: 400, 404, 405, 413, 422, ...):
+// resending the same request will not succeed and would block newer data, so the batch is dropped (Dart
+// `HttpStatusAction.doNotRetry`). Other failures (408, 429, 5xx, network) are retried. A refused key (401,
+// 403) is kept, not dropped, but is posted once per flush: it may be accepted later.
 bool IsPermanent(const ApiError& e);
 
 // Client-side `keys/cs` bodies, `{"keys":[{"k":key,"fs":[features]}]}`, at most `max_bulk_size`

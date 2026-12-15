@@ -43,11 +43,10 @@ core::Json ImpressionsBulk(const std::vector<core::Impression>& impressions) {
                      [](const core::Impression* a, const core::Impression* b) { return a->feature < b->feature; });
     core::Json bulk = core::Json::array();
     for (const core::Impression* imp : sorted) {
-        core::Json item = {{"k", imp->key_name},
-                           {"t", imp->treatment},
-                           {"m", imp->time},
-                           {"c", OptionalJson(imp->change_number)},
-                           {"r", OptionalJson(imp->label)}};
+        core::Json item = {
+            {"k", imp->key_name}, {"t", imp->treatment}, {"m", imp->time}, {"r", OptionalJson(imp->label)}};
+        // An impression made before the client was ready has no change number: leave `c` out, as the Dart SDK does.
+        if (imp->change_number) item["c"] = *imp->change_number;
         if (imp->entity_type.empty()) {
             item["b"] = OptionalJson(imp->bucketing_key);
             item["pt"] = OptionalJson(imp->previous_time);

@@ -6,8 +6,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <functional>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -95,8 +99,9 @@ struct SegmentWork {
     std::optional<std::int64_t> change_number;
 };
 
-// Client-side (device mode): a change to the memberships of the device key.
+// Client-side: a change to the memberships of one served key.
 struct MembershipWork {
+    std::string key;
     bool large = false;
     std::int64_t change_number = 0;
     // KeyList or SegmentRemoval: apply these names instead of fetching.
@@ -125,10 +130,16 @@ struct Context {
     // Client-side SDKs only: the key's membership updates have somewhere to go.
     Channel<MembershipWork> memberships;
     std::shared_ptr<const Flavor> flavor;
-    std::uint64_t device_hash = 0;
 
-    // Null for server-side SDKs, which have no memberships.
-    MembershipFeed* Members() const noexcept { return sync->segment_feed().memberships(); }
+    // The membership feeds of the served keys; empty for server-side SDKs, which have none.
+    std::vector<std::shared_ptr<MembershipFeed>> Feeds() const { return sync->segment_feed().membership_feeds(); }
+    // The feed of one key, or null when it is no longer served.
+    std::shared_ptr<MembershipFeed> FeedFor(const std::string& key) const {
+        for (auto& feed : Feeds()) {
+            if (feed->key() == key) return std::move(feed);
+        }
+        return nullptr;
+    }
 
     void Record(const PushTelemetry& event) const {
         if (telemetry) telemetry(event);
@@ -150,6 +161,23 @@ struct Context {
         if (s) status.Send({generation, *s});
     }
 };
+
+// Runs `fn` on behalf of a background thread. An exception must not leave the thread: it would end the
+// host process. It is logged (at ERROR, without its text, which may carry request details) and false is
+// returned.
+template <typename F>
+bool Guarded(const Logger& logger, const char* what, F&& fn) {
+    try {
+        fn();
+        return true;
+    } catch (const std::exception& e) {
+        logger.Error(std::string("Unexpected exception in ") + what);
+        logger.Debug(std::string("Exception information: ") + e.what());
+    } catch (...) {
+        logger.Error(std::string("Unexpected exception in ") + what);
+    }
+    return false;
+}
 
 // STREAMING_STATUS telemetry for a status change caused by occupancy or control.
 void RecordStatus(const Context& ctx, std::optional<core::PushStatus> s) {
@@ -196,23 +224,24 @@ enum class MembershipPlan {
 // Decides what to do with a notification, filling `work` for a delta. A notification that cannot
 // be used as an instant update falls back to a fetch, like in JS `handleMySegmentsUpdate`. Throws
 // core::ParseError for a payload that cannot be decoded.
-MembershipPlan PlanMembership(const Context& ctx, const core::MembershipUpdate& m, MembershipWork& work) {
+MembershipPlan PlanMembership(const Context& ctx, const core::MembershipUpdate& m, std::uint64_t key_hash,
+                              MembershipWork& work) {
     std::optional<core::Compression> compression = core::Compression::kNone;
     if (m.compression) compression = core::CompressionFromCode(*m.compression);
     switch (m.kind()) {
         case core::MembershipStrategy::kBoundedFetch:
             if (m.data && compression) {
                 const std::string bitmap = core::DecodeBitmap(*m.data, *compression);
-                return core::BitmapContains(bitmap, ctx.device_hash) ? MembershipPlan::kFetch : MembershipPlan::kIgnore;
+                return core::BitmapContains(bitmap, key_hash) ? MembershipPlan::kFetch : MembershipPlan::kIgnore;
             }
             ctx.logger.Warning("Could not parse the BoundedFetchRequest membership update; fetching");
             return MembershipPlan::kFetch;
         case core::MembershipStrategy::kKeyList:
             if (m.data && compression && !m.names.empty()) {
                 const core::KeyList list = core::DecodeKeyList(*m.data, *compression);
-                if (list.added.count(ctx.device_hash) > 0) {
+                if (list.added.count(key_hash) > 0) {
                     work.added = {m.names.front()};
-                } else if (list.removed.count(ctx.device_hash) > 0) {
+                } else if (list.removed.count(key_hash) > 0) {
                     work.removed = {m.names.front()};
                 } else {
                     return MembershipPlan::kIgnore;
@@ -233,16 +262,16 @@ MembershipPlan PlanMembership(const Context& ctx, const core::MembershipUpdate& 
     return MembershipPlan::kFetch;
 }
 
-// Client-side membership notification: queues it for the membership worker.
-bool HandleMembership(Context& ctx, const core::MembershipUpdate& m) {
-    MembershipFeed* const feed = ctx.Members();
-    if (!feed) return true;
+// Queues the notification for the membership worker if it concerns `feed`'s key. False when the queue is
+// full.
+bool QueueMembership(Context& ctx, const MembershipFeed& feed, const core::MembershipUpdate& m) {
     MembershipWork work;
+    work.key = feed.key();
     work.large = m.large;
     work.change_number = m.change_number;
     MembershipPlan plan = MembershipPlan::kFetch;
     try {
-        plan = PlanMembership(ctx, m, work);
+        plan = PlanMembership(ctx, m, core::MembershipKeyHash(feed.key()), work);
     } catch (const core::ParseError& e) {
         ctx.logger.Warning(std::string("Could not parse a membership update; fetching: ") + e.what());
         work.added.clear();
@@ -256,8 +285,47 @@ bool HandleMembership(Context& ctx, const core::MembershipUpdate& m) {
         case MembershipPlan::kFetch: break;
     }
     work.delta = false;
-    work.delay = std::chrono::duration_cast<Millis>(core::MembershipDelay(m, feed->key()));
+    work.delay = std::chrono::duration_cast<Millis>(core::MembershipDelay(m, feed.key()));
     return ctx.memberships.Send(work);
+}
+
+// Client-side membership notification: each served key decides whether it concerns it.
+bool HandleMembership(Context& ctx, const core::MembershipUpdate& m) {
+    bool queued = true;
+    for (const auto& feed : ctx.Feeds()) queued = QueueMembership(ctx, *feed, m) && queued;
+    return queued;
+}
+
+// True for a CONTROL notification of type STREAMING_RESET. The core parser knows only the control types
+// that change the streaming status, so this one is recognised here before the data goes there.
+bool IsStreamingReset(const std::string& kind, const std::string& data) {
+    constexpr const char* kReset = "STREAMING_RESET";
+    if (kind != core::kSseEventMessage || data.find(kReset) == std::string::npos) return false;
+    try {
+        const core::Json outer = core::Json::parse(data);
+        if (!outer.is_object() || !outer.contains("data") || !outer.at("data").is_string()) return false;
+        const core::Json inner = core::Json::parse(outer.at("data").get_ref<const std::string&>());
+        const auto field = [&](const char* name) {
+            return inner.is_object() && inner.contains(name) && inner.at(name).is_string()
+                       ? inner.at(name).get<std::string>()
+                       : std::string();
+        };
+        return field("type") == "CONTROL" && field("controlType") == kReset;
+    } catch (const core::Json::exception&) {
+        return false;
+    }
+}
+
+// Handles a STREAMING_RESET (Dart `ControlReset`): close the connection and authenticate again for a fresh
+// token (the served keys are read again too). Polling covers the gap, as for any other connection error.
+// False when the event is something else.
+bool HandleStreamingReset(Context& ctx, std::uint64_t generation, const core::SseEvent& event,
+                          core::PushStatusTracker& tracker) {
+    if (!event.data || !IsStreamingReset(event.event.value_or(core::kSseEventMessage), *event.data)) return false;
+    ctx.logger.Info("streaming reset requested by the server. re-authenticating and reconnecting.");
+    tracker.NotifySseShutdownExpected();
+    ctx.Feedback(generation, core::PushStatus::kRetryableError);
+    return true;
 }
 
 // Routes one SSE event (PushManager._event_handler and MessageProcessor.handle).
@@ -309,15 +377,24 @@ bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& e
 // connection as up on the first one, and decides when the token is due for a refresh.
 class SseSession {
 public:
+    // `keys_version` is the version of the served keys when the token was asked for: the connection
+    // ends for a new token as soon as the keys change.
     SseSession(Context& ctx, std::uint64_t generation, const core::Token& token, core::PushStatusTracker& tracker,
-               const std::atomic<bool>& cancel)
-        : ctx_(ctx), generation_(generation), token_(token), tracker_(tracker), cancel_(cancel) {
+               const std::atomic<bool>& cancel, std::uint64_t keys_version)
+        : ctx_(ctx),
+          generation_(generation),
+          token_(token),
+          tracker_(tracker),
+          cancel_(cancel),
+          keys_version_(keys_version) {
         const auto& timings = ctx.sync->timings();
         // Refresh even unusually long-lived tokens daily; keep chrono arithmetic bounded.
         const Millis lifetime(std::min<std::int64_t>(token.RefreshInSecs(0), 86'400) * 1000);
-        // Short-lived tokens refresh halfway through their lifetime instead of looping immediately.
-        refresh_after_ = lifetime > timings.token_refresh_grace ? lifetime - timings.token_refresh_grace
-                                                                : std::max(Millis(1), lifetime / 2);
+        // Short-lived tokens refresh halfway through their lifetime instead of looping immediately, but
+        // never sooner than the floor: a token that is already (nearly) expired must not spin.
+        const Millis due =
+            lifetime > timings.token_refresh_grace ? lifetime - timings.token_refresh_grace : lifetime / 2;
+        refresh_after_ = std::max(due, timings.token_refresh_min);
     }
 
     // Takes a chunk of the response. False ends the connection.
@@ -338,7 +415,12 @@ public:
     // Polled while connected. True ends the connection: cancelled, or the token is due for refresh.
     bool ShouldStop() {
         if (Cancelled()) return true;
-        if (refresh_at_ && Clock::now() >= *refresh_at_) refresh_hit_ = true;
+        // The proactive refresh waits while streaming is paused (no publishers, or STREAMING_PAUSED): the
+        // new connection would be paused too. The token is refreshed once streaming resumes.
+        if (refresh_at_ && Clock::now() >= *refresh_at_ && tracker_.last_status() != core::PushStatus::kDown) {
+            refresh_hit_ = true;
+        }
+        if (ctx_.sync->segment_feed().keys_version() != keys_version_) refresh_hit_ = true;
         return refresh_hit_;
     }
 
@@ -357,6 +439,7 @@ private:
         }
         if (!event) return true;
         if (!connected_) OnFirstEvent(*event);
+        if (HandleStreamingReset(ctx_, generation_, *event, tracker_)) return true;
         if (!HandleEvent(ctx_, generation_, *event, tracker_)) {
             ctx_.logger.Warning("Streaming work queue full; reconnecting with a polling resync");
             return false;
@@ -368,7 +451,8 @@ private:
         connected_ = true;
         if (event.event == std::optional<std::string>(core::kSseEventError)) return;
         ctx_.logger.Info("sse initial event received. enabling");
-        ctx_.Feedback(generation_, core::PushStatus::kUp);
+        // A tracker carried over a token refresh may still be paused: stay in polling until it resumes.
+        if (tracker_.last_status() == core::PushStatus::kUp) ctx_.Feedback(generation_, core::PushStatus::kUp);
         ctx_.RecordEvent(StreamingEventType::kConnectionEstablished, 0);
         ctx_.RecordEvent(StreamingEventType::kTokenRefresh, token_.exp * 1000);
         refresh_at_ = Clock::now() + refresh_after_;
@@ -379,6 +463,7 @@ private:
     const core::Token& token_;
     core::PushStatusTracker& tracker_;
     const std::atomic<bool>& cancel_;
+    const std::uint64_t keys_version_;
     Millis refresh_after_{0};
     std::optional<Clock::time_point> refresh_at_;
     bool refresh_hit_ = false;
@@ -389,10 +474,10 @@ private:
 
 // One SSE connection (SplitSSEClient and SSEClient): no bytes for the idle timeout closes it.
 End ReadStream(Context& ctx, std::uint64_t generation, const core::Token& token, core::PushStatusTracker& tracker,
-               const std::atomic<bool>& cancel) {
+               const std::atomic<bool>& cancel, std::uint64_t keys_version) {
     Query query{{"v", "1.1"}, {"accessToken", token.token}, {"channels", token.ChannelsParam()}};
     ctx.flavor->AddStreamQuery(query, ctx.stream_headers);
-    SseSession session(ctx, generation, token, tracker, cancel);
+    SseSession session(ctx, generation, token, tracker, cancel, keys_version);
     const StreamSink sink = [&](std::string_view chunk) { return session.OnChunk(chunk); };
     const std::function<bool()> stop = [&] { return session.ShouldStop(); };
     StreamEnd end;
@@ -412,44 +497,101 @@ End ReadStream(Context& ctx, std::uint64_t generation, const core::Token& token,
     return End::kClosed;
 }
 
+// Keeps token refreshes from spinning against the auth endpoint. A refresh that comes sooner than the
+// floor after its connection started (a changed set of served keys) is let through once, then waits
+// with a growing backoff for as long as the refreshes keep coming back that quickly.
+class RefreshPacer {
+public:
+    explicit RefreshPacer(const SyncTimings& timings)
+        : min_(timings.token_refresh_min), backoff_(timings.push_backoff_base, timings.push_backoff_max) {}
+
+    void Connected() { connected_at_ = Clock::now(); }
+
+    // How long to wait before authenticating again, after the connection ended for a refresh.
+    Millis NextWait() {
+        if (Clock::now() - connected_at_ >= min_) {
+            quick_ = 0;
+            backoff_.Reset();
+            return Millis(0);
+        }
+        return quick_++ > 0 ? backoff_.NextWait() : Millis(0);
+    }
+
+private:
+    Millis min_;
+    Backoff backoff_;
+    Clock::time_point connected_at_ = Clock::now();
+    unsigned quick_ = 0;
+};
+
+// Waits up to `wait`, in short slices so that a cancelled connection ends promptly. False when
+// cancelled or stopped before the wait was over.
+bool WaitUnlessCancelled(Context& ctx, Millis wait, const std::function<bool()>& cancelled) {
+    const auto until = Clock::now() + wait;
+    while (!cancelled()) {
+        const auto left = std::chrono::duration_cast<Millis>(until - Clock::now());
+        if (left.count() <= 0) return true;
+        if (ctx.stop->WaitFor(std::min(left, Millis(100)))) return false;
+    }
+    return false;
+}
+
+// One round of the connection flow: authenticate, connect, read events. True when the token is to be
+// refreshed and the flow goes on; false when the connection thread is done.
+bool ConnectOnce(const std::shared_ptr<Context>& ctx, std::uint64_t generation, const std::atomic<bool>& cancel,
+                 core::PushStatusTracker& tracker, RefreshPacer& pacer) {
+    const auto cancelled = [&] { return cancel.load() || ctx->stop->StopRequested(); };
+    core::Token token;
+    // Read first: a key added while the token is being fetched is not in it.
+    const std::uint64_t keys_version = ctx->sync->segment_feed().keys_version();
+    try {
+        token = ctx->auth.Authenticate();
+    } catch (const ApiError& e) {
+        // Destroy() aborts a request in flight; that is not an error to report.
+        if (cancelled()) return false;
+        if (e.status() && *e.status() >= 400 && *e.status() < 500) ctx->Record(PushTelemetry::Kind::kAuthRejection);
+        if (!e.status()) ctx->logger.Error("Exception raised while authenticating");
+        ctx->logger.Error("error performing sse auth request.");
+        ctx->logger.Debug(std::string("auth error: ") + e.what());
+        if (!cancelled()) ctx->Feedback(generation, core::PushStatus::kRetryableError);
+        return false;
+    }
+    if (!token.push_enabled) {
+        ctx->Feedback(generation, core::PushStatus::kNonRetryableError);
+        return false;
+    }
+    ctx->Record(PushTelemetry::Kind::kTokenRefresh);
+    ctx->logger.Debug("auth token fetched. connecting to streaming.");
+    pacer.Connected();
+    const End end = ReadStream(*ctx, generation, token, tracker, cancel, keys_version);
+    if (cancelled()) return false;
+    if (end == End::kRefresh) {
+        ctx->logger.Info("retriggering authentication flow.");
+        ctx->RecordEvent(StreamingEventType::kSseConnectionError, event_data::kConnectionRequested);
+        return WaitUnlessCancelled(*ctx, pacer.NextWait(), cancelled);
+    }
+    const auto status = tracker.HandleDisconnect();
+    ctx->RecordEvent(StreamingEventType::kSseConnectionError,
+                     status ? event_data::kConnectionNonRequested : event_data::kConnectionRequested);
+    ctx->Feedback(generation, status);
+    return false;
+}
+
 // Connection flow (PushManager._trigger_connection_flow): authenticate, connect, read events,
-// and authenticate again when the token is about to expire.
+// and authenticate again when the token is about to expire. An unexpected exception ends the
+// connection like any other error: the supervisor polls, backs off and connects again.
 void HandleConnection(const std::shared_ptr<Context>& ctx, std::uint64_t generation,
                       const std::shared_ptr<std::atomic<bool>>& cancel) {
     const auto cancelled = [&] { return cancel->load() || ctx->stop->StopRequested(); };
+    RefreshPacer pacer(ctx->sync->timings());
+    // Kept across token refreshes: the paused and occupancy state belongs to the stream, not to a token.
+    core::PushStatusTracker tracker;
     while (!cancelled()) {
-        core::Token token;
-        try {
-            token = ctx->auth.Authenticate();
-        } catch (const ApiError& e) {
-            // Destroy() aborts a request in flight; that is not an error to report.
-            if (cancelled()) return;
-            if (e.status() && *e.status() >= 400 && *e.status() < 500) ctx->Record(PushTelemetry::Kind::kAuthRejection);
-            if (!e.status()) ctx->logger.Error("Exception raised while authenticating");
-            ctx->logger.Error("error performing sse auth request.");
-            ctx->logger.Debug(std::string("auth error: ") + e.what());
-            if (!cancelled()) ctx->Feedback(generation, core::PushStatus::kRetryableError);
-            return;
-        }
-        if (!token.push_enabled) {
-            ctx->Feedback(generation, core::PushStatus::kNonRetryableError);
-            return;
-        }
-        ctx->Record(PushTelemetry::Kind::kTokenRefresh);
-        ctx->logger.Debug("auth token fetched. connecting to streaming.");
-        core::PushStatusTracker tracker;
-        const End end = ReadStream(*ctx, generation, token, tracker, *cancel);
-        if (cancelled()) return;
-        if (end == End::kRefresh) {
-            ctx->logger.Info("retriggering authentication flow.");
-            ctx->RecordEvent(StreamingEventType::kSseConnectionError, event_data::kConnectionRequested);
-            continue;
-        }
-        const auto status = tracker.HandleDisconnect();
-        ctx->RecordEvent(StreamingEventType::kSseConnectionError,
-                         status ? event_data::kConnectionNonRequested : event_data::kConnectionRequested);
-        ctx->Feedback(generation, status);
-        return;
+        bool again = false;
+        const bool ok = Guarded(ctx->logger, "the streaming connection",
+                                [&] { again = ConnectOnce(ctx, generation, *cancel, tracker, pacer); });
+        if (!ok && !cancelled()) ctx->Feedback(generation, core::PushStatus::kRetryableError);
+        if (!ok || !again) return;
     }
 }
 
@@ -530,7 +672,7 @@ void FetchMissingRuleBasedSegments(Context& ctx, const NameSet& rule_based) {
     if (!missing) return;
     ctx.logger.Debug("Fetching new rule based segment(s)");
     try {
-        ctx.sync->SynchronizeSplits(std::nullopt, std::nullopt, true);
+        ctx.sync->SynchronizeSplits(std::nullopt, std::nullopt, true, FetchTrigger::kStreaming);
     } catch (const SyncError&) {
     }
 }
@@ -561,30 +703,35 @@ bool WaitUntilEnabled(Context& ctx) {
     return !ctx.stop->StopRequested();
 }
 
+// One feature flag notification: an instant update, or a fetch up to its change number.
+void ProcessFlagWork(Context& ctx, const FlagWork& work) {
+    std::optional<std::int64_t> till;
+    std::optional<std::int64_t> rbs_till;
+    if (!work.update) {
+        till = work.change_number;
+    } else {
+        ctx.logger.Debug("Processing feature flag update " + std::to_string(work.change_number));
+        try {
+            if (ApplyInstantUpdate(ctx, *work.update, work.kind)) return;
+        } catch (const std::exception& e) {
+            ctx.logger.Error("Exception Updating Feature Flag");
+            ctx.logger.Debug(std::string("Exception information: ") + e.what());
+        }
+        (work.kind == UpdateFromSse::kSplit ? till : rbs_till) = work.change_number;
+    }
+    try {
+        ctx.sync->SynchronizeSplits(till, rbs_till, true, FetchTrigger::kStreaming);
+    } catch (const SyncError& e) {
+        ctx.logger.Error(e.kind() == SyncError::Kind::kUriTooLong ? "URI too long exception caught, sync failed"
+                                                                  : "feature flags sync failed");
+    }
+}
+
 // Feature flag worker (SplitWorker).
 void FlagWorker(const std::shared_ptr<Context>& ctx) {
     while (auto work = ctx->flags.Recv()) {
         if (!WaitUntilEnabled(*ctx)) return;
-        std::optional<std::int64_t> till;
-        std::optional<std::int64_t> rbs_till;
-        if (!work->update) {
-            till = work->change_number;
-        } else {
-            ctx->logger.Debug("Processing feature flag update " + std::to_string(work->change_number));
-            try {
-                if (ApplyInstantUpdate(*ctx, *work->update, work->kind)) continue;
-            } catch (const std::exception& e) {
-                ctx->logger.Error("Exception Updating Feature Flag");
-                ctx->logger.Debug(std::string("Exception information: ") + e.what());
-            }
-            (work->kind == UpdateFromSse::kSplit ? till : rbs_till) = work->change_number;
-        }
-        try {
-            ctx->sync->SynchronizeSplits(till, rbs_till, true);
-        } catch (const SyncError& e) {
-            ctx->logger.Error(e.kind() == SyncError::Kind::kUriTooLong ? "URI too long exception caught, sync failed"
-                                                                       : "feature flags sync failed");
-        }
+        Guarded(ctx->logger, "the feature flag worker", [&] { ProcessFlagWork(*ctx, *work); });
     }
 }
 
@@ -593,12 +740,14 @@ void SegmentWorker(const std::shared_ptr<Context>& ctx) {
     while (auto work = ctx->segments.Recv()) {
         if (!WaitUntilEnabled(*ctx)) return;
         ctx->logger.Debug("Processing segment_update: " + work->name);
-        try {
-            ctx->sync->segment_feed().SynchronizeOne(work->name, work->change_number);
-        } catch (const std::exception& e) {
-            ctx->logger.Error("Exception raised in segment synchronization");
-            ctx->logger.Debug(std::string("Exception information: ") + e.what());
-        }
+        Guarded(ctx->logger, "the segment worker", [&] {
+            try {
+                ctx->sync->segment_feed().SynchronizeOne(work->name, work->change_number);
+            } catch (const std::exception& e) {
+                ctx->logger.Error("Exception raised in segment synchronization");
+                ctx->logger.Debug(std::string("Exception information: ") + e.what());
+            }
+        });
     }
 }
 
@@ -624,42 +773,61 @@ FetchOutcome FetchMemberships(Context& ctx, MembershipFeed& feed, const Membersh
     return FetchOutcome::kBehind;
 }
 
+// Highest change number handled for each key and namespace (regular, large).
+using HandledMemberships = std::map<std::string, std::array<std::int64_t, 2>>;
+
+// Applies or fetches one membership update. False when the SDK is stopping.
+bool ProcessMembership(const std::shared_ptr<Context>& ctx, MembershipFeed& feed, const MembershipWork& work,
+                       std::int64_t& done) {
+    ctx->logger.Debug("Processing membership update " + std::to_string(work.change_number));
+    try {
+        if (work.delta && feed.ApplyDelta(work.large, work.added, work.removed, work.change_number)) {
+            done = work.change_number;
+            return true;
+        }
+        if (work.delay.count() > 0 && ctx->stop->WaitFor(work.delay)) return false;
+        switch (FetchMemberships(*ctx, feed, work)) {
+            case FetchOutcome::kStopped: return false;
+            case FetchOutcome::kReached: {
+                done = work.change_number;
+                PushTelemetry t;
+                t.kind = PushTelemetry::Kind::kUpdateFromSse;
+                t.update = UpdateFromSse::kMemberships;
+                ctx->Record(t);
+                break;
+            }
+            case FetchOutcome::kBehind:
+                ctx->logger.Debug("Memberships did not reach change number " + std::to_string(work.change_number));
+                break;
+        }
+    } catch (const std::exception& e) {
+        ctx->logger.Error("Exception raised in memberships synchronization");
+        ctx->logger.Debug(std::string("Exception information: ") + e.what());
+    }
+    return true;
+}
+
+// One membership notification. False when the SDK is stopping.
+bool HandleMembershipWork(const std::shared_ptr<Context>& ctx, HandledMemberships& handled,
+                          const MembershipWork& work) {
+    const auto feed = ctx->FeedFor(work.key);
+    if (!feed) return true;  // The key is no longer served.
+    auto& per_key = handled.try_emplace(work.key, std::array<std::int64_t, 2>{-1, -1}).first->second;
+    std::int64_t& done = per_key[work.large ? 1 : 0];
+    const std::int64_t stored = feed->ChangeNumber(work.large).value_or(-1);
+    if (work.change_number <= std::max(done, stored)) return true;
+    return ProcessMembership(ctx, *feed, work, done);
+}
+
 // Membership worker (JS `MySegmentsUpdateWorker`): applies instant updates, or fetches the
-// memberships after the notification's delay. One highest-handled change number per namespace.
+// memberships after the notification's delay. One highest-handled change number per key and namespace.
 void MembershipWorker(const std::shared_ptr<Context>& ctx) {
-    MembershipFeed* const feed = ctx->Members();
-    if (!feed) return;
-    std::array<std::int64_t, 2> handled{-1, -1};
+    HandledMemberships handled;
     while (auto work = ctx->memberships.Recv()) {
         if (!WaitUntilEnabled(*ctx)) return;
-        std::int64_t& done = handled[work->large ? 1 : 0];
-        const std::int64_t stored = feed->ChangeNumber(work->large).value_or(-1);
-        if (work->change_number <= std::max(done, stored)) continue;
-        ctx->logger.Debug("Processing membership update " + std::to_string(work->change_number));
-        try {
-            if (work->delta && feed->ApplyDelta(work->large, work->added, work->removed, work->change_number)) {
-                done = work->change_number;
-                continue;
-            }
-            if (work->delay.count() > 0 && ctx->stop->WaitFor(work->delay)) return;
-            switch (FetchMemberships(*ctx, *feed, *work)) {
-                case FetchOutcome::kStopped: return;
-                case FetchOutcome::kReached: {
-                    done = work->change_number;
-                    PushTelemetry t;
-                    t.kind = PushTelemetry::Kind::kUpdateFromSse;
-                    t.update = UpdateFromSse::kMemberships;
-                    ctx->Record(t);
-                    break;
-                }
-                case FetchOutcome::kBehind:
-                    ctx->logger.Debug("Memberships did not reach change number " + std::to_string(work->change_number));
-                    break;
-            }
-        } catch (const std::exception& e) {
-            ctx->logger.Error("Exception raised in memberships synchronization");
-            ctx->logger.Debug(std::string("Exception information: ") + e.what());
-        }
+        bool keep_going = true;
+        Guarded(ctx->logger, "the membership worker", [&] { keep_going = HandleMembershipWork(ctx, handled, *work); });
+        if (!keep_going) return;
     }
 }
 
@@ -680,8 +848,12 @@ std::shared_ptr<Context> MakeContext(const std::shared_ptr<SyncContext>& sync, c
     Headers headers{{"Accept", "text/event-stream"}};
     for (auto& h : metadata.headers()) headers.push_back(std::move(h));
     headers.emplace_back("SplitSDKClientKey", ClientKey(config.sdk_key));
-    Query auth_query;
-    config.flavor->AddAuthQuery(auth_query);
+    // Asked for on every authentication, so a key added later is covered by the next token.
+    AuthApi::QueryProvider auth_query = [flavor = config.flavor] {
+        Query query;
+        flavor->AddAuthQuery(query);
+        return query;
+    };
     auto ctx = std::shared_ptr<Context>(
         new Context{sync,
                     AuthApi(auth_http, config.urls.auth, metadata, config.logger, std::move(auth_query)),
@@ -696,10 +868,18 @@ std::shared_ptr<Context> MakeContext(const std::shared_ptr<SyncContext>& sync, c
                     stop,
                     config.logger,
                     {},
-                    config.flavor,
-                    0});
-    if (const auto* feed = ctx->Members()) ctx->device_hash = core::MembershipKeyHash(feed->key());
+                    config.flavor});
     return ctx;
+}
+
+// The polling thread: runs until `stop`. If polling throws, it is started again after a pause.
+void RunPolling(const std::shared_ptr<Context>& ctx, Millis flags_every, Millis segments_every, StopSignal& stop) {
+    while (!stop.StopRequested()) {
+        if (Guarded(ctx->logger, "periodic polling", [&] { ctx->sync->Poll(flags_every, segments_every, stop); })) {
+            return;
+        }
+        if (stop.WaitFor(ctx->sync->timings().push_backoff_base)) return;
+    }
 }
 
 // Moves the SDK between streaming and polling as the connection reports its status
@@ -720,10 +900,12 @@ public:
         std::thread flags([ctx = ctx_] { FlagWorker(ctx); });
         std::thread segments([ctx = ctx_] { SegmentWorker(ctx); });
         std::thread memberships([ctx = ctx_] { MembershipWorker(ctx); });
-        StartStream();
+        Guarded(ctx_->logger, "the streaming supervisor", [&] { StartStream(); });
         while (!stop_->StopRequested() && !terminal_) {
             const auto message = ctx_->status.Recv(Millis(100));
-            if (message && message->first == generation_) Handle(message->second);
+            if (message && message->first == generation_) {
+                Guarded(ctx_->logger, "the streaming supervisor", [&] { Handle(message->second); });
+            }
         }
         while (terminal_ && !stop_->WaitFor(Millis(3'600'000))) {
         }
@@ -749,9 +931,14 @@ private:
         }
     }
 
+    // A full sync that throws must not keep the SDK from switching between streaming and polling.
+    void SyncAll() {
+        Guarded(ctx_->logger, "the full synchronization", [&] { sync_->SyncAll(true); });
+    }
+
     void OnUp() {
         StopPolling();
-        sync_->SyncAll(true);
+        SyncAll();
         ctx_->workers_enabled.store(true);
         streaming_since_ = Clock::now();
         sync_->health().SetMode(SyncMode::kStreaming);
@@ -762,7 +949,7 @@ private:
     void OnDown() {
         streaming_since_.reset();
         ctx_->workers_enabled.store(false);
-        sync_->SyncAll(true);
+        SyncAll();
         SetPolling();
         ctx_->logger.Info("streaming temporarily down. starting periodic fetching");
     }
@@ -772,7 +959,7 @@ private:
         streaming_since_.reset();
         ctx_->workers_enabled.store(false);
         StopStream();
-        sync_->SyncAll(true);
+        SyncAll();
         SetPolling();
         const Millis wait = backoff_.NextWait();
         ctx_->logger.Info("error in streaming. restarting flow in " + std::to_string(wait.count() / 1000.0) +
@@ -783,7 +970,7 @@ private:
     void OnNonRetryableError() {
         ctx_->workers_enabled.store(false);
         StopStream();
-        sync_->SyncAll(true);
+        SyncAll();
         SetPolling();
         ctx_->logger.Info("non-recoverable error in streaming. switching to polling.");
         terminal_ = true;
@@ -814,8 +1001,8 @@ private:
     void SetPolling() {
         if (!polling_) {
             auto child = stop_->Child();
-            polling_ = Polling{child, std::thread([sync = sync_, child, f = features_rate_, s = segments_rate_] {
-                                   sync->Poll(f, s, *child);
+            polling_ = Polling{child, std::thread([ctx = ctx_, child, f = features_rate_, s = segments_rate_] {
+                                   RunPolling(ctx, f, s, *child);
                                })};
         }
         sync_->health().SetMode(SyncMode::kPolling);

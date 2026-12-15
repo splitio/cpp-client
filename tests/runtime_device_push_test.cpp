@@ -22,13 +22,10 @@
 #include "core/hash.hpp"
 #include "core/json.hpp"
 #include "core/push.hpp"
+#include "legacy_client.hpp"
 #include "mock_server.hpp"
-#include "split/client.hpp"
+#include "split/client_side.hpp"
 #include "split/split.hpp"
-
-#include <filesystem>
-#include <fstream>
-#include <random>
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -420,7 +417,7 @@ DeviceConfig StreamingConfig(const Backend& backend, const std::string& key) {
 // A factory that is ready and streaming.
 struct Streaming {
     Backend& backend;
-    split::ClientSideFactory factory;
+    split::client_side::SplitFactory factory;
     std::int64_t ts = 100;
 
     Streaming(Backend& b, const std::string& key = "dev")
@@ -433,7 +430,7 @@ struct Streaming {
         // Streaming took over from polling: the poll requests settle.
         std::this_thread::sleep_for(300ms);
     }
-    std::string Treatment(const std::string& flag) { return factory.client().GetTreatment("dev", flag); }
+    std::string Treatment(const std::string& flag) { return LegacyClient(factory).GetTreatment("dev", flag); }
     void Send(const Json& notification) { backend.hub.Send(SseMessage(notification, ++ts)); }
 };
 
@@ -490,6 +487,108 @@ SPLIT_TEST(device_streaming_applies_key_list_and_removal_updates_without_fetchin
     CHECK_EQ(backend.MembershipFetches(), fetches);
 }
 
+SPLIT_TEST(device_streaming_covers_every_served_key_and_routes_updates_by_key) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    Streaming s(backend);
+    const std::uint64_t first = split::core::MembershipKeyHash("dev");
+    const std::uint64_t second = split::core::MembershipKeyHash("dev2");
+    CHECK_EQ(backend.server->Requests("/v2/auth").size(), std::size_t(1));
+
+    // Serving a second key renews the token, so the stream covers its memberships channel too.
+    auto other = s.factory.client("dev2");
+    CHECK(other.WaitUntilReady(10s));
+    CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 2; }));
+    const auto auth = backend.server->Requests("/v2/auth");
+    if (auth.size() >= 2) CHECK_EQ(auth.back().raw_query, "s=1.3&users=dev&users=dev2");
+    CHECK(Until([&] { return backend.hub.Connections() >= 2; }));
+    s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
+    s.backend.hub.Send(SseOccupancy("control_sec", ++s.ts));
+    CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
+    std::this_thread::sleep_for(300ms);
+
+    auto bound = s.factory.client();
+    CHECK_EQ(bound.GetTreatment("seg"), "off");
+    CHECK_EQ(other.GetTreatment("seg"), "off");
+    const auto fetches = backend.MembershipFetches();
+
+    // The hash of the second key only: only that key moves, and nothing is fetched.
+    s.Send(MembershipNotification("MEMBERSHIPS_MS_UPDATE", 2, 2, Json::array({"s1"}), KeyListPayload({second}, {})));
+    CHECK(Until([&] { return other.GetTreatment("seg") == "on"; }));
+    CHECK_EQ(bound.GetTreatment("seg"), "off");
+    s.Send(
+        MembershipNotification("MEMBERSHIPS_MS_UPDATE", 3, 2, Json::array({"s1"}), KeyListPayload({first}, {second})));
+    CHECK(Until([&] { return bound.GetTreatment("seg") == "on"; }));
+    CHECK(Until([&] { return other.GetTreatment("seg") == "off"; }));
+    CHECK_EQ(backend.MembershipFetches(), fetches);
+
+    // Dropping the key renews the token again, for the keys left.
+    other.Destroy();
+    CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 3; }));
+    const auto renewed = backend.server->Requests("/v2/auth");
+    if (renewed.size() >= 3) CHECK_EQ(renewed.back().raw_query, "s=1.3&users=dev");
+}
+
+// A large-segment notification names key hashes, so it moves only the key it lists, and nothing is fetched. A
+// SPLIT_KILL has no key: every served key sees the killed flag.
+SPLIT_TEST(device_streaming_routes_large_segment_updates_by_key_and_kills_reach_every_key) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    Streaming s(backend);
+    auto other = s.factory.client("dev2");
+    CHECK(other.WaitUntilReady(10s));
+    CHECK(Until([&] { return backend.hub.Connections() >= 2; }));
+    s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
+    CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
+    std::this_thread::sleep_for(300ms);
+    auto bound = s.factory.client();
+    CHECK_EQ(bound.GetTreatment("big"), "on");
+    CHECK_EQ(other.GetTreatment("big"), "on");
+    const auto fetches = backend.MembershipFetches();
+
+    // The second key leaves the large segment; the first keeps it.
+    const std::uint64_t second = split::core::MembershipKeyHash("dev2");
+    s.Send(MembershipNotification("MEMBERSHIPS_LS_UPDATE", 2, 2, Json::array({"L1"}), KeyListPayload({}, {second})));
+    CHECK(Until([&] { return other.GetTreatment("big") == "off"; }));
+    CHECK_EQ(bound.GetTreatment("big"), "on");
+    // A notification for a key nobody serves changes neither.
+    const std::uint64_t stranger = split::core::MembershipKeyHash("someone-else");
+    s.Send(MembershipNotification("MEMBERSHIPS_LS_UPDATE", 3, 2, Json::array({"L1"}), KeyListPayload({}, {stranger})));
+    std::this_thread::sleep_for(300ms);
+    CHECK_EQ(bound.GetTreatment("big"), "on");
+    CHECK_EQ(other.GetTreatment("big"), "off");
+    CHECK_EQ(backend.MembershipFetches(), fetches);
+
+    // A kill is not tied to a key.
+    s.backend.hub.Send(SseMessage(
+        Json{{"type", "SPLIT_KILL"}, {"changeNumber", 11}, {"splitName", "big"}, {"defaultTreatment", "killed"}},
+        ++s.ts, "xxxx_xxxx_splits"));
+    CHECK(Until([&] { return bound.GetTreatment("big") == "killed" && other.GetTreatment("big") == "killed"; }));
+}
+
+// STREAMING_RESET makes the stream authenticate again, for every key being served, and reconnect.
+SPLIT_TEST(device_streaming_reset_reauthenticates_for_every_served_key_and_reconnects) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    Streaming s(backend);
+    auto other = s.factory.client("dev2");
+    CHECK(other.WaitUntilReady(10s));
+    CHECK(Until([&] { return backend.hub.Connections() >= 2; }));
+    s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
+    CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
+    std::this_thread::sleep_for(300ms);
+    const auto auths = backend.server->Requests("/v2/auth").size();
+    const auto connections = backend.hub.Connections();
+
+    s.Send(Json{{"type", "CONTROL"}, {"controlType", "STREAMING_RESET"}});
+    CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() > auths; }));
+    const auto reauth = backend.server->Requests("/v2/auth");
+    if (reauth.size() > auths) CHECK_EQ(reauth[auths].raw_query, "s=1.3&users=dev&users=dev2");
+    CHECK(Until([&] { return backend.hub.Connections() > connections; }));
+    s.backend.hub.Send(SseOccupancy("control_pri", ++s.ts));
+    CHECK(Until([&] { return s.factory.status().mode == split::SyncMode::kStreaming; }));
+}
+
 SPLIT_TEST(device_streaming_fetches_for_unbounded_and_bounded_updates_and_revalidates) {
     Backend backend;
     backend.SetMemberships({}, 1, {"L1"}, 1);
@@ -532,13 +631,13 @@ SPLIT_TEST(device_streaming_falls_back_to_polling_when_authentication_fails) {
     Backend backend;
     backend.auth_status = 500;
     backend.SetMemberships({"s1"}, 1, {}, 1);
-    split::ClientSideFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
+    split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
     factory.BlockUntilReady(10s);
-    CHECK_EQ(factory.client().GetTreatment("dev", "seg"), "on");
+    CHECK_EQ(LegacyClient(factory).GetTreatment("dev", "seg"), "on");
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     // Polling keeps memberships current.
     backend.SetMemberships({}, 2, {}, 1);
-    CHECK(Until([&] { return factory.client().GetTreatment("dev", "seg") == "off"; }));
+    CHECK(Until([&] { return LegacyClient(factory).GetTreatment("dev", "seg") == "off"; }));
     CHECK_EQ(backend.hub.Connections(), std::size_t(0));
 }
 
@@ -547,7 +646,7 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
     backend.SetMemberships({"s1"}, 1, {}, 1);
     auto config = StreamingConfig(backend, "dev");
     config.streaming_enabled = false;
-    split::ClientSideFactory factory("device-sdk-key", config.key, config);
+    split::client_side::SplitFactory factory("device-sdk-key", config.key, config);
     factory.BlockUntilReady(10s);
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     CHECK(backend.server->Requests("/v2/auth").empty());
@@ -556,22 +655,8 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
 
 namespace {
 
-struct ClientTempDir {
-    std::filesystem::path path;
-    ClientTempDir() {
-        static std::atomic<int> counter{0};
-        std::random_device random;
-        path = std::filesystem::temp_directory_path() /
-               ("split-client-test-" + std::to_string(random()) + "-" + std::to_string(counter++));
-    }
-    ~ClientTempDir() {
-        std::error_code ec;
-        std::filesystem::remove_all(path, ec);
-    }
-};
-
 split::Config ClientConfig(const Backend& backend) {
-    auto config = split::client::Client::DefaultConfig();
+    split::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
     config.urls.streaming = backend.server->Url();
     config.streaming_enabled = false;
@@ -592,147 +677,39 @@ std::size_t PostedEvents(Backend& backend, const std::string& contains = {}) {
 
 }  // namespace
 
-SPLIT_TEST(client_defaults_suit_devices) {
-    const auto config = split::client::Client::DefaultConfig();
-    CHECK(config.streaming_enabled);
-    CHECK(config.features_refresh_rate == std::chrono::seconds(60));
-    CHECK(config.segments_refresh_rate == std::chrono::seconds(60));
-    CHECK(config.events_push_rate == std::chrono::seconds(60));
-    CHECK(config.events_first_push_window == std::chrono::seconds(10));
-}
-
-SPLIT_TEST(client_is_bound_to_its_identity_and_merges_attributes_per_call) {
-    Backend backend;
-    backend.SetMemberships({"s1"}, 1, {}, 1);
-    split::client::Client client("device-sdk-key", "dev", ClientConfig(backend));
-    client.BlockUntilReady(10s);
-    CHECK_EQ(client.MatchingKey(), "dev");
-    CHECK(client.factory().DeviceKey() == std::optional<std::string>("dev"));
-    CHECK_EQ(client.GetTreatment("seg"), "on");
-    CHECK_EQ(client.GetTreatment("plan"), "off");
-
-    CHECK(client.SetAttribute("plan", std::string("gold")));
-    CHECK_EQ(client.GetTreatment("plan"), "on");
-    CHECK((client.GetAttribute("plan") == std::optional<split::Value>(std::string("gold"))));
-    // A per-call attribute wins; the bound one is untouched.
-    const split::Attributes silver{{"plan", std::string("silver")}};
-    CHECK_EQ(client.GetTreatment("plan", &silver), "off");
-    CHECK_EQ(client.GetTreatment("plan"), "on");
-    CHECK((client.GetTreatments({"plan", "seg"}) == split::Treatments{{"plan", "on"}, {"seg", "on"}}));
-    CHECK_EQ(client.GetTreatmentDetails("plan").treatment, "on");
-
-    CHECK(!client.SetAttribute("", std::string("x")));
-    CHECK(!client.SetAttributes({{"ok", std::string("x")}, {"", std::string("y")}}));
-    CHECK(client.GetAttributes().size() == 1);
-    CHECK(client.RemoveAttribute("plan"));
-    CHECK(!client.RemoveAttribute("plan"));
-    CHECK_EQ(client.GetTreatment("plan"), "off");
-    CHECK(client.SetAttributes({{"plan", std::string("gold")}, {"x", std::int64_t(1)}}));
-    client.ClearAttributes();
-    CHECK(client.GetAttributes().empty());
-    CHECK_EQ(client.GetTreatment("plan"), "off");
-
-    // Events use the bound key and the default traffic type, or the one passed.
-    CHECK(client.Track("checkout", 3.0));
-    CHECK(client.Track("other", std::nullopt, nullptr, std::string("device")));
-    CHECK(client.Flush(10s));
-    CHECK_EQ(PostedEvents(backend, "\"key\":\"dev\""), std::size_t(2));
-    CHECK_EQ(PostedEvents(backend, "\"trafficTypeName\":\"user\""), std::size_t(1));
-    CHECK_EQ(PostedEvents(backend, "\"trafficTypeName\":\"device\""), std::size_t(1));
-    client.Destroy();
-    CHECK_EQ(client.GetTreatment("seg"), "control");
-}
-
-SPLIT_TEST(client_try_create_returns_the_client_or_the_error_without_throwing) {
-    Backend backend;
-    backend.SetMemberships({"s1"}, 1, {}, 1);
-    auto created = split::client::Client::TryCreate("device-sdk-key", "dev", ClientConfig(backend));
-    CHECK(created.ok() && !created.error);
-    created.value->BlockUntilReady(10s);
-    CHECK_EQ(created.value->MatchingKey(), "dev");
-    CHECK_EQ(created.value->GetTreatment("seg"), "on");
-    created.value->Destroy();
-
-    const auto bad_key = split::client::Client::TryCreate("", "dev", ClientConfig(backend));
-    CHECK(!bad_key.ok() && bad_key.error->kind() == split::SdkError::Kind::kInvalidSdkKey);
-    const auto bad_identity = split::client::Client::TryCreate("device-sdk-key", "", ClientConfig(backend));
-    CHECK(!bad_identity.ok() && bad_identity.error->kind() == split::SdkError::Kind::kStart);
-    // persistent_attributes without a cache directory is rejected by the constructor.
-    split::client::Options options;
-    options.persistent_attributes = true;
-    const auto no_directory = split::client::Client::TryCreate("device-sdk-key", "dev", ClientConfig(backend), options);
-    CHECK(!no_directory.ok() && no_directory.error->kind() == split::SdkError::Kind::kStart);
-}
-
-SPLIT_TEST(client_attributes_can_persist_between_runs_and_need_a_cache_directory) {
-    ClientTempDir dir;
-    Backend backend;
-    backend.SetMemberships({}, 1, {}, 1);
-    auto config = ClientConfig(backend);
-    config.device_cache = split::Config::DeviceCacheConfig{};
-    config.device_cache->directory = dir.path.string();
-    split::client::Options options;
-    options.persistent_attributes = true;
-    {
-        split::client::Client client("device-sdk-key", "dev", config, options);
-        client.BlockUntilReady(10s);
-        CHECK_EQ(client.GetTreatment("plan"), "off");
-        CHECK(client.SetAttribute("plan", std::string("gold")));
-        CHECK(client.SetAttribute("tags", std::vector<std::string>{"a", "b"}));
-        client.Destroy();
-    }
-    {
-        split::client::Client client("device-sdk-key", "dev", config, options);
-        client.BlockUntilReady(10s);
-        CHECK_EQ(client.GetTreatment("plan"), "on");
-        CHECK(client.GetAttributes().size() == 2);
-        client.Destroy();
-    }
-    {
-        // Another identity has its own attributes.
-        split::client::Client client("device-sdk-key", "other", config, options);
-        client.BlockUntilReady(10s);
-        CHECK(client.GetAttributes().empty());
-        client.Destroy();
-    }
-    {
-        // Without the option nothing is read or written.
-        split::client::Client client("device-sdk-key", "dev", config);
-        CHECK(client.GetAttributes().empty());
-        client.Destroy();
-    }
-    bool threw = false;
-    try {
-        split::client::Client client("device-sdk-key", "dev", ClientConfig(backend), options);
-    } catch (const split::SdkError&) {
-        threw = true;
-    }
-    CHECK(threw);
-}
-
 SPLIT_TEST(client_events_first_push_window_sends_before_a_full_period) {
     Backend backend;
     backend.SetMemberships({"s1"}, 1, {}, 1);
     auto config = ClientConfig(backend);
     config.events_push_rate = std::chrono::minutes(10);
     config.events_first_push_window = 300ms;
-    split::client::Client client("device-sdk-key", "dev", config);
-    client.BlockUntilReady(10s);
-    CHECK(client.Track("checkout"));
+    split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev"), config);
+    factory.BlockUntilReady(10s);
+    CHECK(factory.client().Track("user", "checkout"));
     CHECK(Until([&] { return PostedEvents(backend) == 1; }, 5s));
-    client.Destroy();
+    factory.Destroy();
 }
 
 #ifndef _WIN32
-// The client survives a fork() as the parent. The copy the child inherits must not hang on the
-// attribute lock or on threads that exist only in the parent, and a client made in the child works.
+// The factory survives a fork() as the parent. The copy the child inherits must not hang on locks or on
+// threads that exist only in the parent, and a factory made in the child works.
 SPLIT_TEST(client_inherited_through_fork_returns_control_and_a_new_one_works) {
+    // AddressSanitizer's runtime locks are not fork-safe: under ASan this hung or failed in most of 15 runs on
+    // GCC 11 and GCC 13 (see the note in fork_test.cpp).
+#if defined(__SANITIZE_ADDRESS__)
+    SKIP_TEST("fork under ASan can hang or kill the child (sanitizer runtime locks)");
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+    SKIP_TEST("fork under ASan can hang or kill the child (sanitizer runtime locks)");
+#endif
+#endif
     Backend backend;
     backend.SetMemberships({"s1"}, 1, {}, 1);
-    auto client = std::make_unique<split::client::Client>("device-sdk-key", "dev", ClientConfig(backend));
-    client->BlockUntilReady(10s);
-    CHECK(client->SetAttribute("plan", std::string("gold")));
-    CHECK_EQ(client->GetTreatment("seg"), "on");
+    auto factory =
+        std::make_unique<split::client_side::SplitFactory>("device-sdk-key", split::Key("dev"), ClientConfig(backend));
+    factory->BlockUntilReady(10s);
+    auto client = factory->client();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
 
     const pid_t pid = ::fork();
     CHECK(pid >= 0);
@@ -740,26 +717,18 @@ SPLIT_TEST(client_inherited_through_fork_returns_control_and_a_new_one_works) {
         ::alarm(30);
         int code = 0;
         try {
-            if (client->GetTreatment("seg") != "control")
+            if (client.GetTreatment("seg") != "control")
                 code = 1;
-            else if (client->GetTreatment("plan") != "control")
-                code = 2;
-            else if (client->SetAttribute("plan", std::string("silver")))
-                code = 3;
-            else if (client->GetAttribute("plan").has_value())
-                code = 4;
-            else if (!client->GetAttributes().empty())
-                code = 5;
-            else if (client->Track("checkout"))
+            else if (client.Track("user", "checkout"))
                 code = 6;
-            else if (client->IsReady())
+            else if (client.IsReady())
                 code = 7;
             else {
-                client->Destroy();
-                client.reset();  // must not join the threads that are not here
-                split::client::Client own("device-sdk-key", "dev", ClientConfig(backend));
+                factory->Destroy();
+                factory.reset();  // must not join the threads that are not here
+                split::client_side::SplitFactory own("device-sdk-key", split::Key("dev"), ClientConfig(backend));
                 own.BlockUntilReady(10s);
-                if (own.GetTreatment("seg") != "on") code = 8;
+                if (own.client().GetTreatment("seg") != "on") code = 8;
                 own.Destroy();
             }
         } catch (...) {
@@ -771,7 +740,7 @@ SPLIT_TEST(client_inherited_through_fork_returns_control_and_a_new_one_works) {
     CHECK_EQ(::waitpid(pid, &status, 0), pid);
     CHECK(WIFEXITED(status));
     CHECK_EQ(WIFEXITED(status) ? WEXITSTATUS(status) : -1, 0);
-    CHECK_EQ(client->GetTreatment("plan"), "on");
-    client->Destroy();
+    CHECK_EQ(client.GetTreatment("seg"), "on");
+    factory->Destroy();
 }
 #endif

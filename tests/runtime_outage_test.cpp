@@ -9,7 +9,9 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
+#include "legacy_client.hpp"
 #include "mock_server.hpp"
+#include "split/client_side.hpp"
 #include "split/split.hpp"
 
 using namespace std::chrono_literals;
@@ -124,8 +126,8 @@ split::Config DeviceConfig(const Service& service) {
     return config;
 }
 
-split::ClientSideFactory MakeFactory(const Service& service) {
-    return split::ClientSideFactory("outage-test-sdk-key", "device", DeviceConfig(service));
+split::client_side::SplitFactory MakeFactory(const Service& service) {
+    return split::client_side::SplitFactory("outage-test-sdk-key", "device", DeviceConfig(service));
 }
 
 }  // namespace
@@ -134,7 +136,7 @@ SPLIT_TEST(outage_after_ready_keeps_serving_the_flags_it_has_and_recovers) {
     Service service;
     auto factory = MakeFactory(service);
     factory.BlockUntilReady(10s);
-    auto client = factory.client();
+    auto client = LegacyClient(factory);
     CHECK_EQ(client.GetTreatment("device", "f"), "v1");
 
     service.behaviour = Behaviour::kServerError;
@@ -165,7 +167,7 @@ SPLIT_TEST(a_service_that_never_answers_does_not_block_evaluation_or_destroy) {
     CHECK(timed_out);
     CHECK(std::chrono::steady_clock::now() - waited < 3s);
 
-    auto client = factory.client();
+    auto client = LegacyClient(factory);
     const auto asked = std::chrono::steady_clock::now();
     CHECK_EQ(client.GetTreatment("device", "f"), "control");
     CHECK(std::chrono::steady_clock::now() - asked < 200ms);  // evaluation never waits for the network
@@ -185,7 +187,7 @@ SPLIT_TEST(bad_responses_never_make_the_sdk_ready_or_crash_it_and_it_recovers) {
         Service service;
         service.behaviour = bad;
         auto factory = MakeFactory(service);
-        auto client = factory.client();
+        auto client = LegacyClient(factory);
         CHECK(WaitUntil([&] { return service.FlagRequests() >= 1; }));
         CHECK(!factory.IsReady());
         CHECK_EQ(client.GetTreatment("device", "f"), "control");
@@ -202,7 +204,7 @@ SPLIT_TEST(bad_responses_after_ready_do_not_corrupt_the_flags_it_has) {
     Service service;
     auto factory = MakeFactory(service);
     factory.BlockUntilReady(10s);
-    auto client = factory.client();
+    auto client = LegacyClient(factory);
     CHECK_EQ(client.GetTreatment("device", "f"), "v1");
 
     service.version = 2;  // a newer version exists, but every answer is damaged
@@ -224,13 +226,13 @@ SPLIT_TEST(a_flapping_service_converges_on_the_latest_version) {
     Service service;
     auto factory = MakeFactory(service);
     factory.BlockUntilReady(10s);
-    auto client = factory.client();
+    auto client = LegacyClient(factory);
 
     for (int round = 2; round <= 8; ++round) {
         service.version = round;
         service.behaviour = round % 2 == 0 ? Behaviour::kServerError : Behaviour::kHealthy;
         std::this_thread::sleep_for(60ms);  // the outage flips faster than some polls complete
-        CHECK(!client.GetTreatment("device", "f").empty());
+        CHECK(client.GetTreatment("device", "f") != "control");
     }
 
     service.version = 9;

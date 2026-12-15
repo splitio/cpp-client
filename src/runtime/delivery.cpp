@@ -31,7 +31,9 @@ bool SleepBefore(Clock::time_point deadline, Millis delay) {
 
 bool IsPermanent(const ApiError& e) {
     const auto s = e.status();
-    return s && (*s == 400 || *s == 413 || *s == 422);
+    // 401 and 403 are not dropped: the key may be accepted later. They are posted once per flush instead
+    // (see `key_refused_`).
+    return s && IsClientErrorStatus(*s) && *s != 401 && *s != 403;
 }
 
 std::vector<core::Json> UniqueKeysCsBulks(const core::UniqueKeysTracker::Keys& cache, std::size_t max_bulk_size) {
@@ -68,7 +70,9 @@ DataSync::DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::sha
       senders_(std::move(senders)),
       storage_(std::move(storage)),
       config_(std::move(config)),
-      started_ms_(started_ms) {}
+      started_ms_(started_ms) {
+    config_.NormalizeRates();
+}
 
 void DataSync::NoteFailure(const ApiError& e) {
     const auto status = e.status();
@@ -285,10 +289,7 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         {config_.unique_keys_clear_rate, 0, clear, {}},
         {config_.metrics_refresh_rate, 0, stats, {}},
     }};
-    for (auto& t : tasks) {
-        t.period = std::max(t.period, Millis(1));
-        t.next = start + t.period;
-    }
+    for (auto& t : tasks) t.next = start + t.period;  // Periods are positive: see RuntimeConfig::NormalizeRates.
     if (config_.events_first_push_window > Millis(0)) {
         tasks[1].next = start + std::min(tasks[1].period, std::max(config_.events_first_push_window, Millis(1)));
     }

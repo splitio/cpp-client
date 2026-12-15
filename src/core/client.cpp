@@ -103,7 +103,7 @@ EvaluationResult Client::Evaluate(std::string_view key, const std::optional<std:
 bool Client::CheckUsable(Logs& logs) const {
     switch (state_) {
         case SdkState::kDestroyed: AddError(logs, kDestroyedMessage); return false;
-        case SdkState::kNotReady: AddError(logs, kNotReadyMessage); return true;
+        case SdkState::kNotReady: AddWarning(logs, kNotReadyMessage); return true;
         case SdkState::kReady: return true;
     }
     return true;

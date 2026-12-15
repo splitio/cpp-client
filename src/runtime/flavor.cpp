@@ -2,8 +2,10 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 
 #include "runtime/delivery.hpp"
+#include "runtime/key_registry.hpp"
 #include "runtime/senders.hpp"
 
 namespace split::runtime {
@@ -89,6 +91,7 @@ public:
     core::AttributeRules attribute_rules() const override { return core::AttributeRules::kServer; }
 
     Millis DefaultPollRate() const override { return Millis(30'000); }
+    bool EnforcesRateMinimums() const override { return true; }
     // A server can sit in the retry loop; the SyncTimings cap (the Go SDK's 10 minutes) applies.
     InitialSyncRetry InitialSyncRetryPolicy() const override { return {Millis::max(), false}; }
 
@@ -107,16 +110,20 @@ private:
 
 class ClientSideFlavor final : public Flavor {
 public:
-    explicit ClientSideFlavor(std::string matching_key) : key_(std::move(matching_key)) {}
+    explicit ClientSideFlavor(std::string matching_key)
+        : keys_(std::make_shared<KeyRegistry>(std::move(matching_key))) {}
 
-    bool Serves(const std::string& matching_key) const override { return matching_key == key_; }
-    std::string CacheIdentity() const override { return key_; }
+    bool Serves(const std::string& matching_key) const override { return keys_->Contains(matching_key); }
+    // Only the first key is persisted: the cache holds one identity.
+    std::string CacheIdentity() const override { return keys_->bootstrap_key(); }
 
     bool ReportsHost() const override { return false; }
     const UniqueKeysFormat& UniqueKeys() const override { return unique_keys_; }
     const char* SegmentsRateField() const override { return "ms"; }
-    // The token must cover the membership channels of the key.
-    void AddAuthQuery(Query& query) const override { query.emplace_back("users", key_); }
+    // The token must cover the membership channels of every served key.
+    void AddAuthQuery(Query& query) const override {
+        for (const auto& key : keys_->Keys()) query.emplace_back("users", key);
+    }
 
     const char* StreamPath() const override { return "sse"; }
     // Client-side SDKs identify themselves in the stream URL as well as in headers.
@@ -135,22 +142,23 @@ public:
 
     // 60 s, like the JS, Dart, Go and Java SDKs.
     Millis DefaultPollRate() const override { return Millis(60'000); }
+    bool EnforcesRateMinimums() const override { return false; }
     // A device that boots before its network is up must not stay not ready for minutes once the
     // network returns: wait at most one poll period, randomized so a fleet does not retry in step.
     // The Dart client-side SDK goes further and waits one poll period after a single attempt.
     InitialSyncRetry InitialSyncRetryPolicy() const override { return {Millis(60'000), true}; }
 
     std::shared_ptr<InMemoryStorage> MakeStorage(FlagSetsFilter filter) const override {
-        return std::make_shared<InMemoryStorage>(std::move(filter), key_);
+        return std::make_shared<InMemoryStorage>(std::move(filter), true);
     }
 
     std::unique_ptr<SegmentFeed> MakeSegmentFeed(SyncContext& sync, const HttpClient& http, const std::string& base_url,
                                                  const SdkMetadata& metadata) const override {
-        return MakeDeviceMemberships(sync, std::make_shared<MembershipsApi>(http, base_url, metadata), key_);
+        return MakeClientMemberships(sync, std::make_shared<MembershipsApi>(http, base_url, metadata), keys_);
     }
 
 private:
-    const std::string key_;
+    const std::shared_ptr<KeyRegistry> keys_;
     ClientUniqueKeys unique_keys_;
 };
 

@@ -43,7 +43,12 @@ Localhost::Localhost(LocalhostConfig config, EventSink sink, Logger logger, Sync
       timings_(timings),
       format_(core::FormatFromPath(config_.split_file)),
       storage_(std::make_shared<InMemoryStorage>(FlagSetsFilter(config_.flag_sets_filter))),
-      health_(std::make_shared<Health>()) {}
+      health_(std::make_shared<Health>()) {
+    UsePositiveRate(config_.features_refresh_rate, LocalhostConfig{}.features_refresh_rate, "featuresRefreshRate",
+                    logger_);
+    UsePositiveRate(config_.segments_refresh_rate, LocalhostConfig{}.segments_refresh_rate, "segmentsRefreshRate",
+                    logger_);
+}
 
 Localhost::~Localhost() { stop(); }
 
@@ -212,20 +217,23 @@ void Localhost::Refresh() {
 }
 
 void Localhost::Start() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (started_) return;
-    if (format_ != core::FlagFormat::kJson) {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (started_) return;
+        if (format_ == core::FlagFormat::kJson) {
+            started_ = true;
+            thread_ = std::thread([this] { Run(); });
+            return;
+        }
         LoadStatic();
         started_ = true;
-        health_->SetReady();
-        if (ready_callback_) ready_callback_();
-        return;
     }
-    started_ = true;
-    thread_ = std::thread([this] { Run(); });
+    // The ready callback is user code: it runs without the lock, so it may call back into the SDK.
+    MarkReady();
 }
 
 void Localhost::Run() {
+    worker_id_.store(std::this_thread::get_id());
     if (!health_->IsReady()) {
         Backoff backoff(timings_.on_demand_base, timings_.flags_on_demand_max);
         const unsigned attempts = std::max(timings_.on_demand_retries, 1u);
@@ -244,8 +252,8 @@ void Localhost::Run() {
     if (!config_.refresh_enabled) return;
     health_->SetMode(SyncMode::kPolling);
     using Clock = std::chrono::steady_clock;
-    const Millis flags_every = std::max(config_.features_refresh_rate, Millis(1));
-    const Millis segments_every = std::max(config_.segments_refresh_rate, Millis(1));
+    const Millis flags_every = config_.features_refresh_rate;
+    const Millis segments_every = config_.segments_refresh_rate;
     auto next_flags = Clock::now() + flags_every;
     auto next_segments = Clock::now() + segments_every;
     while (true) {
@@ -269,6 +277,10 @@ void Localhost::Run() {
 
 void Localhost::stop() {
     stop_.RequestStop();
+    // From the ready callback, `stop` runs on the worker thread, which cannot join itself. The thread ends
+    // by itself once the callback returns, because the stop was requested; the next `stop` from another
+    // thread, or the destructor, joins it. The object must not be destroyed from its own callback.
+    if (std::this_thread::get_id() == worker_id_.load()) return;
     std::thread thread;
     {
         std::lock_guard<std::mutex> lock(mutex_);

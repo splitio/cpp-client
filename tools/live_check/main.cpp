@@ -27,6 +27,7 @@
 #include <vector>
 
 #include <split/split.hpp>
+#include "split/client_side.hpp"
 
 namespace {
 
@@ -110,8 +111,8 @@ std::string Join(const std::vector<std::string>& items) {
 
 // Creates the factory and waits for ready. Returns false (after saying why) when it cannot.
 bool Open(const std::string& key, const std::string& device, const split::Config& config,
-          std::optional<split::ClientSideFactory>* factory) {
-    auto created = split::ClientSideFactory::TryCreate(key, device, config);
+          std::optional<split::client_side::SplitFactory>* factory) {
+    auto created = split::client_side::SplitFactory::TryCreate(key, device, config);
     if (!created.ok()) {
         Say(std::string("create failed: ") + Redact(created.error->what()));
         return false;
@@ -127,31 +128,41 @@ bool Open(const std::string& key, const std::string& device, const split::Config
     return true;
 }
 
-int Discover(split::ClientSideFactory& factory, const std::string& device) {
+int Discover(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device) {
     Describe(factory);
     const auto views = factory.Manager().Splits();
     Say("flags synchronized: " + std::to_string(views.size()));
     for (const auto& view : views) {
-        const auto result = factory.client().GetTreatmentDetails(device, view.name);
-        Say("  " + view.name + " [" + view.traffic_type + (view.killed ? ", killed" : "") + "] treatments=" +
-            Join(view.treatments) + " default=" + view.default_treatment + " -> " + result.treatment +
+        const auto result = factory.client().GetTreatmentDetails(view.name);
+        Say("  " + view.name + " [" + view.traffic_type + (view.killed ? ", killed" : "") +
+            "] treatments=" + Join(view.treatments) + " default=" + view.default_treatment + " -> " + result.treatment +
             " (label: " + result.label.value_or("-") + ", cn " + std::to_string(result.change_number.value_or(0)) +
             (result.config ? ", config " + *result.config : "") + ")");
     }
     return views.empty() ? 1 : 0;
 }
 
-int Evaluate(split::ClientSideFactory& factory, const std::string& device, int argc, char** argv) {
+int Evaluate(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     int failures = 0;
+    int checked = 0;
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
         const size_t eq = arg.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) {
+            ++failures;
+            Say("FAIL malformed expectation (want FLAG=EXPECTED): " + arg);
+            continue;
+        }
+        ++checked;
         const std::string flag = arg.substr(0, eq), expected = arg.substr(eq + 1);
-        const std::string actual = factory.client().GetTreatment(device, flag);
+        const std::string actual = factory.client().GetTreatment(flag);
         const bool ok = actual == expected;
         failures += ok ? 0 : 1;
         Say(std::string(ok ? "PASS " : "FAIL ") + flag + ": expected " + expected + ", got " + actual);
+    }
+    if (checked == 0) {
+        Say("FAIL no FLAG=EXPECTED pairs supplied");
+        return 2;
     }
     return failures == 0 ? 0 : 1;
 }
@@ -199,17 +210,17 @@ std::vector<RuleCase> RuleCases() {
 }
 
 // Run with a device key that is not whitelisted and not in any segment, then with "mayank".
-int Rules(split::ClientSideFactory& factory, const std::string& device) {
+int Rules(split::client_side::SplitFactory& factory, const std::string& device) {
     int failures = 0;
     for (const RuleCase& rule : RuleCases()) {
-        const auto details = factory.client().GetTreatmentDetails(device, rule.flag, &rule.attributes);
+        const auto details = factory.client().GetTreatmentDetails(rule.flag, &rule.attributes);
         const std::string& actual = details.treatment;
         const bool ok = rule.expected == "?" || actual == rule.expected;
         failures += ok ? 0 : 1;
         std::cout << (ok ? "" : "MISMATCH ") << rule.flag << "|" << rule.inputs << "|" << actual << "|" << rule.expected
                   << "|" << details.label.value_or("-") << std::endl;
     }
-    const std::string whitelisted = factory.client().GetTreatment(device, "rsdk_whitelist");
+    const std::string whitelisted = factory.client().GetTreatment("rsdk_whitelist");
     const std::string want = device == "mayank" ? "on" : "off";
     failures += whitelisted == want ? 0 : 1;
     std::cout << (whitelisted == want ? "" : "MISMATCH ") << "rsdk_whitelist|key=" << device << "|" << whitelisted
@@ -217,7 +228,7 @@ int Rules(split::ClientSideFactory& factory, const std::string& device) {
     return failures == 0 ? 0 : 1;
 }
 
-int Watch(split::ClientSideFactory& factory, const std::string& device, int argc, char** argv) {
+int Watch(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     const int duration = argc > 4 ? std::atoi(argv[4]) : 120;
     const char* flag = std::getenv("SPLIT_LIVE_WATCH_FLAG");
     factory.client().On(split::SdkEvent::kSdkUpdate, [](split::SdkEvent, const split::EventMetadata* metadata) {
@@ -228,7 +239,7 @@ int Watch(split::ClientSideFactory& factory, const std::string& device, int argc
     });
     Say("watching for " + std::to_string(duration) + " s; change something in the staging UI now");
     split::SyncMode last = factory.status().mode;
-    std::string treatment = flag ? factory.client().GetTreatment(device, flag) : "";
+    std::string treatment = flag ? factory.client().GetTreatment(flag) : "";
     Say(std::string("mode: ") + ModeName(last));
     if (flag) Say(std::string(flag) + " = " + treatment);
     for (int i = 0; i < duration * 5; ++i) {
@@ -237,19 +248,19 @@ int Watch(split::ClientSideFactory& factory, const std::string& device, int argc
         if (mode != last) Say(std::string("mode: ") + ModeName(mode));
         last = mode;
         if (!flag) continue;
-        const std::string now = factory.client().GetTreatment(device, flag);
+        const std::string now = factory.client().GetTreatment(flag);
         if (now != treatment) Say(std::string(flag) + " changed: " + treatment + " -> " + now);
         treatment = now;
     }
     return 0;
 }
 
-int Track(split::ClientSideFactory& factory, const std::string& device) {
+int Track(split::client_side::SplitFactory& factory, const std::string& device) {
     const auto client = factory.client();
     const auto views = factory.Manager().Splits();
-    for (const auto& view : views) client.GetTreatment(device, view.name);
+    for (const auto& view : views) client.GetTreatment(view.name);
     const std::string traffic = views.empty() ? "user" : views.front().traffic_type;
-    const bool queued = client.Track(device, traffic, "cpp_sdk_live_check", 1.0);
+    const bool queued = client.Track(traffic, "cpp_sdk_live_check", 1.0);
     Say(std::string("Track queued: ") + (queued ? "yes" : "no") + " (traffic type " + traffic + ")");
     const bool delivered = client.Flush(seconds(15));
     Say(std::string("Flush delivered everything: ") + (delivered ? "yes" : "no"));
@@ -264,17 +275,17 @@ int Negative(const std::string& key, const std::string& device) {
         failures += ok ? 0 : 1;
     };
     {
-        auto result = split::ClientSideFactory::TryCreate("", device, BaseConfig());
+        auto result = split::client_side::SplitFactory::TryCreate("", device, BaseConfig());
         expect("empty key is an error value", !result.ok());
     }
     {
-        auto result = split::ClientSideFactory::TryCreate(key, "", BaseConfig());
+        auto result = split::client_side::SplitFactory::TryCreate(key, "", BaseConfig());
         expect("empty device key is an error value", !result.ok());
     }
     {  // a wrong key is rejected by the service; the SDK must stay quiet, usable and non-blocking
         auto config = BaseConfig();
         config.retry_enabled = false;
-        auto result = split::ClientSideFactory::TryCreate("0000000000000000000000000000000000bad", device, config);
+        auto result = split::client_side::SplitFactory::TryCreate("0000000000000000000000000000000000bad", device, config);
         bool threw = false, ready = true;
         const auto begin = Clock::now();
         if (result.ok()) {
@@ -285,7 +296,7 @@ int Negative(const std::string& key, const std::string& device) {
             } catch (...) {
                 threw = true;
             }
-            const std::string treatment = result.value->client().GetTreatment(device, "any_flag");
+            const std::string treatment = result.value->client().GetTreatment("any_flag");
             expect("bad key evaluates to control", treatment == "control");
             result.value->Destroy();
         }
@@ -295,7 +306,7 @@ int Negative(const std::string& key, const std::string& device) {
     {  // nothing listens on port 1: waits time out, evaluation answers at once
         auto config = BaseConfig();
         config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
-        auto result = split::ClientSideFactory::TryCreate(key, device, config);
+        auto result = split::client_side::SplitFactory::TryCreate(key, device, config);
         bool timed_out = false;
         if (result.ok()) {
             try {
@@ -304,7 +315,7 @@ int Negative(const std::string& key, const std::string& device) {
                 timed_out = error.kind() == split::SdkError::Kind::kTimeout;
             }
             const auto begin = Clock::now();
-            const std::string treatment = result.value->client().GetTreatment(device, "any_flag");
+            const std::string treatment = result.value->client().GetTreatment("any_flag");
             expect("unreachable service: evaluation is control and instant",
                    treatment == "control" && Clock::now() - begin < milliseconds(200));
             result.value->Destroy();
@@ -324,7 +335,7 @@ std::string Rss() {
     return "rss" + rss + " threads" + threads;
 }
 
-int Soak(split::ClientSideFactory& factory, const std::string& device, int argc, char** argv) {
+int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     const int duration = argc > 4 ? std::atoi(argv[4]) : 600;
     const auto views = factory.Manager().Splits();
     std::atomic<long> evaluations{0};
@@ -332,7 +343,7 @@ int Soak(split::ClientSideFactory& factory, const std::string& device, int argc,
     std::thread worker([&] {
         while (!stop) {
             for (const auto& view : views) {
-                factory.client().GetTreatment(device, view.name);
+                factory.client().GetTreatment(view.name);
                 ++evaluations;
             }
             std::this_thread::sleep_for(milliseconds(50));
@@ -346,6 +357,112 @@ int Soak(split::ClientSideFactory& factory, const std::string& device, int argc,
     stop = true;
     worker.join();
     return 0;
+}
+
+// Evaluates all the time while something else (tools/live_check/outage.sh) cuts and restores the network path
+// to the real service. Tests what a device sees: evaluation must stay instant and unchanged, Flush must not
+// hang, and the SDK must recover on its own. Starts the factory without waiting, so a cold start during an
+// outage is covered too.
+int Outage(const std::string& key, const std::string& device, int argc, char** argv) {
+    const int duration = argc > 4 ? std::atoi(argv[4]) : 240;
+    auto created = split::client_side::SplitFactory::TryCreate(key, device, BaseConfig());
+    if (!created.ok()) {
+        Say(std::string("create failed: ") + Redact(created.error->what()));
+        return 1;
+    }
+    std::optional<split::client_side::SplitFactory> factory;
+    factory.emplace(*created.value);
+    const auto client = factory->client();
+
+    std::atomic<bool> stop{false};
+    std::atomic<long> flush_overruns{0}, flushes{0}, flush_failures{0};
+    std::thread tracker([&] {  // Track and Flush every 15 s: during an outage Flush must return in time
+        for (int round = 0; !stop; ++round) {
+            for (int i = 0; i < 60 && !stop; ++i) std::this_thread::sleep_for(milliseconds(250));
+            if (stop) break;
+            const auto begin = Clock::now();
+            client.Track("user", "cpp_sdk_outage_check", 1.0);
+            const bool delivered = client.Flush(seconds(5));
+            const long took = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - begin).count());
+            ++flushes;
+            flush_failures += delivered ? 0 : 1;
+            flush_overruns += took > 7000 ? 1 : 0;
+            Say("Flush: " + std::string(delivered ? "delivered" : "not delivered") + " in " + std::to_string(took) +
+                " ms");
+        }
+    });
+
+    std::map<std::string, std::string> baseline;
+    long evaluations = 0, mismatches = 0, exceptions = 0, slow = 0, max_eval_us = 0, ready_ms = -1;
+    int ready_changes = 0;
+    bool was_ready = false;
+    split::SyncMode last_mode = split::SyncMode::kIdle;
+    Say("outage run for " + std::to_string(duration) + " s");
+    const auto end = Clock::now() + seconds(duration);
+    long next_beat = 0;
+    while (Clock::now() < end) {
+        try {
+            const split::Status status = factory->status();
+            if (status.ready != was_ready || status.mode != last_mode) {
+                Say(std::string("status: ready=") + (status.ready ? "yes" : "no") + " mode=" + ModeName(status.mode));
+                if (status.ready != was_ready) ++ready_changes;
+                was_ready = status.ready;
+                last_mode = status.mode;
+            }
+            if (status.ready && baseline.empty()) {
+                ready_ms = Elapsed();
+                for (const auto& view : factory->Manager().Splits())
+                    baseline[view.name] = client.GetTreatment(view.name);
+                Say("ready after " + std::to_string(ready_ms) + " ms; baseline of " + std::to_string(baseline.size()) +
+                    " flags taken");
+            }
+            const auto begin = Clock::now();
+            if (baseline.empty()) {  // not ready yet: control, at once
+                if (client.GetTreatment("any_flag") != "control") ++mismatches;
+                ++evaluations;
+            } else {
+                for (const auto& [flag, expected] : baseline) {
+                    if (client.GetTreatment(flag) != expected) {
+                        ++mismatches;
+                        Say("CHANGED " + flag + ": expected " + expected);
+                    }
+                    ++evaluations;
+                }
+            }
+            const long us =
+                static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count());
+            max_eval_us = std::max(max_eval_us, us);
+            if (us > 200000) ++slow;
+            if (Elapsed() >= next_beat) {
+                next_beat = Elapsed() + 10000;
+                Say("beat: ready=" + std::string(status.ready ? "yes" : "no") + " mode=" + ModeName(status.mode) +
+                    " evaluations=" + std::to_string(evaluations) + " max_pass_us=" + std::to_string(max_eval_us) +
+                    " last_flags_sync_ms=" + std::to_string(status.last_flags_sync_ms));
+            }
+        } catch (const std::exception& error) {
+            ++exceptions;
+            Say(std::string("EXCEPTION ") + Redact(error.what()));
+        }
+        std::this_thread::sleep_for(milliseconds(250));
+    }
+    stop = true;
+    tracker.join();
+    const split::Status last = factory->status();
+    const auto destroy_begin = Clock::now();
+    factory->Destroy();
+    const long destroy_ms =
+        static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - destroy_begin).count());
+
+    Say("summary: ready_first_at_ms=" + std::to_string(ready_ms) + " ready_changes=" + std::to_string(ready_changes) +
+        " final_ready=" + (last.ready ? "yes" : "no") + " final_mode=" + ModeName(last.mode) +
+        " evaluations=" + std::to_string(evaluations) + " changed_or_wrong=" + std::to_string(mismatches) +
+        " max_pass_us=" + std::to_string(max_eval_us) + " slow_passes=" + std::to_string(slow) +
+        " exceptions=" + std::to_string(exceptions) + " flushes=" + std::to_string(flushes.load()) +
+        " flush_not_delivered=" + std::to_string(flush_failures.load()) +
+        " flush_overruns=" + std::to_string(flush_overruns.load()) + " destroy_ms=" + std::to_string(destroy_ms));
+    const bool ok =
+        mismatches == 0 && slow == 0 && exceptions == 0 && flush_overruns == 0 && destroy_ms < 6000 && last.ready;
+    return ok ? 0 : 1;
 }
 
 }  // namespace
@@ -364,7 +481,8 @@ int main(int argc, char** argv) {
         Say("environment: " + std::string(Urls().sdk.find("split-stage") != std::string::npos ? "staging" : "prod") +
             ", streaming " + (BaseConfig().streaming_enabled ? "on" : "off"));
         if (mode == "negative") return Negative(g_secret, device);
-        std::optional<split::ClientSideFactory> factory;
+        if (mode == "outage") return Outage(g_secret, device, argc, argv);
+        std::optional<split::client_side::SplitFactory> factory;
         if (!Open(g_secret, device, BaseConfig(), &factory)) return 1;
         int code = 2;
         if (mode == "discover") code = Discover(*factory, device);

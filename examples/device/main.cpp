@@ -5,6 +5,7 @@
 #include <string>
 
 #include <split/split.hpp>
+#include "split/client_side.hpp"
 
 #ifdef SPLIT_SAMPLE_OPENFEATURE
 #include <openfeature/openfeature_api.h>
@@ -41,7 +42,7 @@ int main(int argc, char** argv) {
         config.streaming_enabled = false;
         // Never print messages that could contain request details or credentials.
         config.logger = [](split::LogLevel, const std::string&) {};
-        split::ClientSideFactory factory(sdk_key, matching_key, config);
+        split::client_side::SplitFactory factory(sdk_key, matching_key, config);
         try {
 #ifdef SPLIT_SAMPLE_OPENFEATURE
             auto& api = openfeature::OpenFeatureAPI::GetInstance();
@@ -52,7 +53,7 @@ int main(int argc, char** argv) {
             api.Shutdown();
 #else
             factory.BlockUntilReady(std::chrono::seconds(10));
-            const auto result = factory.client().GetTreatmentDetails(matching_key, argv[1]);
+            const auto result = factory.client().GetTreatmentDetails(argv[1]);
             const bool succeeded = !result.error.has_value();
 #endif
             std::cout << (succeeded ? "Evaluation succeeded.\n" : "Evaluation used a safe fallback.\n");

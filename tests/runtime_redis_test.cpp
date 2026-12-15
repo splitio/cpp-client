@@ -36,7 +36,9 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "runtime/redis.hpp"
+#include "split/server_side.hpp"
 #include "split/split.hpp"
+#include "split/version.hpp"
 
 using namespace split::runtime;
 using split::core::Json;
@@ -140,7 +142,7 @@ void RoundTrip(const split::RedisConfig& redis) {
     cfg.machine_name = "host-a";
     cfg.logger = [](split::LogLevel, const std::string&) {};
     {
-        split::SplitFactory factory("redis-sdk-key", cfg);
+        split::server_side::SplitFactory factory("redis-sdk-key", cfg);
         factory.BlockUntilReady(std::chrono::seconds(5));
         auto client = factory.client();
         CHECK_EQ(client.GetTreatment("k1", "rf1"), "on");
@@ -151,19 +153,19 @@ void RoundTrip(const split::RedisConfig& redis) {
         CHECK(std::find(names.begin(), names.end(), "rf1") != names.end());
         factory.Destroy();
     }
-    const auto r = admin.Pipeline(
-        {{"LRANGE", admin.key("SPLITIO.impressions"), "0", "-1"},
-         {"TTL", admin.key("SPLITIO.impressions")},
-         {"LRANGE", admin.key("SPLITIO.events"), "0", "-1"},
-         {"HGETALL", admin.key("SPLITIO.impressions.count")},
-         {"HGETALL", admin.key("SPLITIO.telemetry.latencies")},
-         {"HGET", admin.key("SPLITIO.telemetry.init"), "cpp-" + std::string(split::Version()) + "/host-a/10.0.0.1"}},
-        true);
+    const auto r = admin.Pipeline({{"LRANGE", admin.key("SPLITIO.impressions"), "0", "-1"},
+                                   {"TTL", admin.key("SPLITIO.impressions")},
+                                   {"LRANGE", admin.key("SPLITIO.events"), "0", "-1"},
+                                   {"HGETALL", admin.key("SPLITIO.impressions.count")},
+                                   {"HGETALL", admin.key("SPLITIO.telemetry.latencies")},
+                                   {"HGET", admin.key("SPLITIO.telemetry.init"),
+                                    std::string(split::ServerSideSdkVersion()) + "/host-a/10.0.0.1"}},
+                                  true);
     CHECK_EQ(r[0].elements.size(), 2u);
     if (r[0].elements.size() == 2) {
         const auto first = Json::parse(Str(r[0].elements[0]));
         CHECK(first["i"]["k"] == "k1" && first["i"]["f"] == "rf1" && first["i"]["t"] == "on");
-        CHECK(Str(r[0].elements[0]).rfind("{\"m\": {\"s\": \"cpp-", 0) == 0);
+        CHECK(Str(r[0].elements[0]).rfind("{\"m\": {\"s\": \"cpp_mt-", 0) == 0);
     }
     CHECK(r[1].integer > 3500 && r[1].integer <= 3600);
     CHECK_EQ(r[2].elements.size(), 1u);
@@ -245,7 +247,7 @@ SPLIT_TEST(redis_unreachable_server_fails_reads_and_keeps_the_sdk_not_ready) {
     split::Config cfg;
     cfg.redis = redis;
     cfg.logger = [](split::LogLevel, const std::string&) {};
-    split::SplitFactory factory("redis-down-key", cfg);
+    split::server_side::SplitFactory factory("redis-down-key", cfg);
     CHECK(!factory.IsReady());
     CHECK_EQ(factory.client().GetTreatment("k1", "f1"), "control");
     factory.Destroy();

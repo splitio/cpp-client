@@ -41,16 +41,20 @@ bool EventsManager::PrerequisitesMet(SdkEvent event) const {
     return !p || Triggered(*p);
 }
 
+bool EventsManager::ReplaysToLateHandler(SdkEvent event) const {
+    switch (event) {
+        case SdkEvent::kSdkReady: return Triggered(event);
+        case SdkEvent::kSdkReadyTimedOut: return Triggered(event) && !Triggered(SdkEvent::kSdkReady);
+        case SdkEvent::kSdkUpdate: return false;
+        case SdkEvent::kSdkReadyFromCache: return Triggered(event);
+    }
+    return false;
+}
+
 bool EventsManager::RegisterHandler(SdkEvent event) {
     const auto it = subscriptions_.find(event);
     if (it != subscriptions_.end() && it->second.has_handler) return false;
-    bool fire_now = false;
-    switch (event) {
-        case SdkEvent::kSdkReady: fire_now = Triggered(event); break;
-        case SdkEvent::kSdkReadyTimedOut: fire_now = Triggered(event) && !Triggered(SdkEvent::kSdkReady); break;
-        case SdkEvent::kSdkUpdate: fire_now = false; break;
-        case SdkEvent::kSdkReadyFromCache: fire_now = Triggered(event); break;
-    }
+    const bool fire_now = ReplaysToLateHandler(event);
     subscriptions_[event] = Subscription{fire_now, true};
     return fire_now;
 }

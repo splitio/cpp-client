@@ -80,9 +80,9 @@ struct Config {
     // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
     bool streaming_enabled = true;
     // Flag polling period (`featuresRefreshRate`). Also the localhost refresh period. Unset picks
-    // 30 s for a ServerSideFactory and for localhost, and 60 s for a ClientSideFactory.
+    // 30 s for a server_side::SplitFactory and for localhost, and 60 s for a client_side::SplitFactory.
     std::optional<Millis> features_refresh_rate;
-    // Segment polling period (`segmentsRefreshRate`); for a ClientSideFactory, the membership
+    // Segment polling period (`segmentsRefreshRate`); for a client_side::SplitFactory, the membership
     // polling period. Unset picks the same defaults as `features_refresh_rate`.
     std::optional<Millis> segments_refresh_rate;
     // Usage statistics period (`metricsRefreshRate`, minimum 60 s).
@@ -92,20 +92,26 @@ struct Config {
     std::optional<Millis> impressions_refresh_rate;
     std::size_t impressions_bulk_size = 5000;
     // Impressions kept for delivery, and for the impression listener, before new ones are
-    // dropped. 0 is invalid: it is logged and replaced by the default.
+    // dropped. 0 is invalid: it is logged and replaced by the default. The default is 10,000, a bound for the
+    // memory of a device or set-top box; the JavaScript and mobile SDKs default to 30,000.
     std::size_t impressions_queue_size = 10000;
-    // Events delivery period (`eventsPushRate`).
+    // Events delivery period (`eventsPushRate`). The default is 10 s, so data from a short-lived device session
+    // goes out soon; the JavaScript and Dart SDKs push every 60 s and the mobile SDKs every 1800 s.
     Millis events_push_rate{10'000};
     // When non-zero and shorter than events_push_rate, the first events push happens after this
     // long, so events from a short-lived session are not left waiting for a full period
-    // (`eventsFirstPushWindow`; Harness client SDKs use 10 s).
+    // (`eventsFirstPushWindow`; Harness client SDKs use 10 s). The default 0 turns it off: with a 10 s
+    // period a separate first window would change nothing.
     Millis events_first_push_window{0};
     std::size_t events_bulk_size = 5000;
     // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and
-    // replaced by the default.
+    // replaced by the default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
     std::size_t events_queue_size = 10000;
     bool labels_enabled = true;
-    // When false, machine name and IP are neither sent nor put in impressions (`IPAddressesEnabled`).
+    // Server-side only (`IPAddressesEnabled`). When false, machine name and IP are neither sent (the
+    // SplitSDKMachineIP and SplitSDKMachineName headers, the consumer-mode metadata) nor put in impressions;
+    // both read "NA". A client_side::SplitFactory ignores this setting, and machine_name and machine_ip
+    // below: it never detects or sends a host name or IP address, whatever is configured.
     bool ip_addresses_enabled = true;
     ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
     ImpressionListener impression_listener;
@@ -125,6 +131,16 @@ struct Config {
     bool retry_enabled = true;
     // How long `destroy` may spend flushing impressions, events and telemetry.
     Millis flush_timeout{5000};
+    // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
+    // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the
+    // event; nobody has to call WaitUntilReady or BlockUntilReady. A client_side::SplitFactory times each key
+    // separately: the first key's window starts at creation, and a key added later with factory.client(key)
+    // gets the time left until the factory's deadline, or a full window of its own when that has passed. The
+    // event fires only for a key that is not ready then, and never after kSdkReady. It does not stop the
+    // initialization: kSdkReady can still follow, and evaluations before it return control. Zero or a negative
+    // value turns the timer off. WaitUntilReady and BlockUntilReady keep their own timeouts. Destroy cancels
+    // the timer.
+    Millis ready_timeout{10'000};
     // Localhost definitions file (`splitFile`, `~/.split`) and segment directory
     // (`segmentDirectory`, `~`). Empty means the defaults.
     std::string split_file;
@@ -142,7 +158,7 @@ struct Config {
     Millis redis_local_cache_ttl{5000};
     // Receives the SDK's log lines. Unset writes warnings and errors to stderr.
     Logger logger;
-    // The options below apply to a ClientSideFactory only; a ServerSideFactory ignores them.
+    // The options below apply to a client_side::SplitFactory only; a server_side::SplitFactory ignores them.
     // Client-side mode: keep the synchronized definitions on disk so the next start can evaluate
     // at once, from data that may be stale, while synchronization runs (the kSdkReadyFromCache
     // event).
@@ -164,7 +180,7 @@ struct Config {
     // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
     // later with Factory::SetUserConsent.
     UserConsent user_consent = UserConsent::kGranted;
-    // ClientSideFactory only: largest accepted HTTP response body, in bytes. 0 is invalid.
+    // client_side::SplitFactory only: largest accepted HTTP response body, in bytes. 0 is invalid.
     std::size_t device_max_response_bytes = 8 * 1024 * 1024;
 };
 

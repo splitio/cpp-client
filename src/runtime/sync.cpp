@@ -55,8 +55,16 @@ void SyncContext::Emit(InternalEvent event, const NameSet& names) const {
     if (sink_) sink_(event, names);
 }
 
-FetchOptions SyncContext::FlagOptions(std::optional<std::int64_t> till) const {
-    return FetchOptions{true, till, storage_->flag_sets_filter().QueryValue()};
+void SyncContext::EmitKeySegments(const std::string& key, const NameSet& names) const {
+    if (key_sink_) {
+        key_sink_(key, names);
+    } else {
+        Emit(InternalEvent::kSegmentsUpdated, names);
+    }
+}
+
+FetchOptions SyncContext::FlagOptions(std::optional<std::int64_t> till, FetchTrigger trigger) const {
+    return FetchOptions{trigger == FetchTrigger::kStreaming, till, storage_->flag_sets_filter().QueryValue()};
 }
 
 std::optional<core::Flag> SyncContext::ParseFlag(const core::Json& raw) const {
@@ -101,7 +109,8 @@ FlagsFetch SyncContext::FetchPage(std::int64_t cn, std::int64_t rbs_cn, const Fe
         }
         logger_.Error("Exception raised while fetching feature flags");
         logger_.Debug(std::string("Exception information: ") + e.what());
-        throw SyncError(SyncError::Kind::kApi, e.what());
+        const bool client_error = e.status() && IsClientErrorStatus(*e.status());
+        throw SyncError(client_error ? SyncError::Kind::kClientError : SyncError::Kind::kApi, e.what());
     }
 }
 
@@ -190,15 +199,16 @@ SyncContext::FlagSyncAttempt SyncContext::AttemptFlagSync(const FetchOptions& op
     }
 }
 
-NameSet SyncContext::SynchronizeFlags(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till) {
+NameSet SyncContext::SynchronizeFlags(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till,
+                                      FetchTrigger trigger) {
     const unsigned retries = timings_.on_demand_retries;
-    FlagSyncAttempt first = AttemptFlagSync(FlagOptions(std::nullopt), till, rbs_till);
+    FlagSyncAttempt first = AttemptFlagSync(FlagOptions(std::nullopt, trigger), till, rbs_till);
     if (first.ok) {
         logger_.Debug("Refresh completed in " + std::to_string(retries - first.remaining) + " attempts.");
         health_->RecordSuccess(Resource::kFlags);
         return std::move(first.segments);
     }
-    FlagSyncAttempt bypass = AttemptFlagSync(FlagOptions(first.change_number), till, rbs_till);
+    FlagSyncAttempt bypass = AttemptFlagSync(FlagOptions(first.change_number, trigger), till, rbs_till);
     first.segments.insert(bypass.segments.begin(), bypass.segments.end());
     if (bypass.ok) {
         logger_.Debug("Refresh completed bypassing the CDN in " + std::to_string(retries - bypass.remaining) +
@@ -212,11 +222,11 @@ NameSet SyncContext::SynchronizeFlags(std::optional<std::int64_t> till, std::opt
 }
 
 void SyncContext::SynchronizeSplits(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till,
-                                    bool sync_segments) {
+                                    bool sync_segments, FetchTrigger trigger) {
     logger_.Debug("Starting feature flags synchronization");
     NameSet segments;
     try {
-        segments = SynchronizeFlags(till, rbs_till);
+        segments = SynchronizeFlags(till, rbs_till, trigger);
     } catch (const SyncError& e) {
         logger_.Error(e.kind() == SyncError::Kind::kUriTooLong ? "Failed syncing feature flags due to long URI"
                                                                : "Failed syncing feature flags");
@@ -243,6 +253,10 @@ SyncAllResult SyncContext::SyncAll(bool retry) {
             logger_.Error(std::string("Exception caught when trying to sync all data: feature flags sync failed (") +
                           e.what() + ")");
             if (!retry) break;
+            if (e.kind() == SyncError::Kind::kClientError) {
+                logger_.Error("The request was rejected; it will not be retried until the next poll");
+                break;
+            }
         }
         if (stop_->WaitFor(backoff.NextWait())) break;
     }
@@ -253,12 +267,46 @@ SyncAllResult SyncContext::SyncAll(bool retry) {
 
 void SyncContext::Poll(Millis flags_every, Millis segments_every) { Poll(flags_every, segments_every, *stop_); }
 
-void SyncContext::Poll(Millis flags_every, Millis segments_every, const StopSignal& stop) {
+namespace {
+
+// A thread that is stopped and joined when the scope ends, however it ends. A std::thread destroyed
+// while joinable ends the process, so an exception must not be able to skip the join.
+class ScopedThread {
+public:
+    ScopedThread(std::shared_ptr<StopSignal> done, std::thread thread)
+        : done_(std::move(done)), thread_(std::move(thread)) {}
+    ScopedThread(const ScopedThread&) = delete;
+    ScopedThread& operator=(const ScopedThread&) = delete;
+    ~ScopedThread() {
+        done_->RequestStop();
+        if (thread_.joinable()) thread_.join();
+    }
+
+private:
+    std::shared_ptr<StopSignal> done_;
+    std::thread thread_;
+};
+
+}  // namespace
+
+void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& stop) {
+    // Callers pass positive periods (RuntimeConfig::NormalizeRates); the floor only guards a direct caller.
     flags_every = std::max(flags_every, Millis(1));
     segments_every = std::max(segments_every, Millis(1));
-    std::thread segments([&] {
-        while (!stop.WaitFor(segments_every) && !stop_->StopRequested()) segment_feed_->Synchronize(std::nullopt);
-    });
+    // Stops with `stop`, or when this function ends (normally or by an exception).
+    const auto done = stop.Child();
+    ScopedThread segments(done, std::thread([this, done, segments_every] {
+                              while (!done->WaitFor(segments_every) && !stop_->StopRequested()) {
+                                  // Nothing may leave the thread: the next period tries again.
+                                  try {
+                                      segment_feed_->Synchronize(std::nullopt);
+                                  } catch (const std::exception&) {
+                                      logger_.Error("Unexpected exception while polling segments");
+                                  } catch (...) {
+                                      logger_.Error("Unexpected exception while polling segments");
+                                  }
+                              }
+                          }));
     while (!stop.WaitFor(flags_every) && !stop_->StopRequested()) {
         if (!synced_.load()) {
             SyncAll(false);
@@ -269,7 +317,6 @@ void SyncContext::Poll(Millis flags_every, Millis segments_every, const StopSign
         } catch (const SyncError&) {
         }
     }
-    segments.join();
 }
 
 }  // namespace split::runtime

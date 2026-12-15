@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #include "core/model.hpp"
@@ -44,6 +45,18 @@ public:
     // True once the persisted cache was loaded; evaluation can then use its (possibly stale) data
     // before `IsReady`.
     bool ReadyFromCache() const noexcept { return from_cache_.load(); }
+    // When the loaded cache was last written (ms since the epoch); nullopt when none was loaded.
+    std::optional<std::int64_t> CacheSavedMs() const noexcept {
+        const std::int64_t saved = cache_saved_ms_.load();
+        return saved > 0 ? std::optional<std::int64_t>(saved) : std::nullopt;
+    }
+    // Called, on a sync thread, when the memberships of a key arrive from the service for the first
+    // time (client-side SDKs). Set before start.
+    void OnMembershipsLoaded(std::function<void(const std::string&)> callback);
+    // Called, on a sync thread, with the key and the segment names when the memberships of a key changed
+    // (client-side SDKs). Without it the change is reported through the event sink, without the key.
+    // Set before start.
+    void OnKeySegmentsUpdated(std::function<void(const std::string&, const NameSet&)> callback);
     // Also receives every streaming telemetry record. Set before start.
     void OnPushTelemetry(std::function<void(const PushTelemetry&)> sink);
 
@@ -65,6 +78,14 @@ public:
     // HttpError(Config) when the HTTP configuration cannot be used.
     void Start();
 
+    // Client-side SDKs: starts serving another matching key. Its memberships are fetched in the
+    // background and streaming reconnects to cover it. False when the key is already served, the
+    // limit is reached, the runtime is not running, or this is not a client-side SDK.
+    bool AddKey(const std::string& key);
+    // Stops serving a key added with AddKey and forgets its memberships. False for the first key
+    // and for a key not served.
+    bool RemoveKey(const std::string& key);
+
     // Sends the queued impressions, events, counts and unique keys now, for at most `timeout`.
     // Returns true when everything queued was delivered. Does nothing before start or after
     // stop. Safe to call from any thread.
@@ -73,13 +94,22 @@ public:
     // Stops the threads and waits for them. Queued impressions, events, counts, unique keys and
     // usage statistics are flushed first, for at most `flush_timeout`; what is left is logged.
     // Returns true when everything was delivered. Safe to call more than once.
+    // Called from a ready callback, which runs on the sync thread that `stop` would have to join,
+    // it only requests the stop and returns false; the thread ends once the callback returns, and the
+    // join and the flush happen in the next `stop` from another thread or in the destructor. The
+    // runtime must not be destroyed from its own callback.
     bool stop();
 
 private:
     void RunSync();
     void MarkReady();
-    // Loads the persisted cache into storage. Called from `start` before the threads run.
-    void LoadCache();
+    // Builds the sync and delivery machinery and loads the persisted cache, if any. Returns true when
+    // the cache was loaded. The caller holds `mutex_`.
+    bool Prepare();
+    // Loads the persisted cache into storage. True when there was one. Called before the threads run.
+    bool LoadCache();
+    // Started, and neither stopped nor being stopped. The caller holds `mutex_`.
+    bool Running() const noexcept { return started_ && !stopped_ && !stop_deferred_; }
 
     RuntimeConfig config_;
     EventSink sink_;
@@ -97,8 +127,11 @@ private:
     mutable std::mutex mutex_;
     ReadyCallback ready_callback_;
     ReadyCallback ready_from_cache_callback_;
+    std::function<void(const std::string&)> memberships_loaded_callback_;
+    std::function<void(const std::string&, const NameSet&)> key_segments_callback_;
     std::shared_ptr<DeviceCache> cache_;
     std::atomic<bool> from_cache_{false};
+    std::atomic<std::int64_t> cache_saved_ms_{0};
     std::function<void(const PushTelemetry&)> push_telemetry_;
     std::shared_ptr<SyncContext> sync_;
     std::shared_ptr<DataSync> data_;
@@ -106,7 +139,12 @@ private:
     std::thread delivery_thread_;
     bool started_ = false;
     bool stopped_ = false;
+    // `stop` was called on the sync thread: the stop is requested, the join and the flush are left to a
+    // later `stop` from another thread.
+    bool stop_deferred_ = false;
     bool flushed_ = true;
+    // Set by the sync thread when it starts; lets `stop` recognise a call made from that thread.
+    std::atomic<std::thread::id> sync_thread_id_{};
 };
 
 }  // namespace split::runtime

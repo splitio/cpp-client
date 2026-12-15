@@ -37,9 +37,60 @@ Tests are not built when cross-compiling. Run the unit tests and conformance sui
 
 ## Choosing the mode on a device
 
-A device must use `split::ClientSideFactory` (or the bound `split::client::Client`) with a **client-side SDK key**. A server-side key must never be placed on a device. See README for the details and limits (`device_max_response_bytes`, queue sizes, polling-only updates, no restart persistence).
+A device must use `split::client_side::SplitFactory` with a **client-side SDK key**. A server-side key must never be placed on a device. See README for the details and limits (`device_max_response_bytes`, queue sizes, streaming with polling fallback, the optional `Config::device_cache` for restarts, several keys per factory). `Config::ip_addresses_enabled`, `machine_name` and `machine_ip` have no effect there: a client-side factory never sends a host name or IP address.
 
 ## What has been checked
 
 The numbers come from `tools/device-check.sh` (see that script for exact commands): configure, build, unit tests and conformance in GCC 11 and GCC 13 containers with `-DSPLIT_DEVICE_PROFILE=ON -DCMAKE_CXX_STANDARD=20`, plus library size. Results of the latest run are recorded in `docs/device-check-results.md`; peak memory of a running device has not been measured.
 Nothing here is evidence for a specific RDK or EntOS image.
+
+## Footprint / size
+
+Both flavors live in one library (`libsplit_sdk`, target `split::sdk`). You link the same library whichever of
+`<split/client_side.hpp>` or `<split/server_side.hpp>` you include. Which product runs is decided when the factory is
+created, not at link time, so the shared runtime refers to both flavors and the linker cannot drop the flavor you do
+not use; only code reachable from neither entry point (for example the server-side `server_side.cpp` object in a
+static link, or Redis when `SPLIT_DEVICE_PROFILE=ON`) can go. How much that saves was not measured. The saving that is
+certain is the device profile, which leaves out Redis, hiredis and OpenSSL.
+
+**Link for size.** The SDK's CMake does not add section flags itself, so ask for them in your own build:
+
+- compile the SDK with `-ffunction-sections -fdata-sections` (for example
+  `-DCMAKE_CXX_FLAGS="-ffunction-sections -fdata-sections"` together with `-DCMAKE_BUILD_TYPE=MinSizeRel`), and
+- link your program with `-Wl,--gc-sections`, and strip it (`-s` or `strip`).
+
+Without `-ffunction-sections` the linker can only keep or drop whole object files, so `--gc-sections` achieves little.
+With a static library (the default) only the objects your program uses are pulled in. With a shared library
+(`BUILD_SHARED_LIBS=ON`) the whole library is loaded, but the dependencies are linked into it and the file is stripped.
+The effect of these flags on this SDK has not been measured; check it with your toolchain.
+
+**Library size** (`tools/device-check.sh`, device profile, C++20, `MinSizeRel`, arm64 Linux containers, 2 November 2026;
+full table in `docs/device-check-results.md`):
+
+| | GCC 11.5 | GCC 13.3 |
+| --- | --- | --- |
+| Static library, as built | 7.4 MB | 7.7 MB |
+| Static library, stripped | 7.1 MB | 7.4 MB |
+| Shared library, stripped (dependencies linked in) | 1.7 MB | 1.8 MB |
+
+A static library holds object files, so its size is not what ends up in your executable. The size of a linked
+executable or of the `.so` on a real RDK/EntOS image, with `--gc-sections`, is **TBD**: no such toolchain has been
+available, and no `size` or `ls -l` figure for a linked program was recorded.
+
+**Memory** (`tools/footprint`, GCC 11.4, Ubuntu 22.04, arm64 Docker, device profile, `MinSizeRel`, streaming off,
+no disk cache, synthetic flags of about 1.4 kB of JSON each; more in `docs/qualification-results.md`):
+
+| Flags | Resident, ready | Peak | Live heap once synced |
+| --- | --- | --- | --- |
+| 100 | 13.0 MB (8.1 MB before the SDK) | 13.0 MB | not measured |
+| 1,000 | 29.7 MB | 30.8 MB | 3.8 MB |
+| 5,000 | 104.4 MB | 110.9 MB | 17.7 MB |
+
+The SDK uses five threads once running. The peak happens during the first sync, which parses the whole response; the
+steady state is about 3.5 kB per flag. These numbers come from synthetic flags and glibc on arm64 only; they say
+nothing about the customer's real flags, an RDK/EntOS libc, or several keys per factory. See question 4 in
+`docs/open-questions.md`.
+
+To reproduce, build the device profile (above) with `-DSPLIT_BUILD_TESTS=OFF`, then on Linux run
+`tools/footprint/run.sh build-device 100 1000 5000`. To measure a linked program, build your application with the flags
+above and run `size` on it and `ls -l` on the stripped file, then record the numbers next to the table.

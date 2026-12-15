@@ -32,6 +32,13 @@ private:
     std::optional<long> status_;
 };
 
+// Whether an HTTP status is a client error that retrying cannot fix: a 4xx other than 408 (request
+// timeout) and 429 (too many requests), which are transient like 5xx (Dart `classifyStatus`:
+// `doNotRetry` against `transientRetry`).
+inline bool IsClientErrorStatus(long status) noexcept {
+    return status >= 400 && status < 500 && status != 408 && status != 429;
+}
+
 // Options of one fetch (`api/commons.py` `FetchOptions`).
 struct FetchOptions {
     bool cache_control = false;
@@ -142,9 +149,13 @@ private:
 // Streaming authentication (Python `api/auth.py`).
 class AuthApi {
 public:
-    // `extra_query` is added to the request; client-side SDKs use it to name the key whose
-    // membership channels the token must cover (see `Flavor::AddAuthQuery`).
-    AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger = {}, Query extra_query = {});
+    // `extra_query` is added to the request; client-side SDKs use it to name the keys whose
+    // membership channels the token must cover (see `Flavor::AddAuthQuery`). It is asked for on
+    // every request, so keys added later are covered by the next token.
+    using QueryProvider = std::function<Query()>;
+    AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger = {},
+            QueryProvider extra_query = {});
+    AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger, Query extra_query);
 
     // GET /v2/auth?s=1.3 plus the extra parameters. Throws ApiError.
     core::Token Authenticate() const;
@@ -154,7 +165,7 @@ private:
     std::string base_;
     Headers metadata_;
     Logger logger_;
-    Query extra_query_;
+    QueryProvider extra_query_;
 };
 
 }  // namespace split::runtime

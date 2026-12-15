@@ -21,6 +21,8 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "runtime/fork.hpp"
+#include "split/server_side.hpp"
 #include "split/split.hpp"
 
 using namespace std::chrono_literals;
@@ -113,14 +115,15 @@ struct Parent {
               }
               return {200, ""};
           }),
-          factory(std::make_unique<split::ServerSideFactory>("fork-test-parent-key", StandaloneConfig(server.Url()))) {
+          factory(std::make_unique<split::server_side::SplitFactory>("fork-test-parent-key",
+                                                                     StandaloneConfig(server.Url()))) {
         factory->BlockUntilReady(5s);
         client = std::make_unique<split::SplitClient>(factory->client());
         manager = std::make_unique<split::SplitManager>(factory->Manager());
     }
 
     split_test::MockServer server;
-    std::unique_ptr<split::ServerSideFactory> factory;
+    std::unique_ptr<split::server_side::SplitFactory> factory;
     std::unique_ptr<split::SplitClient> client;
     std::unique_ptr<split::SplitManager> manager;
 };
@@ -165,7 +168,7 @@ int ChildBody(Parent& parent) {
 
     // 13-16: a factory created in the child works.
     {
-        split::ServerSideFactory own("fork-test-child-key", StandaloneConfig(parent.server.Url()));
+        split::server_side::SplitFactory own("fork-test-child-key", StandaloneConfig(parent.server.Url()));
         own.BlockUntilReady(5s);
         auto own_client = own.client();
         if (own_client.GetTreatment("user-1", "f1") != "on") return 13;
@@ -201,7 +204,16 @@ std::string ForkAndCheck(Parent& parent) {
 
 }  // namespace
 
+// Not run under AddressSanitizer. A child forked while another thread of the parent (the SDK's sync thread,
+// say) holds one of the sanitizer runtime's own locks can spin on it forever or be killed by the test's alarm.
+// Repeated runs (15 each, 12 November 2026) of this test and of
+// `client_inherited_through_fork_returns_control_and_a_new_one_works` failed or hung under ASan on GCC 11.4 (one
+// of them 12 times in 15) and GCC 13.3 (8 and 14 times in 15); a gdb backtrace of a hung GCC 11 child showed it
+// in `__sanitizer::StaticSpinMutex::LockSlow` inside the atfork child handler. Both pass without a sanitizer.
+constexpr bool kAsanForkUnsafe = kUnderAddressSanitizer;
+
 SPLIT_TEST(fork_inherited_factory_returns_control_and_child_factory_works) {
+    if (kAsanForkUnsafe) SKIP_TEST("fork under ASan can hang or kill the child (sanitizer runtime locks)");
     Parent parent;
     CHECK_EQ(parent.client->GetTreatment("user-1", "f1"), "on");
     CHECK_EQ(ForkAndCheck(parent), "");
@@ -254,7 +266,7 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
         config.segment_directory = dir.string();
         config.logger = [](split::LogLevel, const std::string&) {};
         while (!stop.load()) {
-            split::ServerSideFactory short_lived("localhost", config);
+            split::server_side::SplitFactory short_lived("localhost", config);
             short_lived.Destroy();
         }
         std::filesystem::remove_all(dir);

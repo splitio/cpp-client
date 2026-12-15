@@ -2,20 +2,22 @@
 #define SPLIT_RUNTIME_SEGMENT_FEED_HPP_
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "runtime/api.hpp"
+#include "runtime/key_registry.hpp"
 #include "runtime/storage.hpp"
 
 namespace split::runtime {
 
 class SyncContext;
 
-// Updates to the memberships of the one key a client-side SDK serves. Streaming reaches them
-// through `SegmentFeed::memberships()`; the server-side feed has none.
+// Updates to the memberships of one key a client-side SDK serves. Streaming reaches them through
+// `SegmentFeed::membership_feeds()`; the server-side feed has none.
 class MembershipFeed {
 public:
     virtual ~MembershipFeed() = default;
@@ -63,16 +65,34 @@ public:
     // stored yet.
     virtual void SynchronizeNew(NameSet referenced) = 0;
 
-    // The membership updates of a client-side feed; null for a server-side one.
-    virtual MembershipFeed* memberships() noexcept { return nullptr; }
+    // The membership feeds of a client-side feed, one per served key; empty for a server-side one.
+    virtual std::vector<std::shared_ptr<MembershipFeed>> membership_feeds() { return {}; }
+
+    // Client-side feeds serve several keys. The first, given at creation, is the one the initial
+    // synchronization waits for; the others are fetched in the background.
+    //
+    // Starts serving `key`: its memberships are fetched, retrying with backoff, until they arrive.
+    // False when the key is already served, the limit is reached, the feed has stopped, or the
+    // feed is not a client-side one.
+    virtual bool AddKey(const std::string&) { return false; }
+    // Stops serving `key` and forgets its memberships. False for the first key, for an unknown
+    // key and for a server-side feed.
+    virtual bool RemoveKey(const std::string&) { return false; }
+    // Calls `callback` with the key, on a sync thread, when the memberships of a key arrive from the
+    // service for the first time. Set before synchronization starts.
+    virtual void OnMembershipsLoaded(std::function<void(const std::string&)>) {}
+    // Changes whenever the set of served keys changes; streaming reconnects to cover the new set.
+    virtual std::uint64_t keys_version() const { return 0; }
+    // Ends the background fetches and waits for them. Call after the stop signal.
+    virtual void Stop() {}
 };
 
 // Server-side: the members of every referenced segment, from `/segmentChanges`.
 std::unique_ptr<SegmentFeed> MakeSegmentDefinitions(SyncContext& sync, SegmentsApi api);
 
-// Client-side: the segments `key` belongs to, from `/memberships/{key}`.
-std::unique_ptr<SegmentFeed> MakeDeviceMemberships(SyncContext& sync, std::shared_ptr<MembershipsApi> api,
-                                                   std::string key);
+// Client-side: the segments each served key belongs to, from `/memberships/{key}`.
+std::unique_ptr<SegmentFeed> MakeClientMemberships(SyncContext& sync, std::shared_ptr<MembershipsApi> api,
+                                                   std::shared_ptr<KeyRegistry> keys);
 
 }  // namespace split::runtime
 

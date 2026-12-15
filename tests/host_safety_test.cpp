@@ -17,7 +17,8 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
-#include "split/client.hpp"
+#include "split/client_side.hpp"
+#include "split/server_side.hpp"
 #include "split/split.hpp"
 
 using namespace std::chrono_literals;
@@ -75,8 +76,8 @@ split::Config MakeLocalhostConfig() {
     return config;
 }
 
-split::SplitFactory ReadyLocalhost(const split::Config& config) {
-    split::SplitFactory factory("localhost", config);
+split::server_side::SplitFactory ReadyLocalhost(const split::Config& config) {
+    split::server_side::SplitFactory factory("localhost", config);
     factory.BlockUntilReady(5s);
     return factory;
 }
@@ -113,7 +114,7 @@ struct DeviceService {
     }
 
     split::Config Config() const {
-        split::Config config = split::client::Client::DefaultConfig();
+        split::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(server->Url());
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};
@@ -121,10 +122,10 @@ struct DeviceService {
     }
 };
 
-split::client::Client ReadyClient(const DeviceService& service) {
-    split::client::Client client("device-sdk-key", "dev-1", service.Config());
-    client.BlockUntilReady(10s);
-    return client;
+split::client_side::SplitFactory ReadyFactory(const DeviceService& service) {
+    split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), service.Config());
+    factory.BlockUntilReady(10s);
+    return factory;
 }
 
 // Strings an application can hand over by mistake or on purpose.
@@ -250,7 +251,7 @@ SPLIT_TEST(host_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         throw std::runtime_error("listener failed");
     };
     config.logger = [](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); };
-    split::SplitFactory factory("localhost", config);
+    split::server_side::SplitFactory factory("localhost", config);
     std::atomic<int> handler_calls{0};
     auto client = factory.client();
     client.On(split::SdkEvent::kSdkReady, [&](auto, auto) {
@@ -325,7 +326,8 @@ SPLIT_TEST(host_destroy_from_many_threads_at_once_is_safe) {
 
 SPLIT_TEST(host_client_hostile_input_never_throws) {
     DeviceService service;
-    auto client = ReadyClient(service);
+    auto factory = ReadyFactory(service);
+    auto client = factory.client();
     const auto attributes = HostileAttributes();
     split::EvaluationOptions options;
     options.properties = split::Properties{{"", std::string("x")}, {"nan", std::nan("")}};
@@ -346,28 +348,24 @@ SPLIT_TEST(host_client_hostile_input_never_throws) {
                 thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets({text}, attrs, opts); });
             }
         }
-        thrown += Throws([&] { client.Track(text, 1.0); });
-        thrown += Throws([&] { client.Track("checkout", std::nan("")); });
-        thrown += Throws([&] { client.Track("checkout", std::nullopt, nullptr, text); });
-        thrown += Throws([&] { client.SetAttribute(text, std::string("v")); });
-        thrown += Throws([&] { client.SetAttribute("name", text); });
-        thrown += Throws([&] { client.GetAttribute(text); });
-        thrown += Throws([&] { client.RemoveAttribute(text); });
+        thrown += Throws([&] { client.Track(text, text, 1.0); });
+        thrown += Throws([&] { client.Track("user", "checkout", std::nan("")); });
+        thrown += Throws([&] { client.Track("user", text, std::nullopt, nullptr); });
+        thrown += Throws([&] { factory.client(split::Key(text)); });
     }
-    thrown += Throws([&] { client.SetAttributes(attributes); });
-    thrown += Throws([&] { client.GetAttributes(); });
-    thrown += Throws([&] { client.ClearAttributes(); });
     CHECK_EQ(thrown, 0);
     // The SDK still evaluates correctly afterwards.
     CHECK_EQ(client.GetTreatment("f1"), "on");
     client.Destroy();
+    factory.Destroy();
 }
 
 SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     DeviceService service;
-    auto client = ReadyClient(service);
-    auto manager = client.Manager();
-    client.Destroy();
+    auto factory = ReadyFactory(service);
+    auto client = factory.client();
+    auto manager = factory.Manager();
+    factory.Destroy();
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("f1"); });
     thrown += Throws([&] { client.GetTreatmentWithConfig("f1"); });
@@ -378,25 +376,23 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { client.GetTreatmentsByFlagSets({"s1"}); });
     thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet("s1"); });
     thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets({"s1"}); });
-    thrown += Throws([&] { client.Track("e"); });
+    thrown += Throws([&] { client.Track("user", "e"); });
     thrown += Throws([&] { client.Flush(100ms); });
     thrown += Throws([&] { client.On(split::SdkEvent::kSdkUpdate, [](auto, auto) {}); });
-    thrown += Throws([&] { client.SetAttribute("a", std::string("b")); });
-    thrown += Throws([&] { client.SetAttributes({{"a", std::string("b")}}); });
-    thrown += Throws([&] { client.GetAttribute("a"); });
-    thrown += Throws([&] { client.GetAttributes(); });
-    thrown += Throws([&] { client.RemoveAttribute("a"); });
-    thrown += Throws([&] { client.ClearAttributes(); });
-    thrown += Throws([&] { client.SetUserConsent(split::UserConsent::kDeclined); });
-    thrown += Throws([&] { client.user_consent(); });
     thrown += Throws([&] { client.IsReady(); });
-    thrown += Throws([&] { client.status(); });
-    thrown += Throws([&] { client.MatchingKey(); });
-    thrown += Throws([&] { client.factory().DeviceKey(); });
+    thrown += Throws([&] { client.WaitUntilReady(10ms); });
+    thrown += Throws([&] { client.key(); });
+    thrown += Throws([&] { client.Destroy(); });
+    thrown += Throws([&] { factory.SetUserConsent(split::UserConsent::kDeclined); });
+    thrown += Throws([&] { factory.user_consent(); });
+    thrown += Throws([&] { factory.IsReady(); });
+    thrown += Throws([&] { factory.status(); });
+    thrown += Throws([&] { factory.DeviceKey(); });
+    thrown += Throws([&] { factory.client("other"); });
     thrown += Throws([&] { manager.SplitNames(); });
     thrown += Throws([&] { manager.Splits(); });
     thrown += Throws([&] { manager.Split("f1"); });
-    thrown += Throws([&] { client.Destroy(); });
+    thrown += Throws([&] { factory.Destroy(); });
     CHECK_EQ(thrown, 0);
     CHECK_EQ(client.GetTreatment("f1"), "control");
 }
@@ -410,13 +406,14 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         throw std::runtime_error("listener failed");
     };
     config.logger = [](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); };
-    split::client::Client client("device-sdk-key", "dev-1", config);
+    split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), config);
+    auto client = factory.client();
     std::atomic<int> handler_calls{0};
     client.On(split::SdkEvent::kSdkReady, [&](auto, auto) {
         ++handler_calls;
         throw 42;
     });
-    CHECK(!Throws([&] { client.BlockUntilReady(10s); }));
+    CHECK(!Throws([&] { factory.BlockUntilReady(10s); }));
     for (int i = 0; i < 50; ++i) {
         const split::Attributes a{{"n", std::int64_t(i)}};
         CHECK_EQ(client.GetTreatment("f1", &a), "on");
@@ -427,13 +424,14 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
     CHECK(listener_calls.load() >= 1);
     CHECK_EQ(handler_calls.load(), 1);
     const auto start = std::chrono::steady_clock::now();
-    CHECK(!Throws([&] { client.Destroy(); }));
+    CHECK(!Throws([&] { factory.Destroy(); }));
     CHECK(std::chrono::steady_clock::now() - start < 5s);
 }
 
-SPLIT_TEST(host_client_destroy_while_other_threads_evaluate_and_bind_attributes) {
+SPLIT_TEST(host_client_destroy_while_other_threads_evaluate) {
     DeviceService service;
-    auto client = ReadyClient(service);
+    auto factory = ReadyFactory(service);
+    auto client = factory.client();
     std::atomic<bool> stop{false};
     std::atomic<int> thrown{0};
     std::vector<std::thread> workers;
@@ -442,12 +440,11 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate_and_bind_attributes)
             int i = 0;
             while (!stop.load()) {
                 try {
-                    client.SetAttribute("n", std::int64_t(i++));
-                    client.GetTreatment("f1");
+                    const split::Attributes a{{"n", std::int64_t(i++)}};
+                    client.GetTreatment("f1", &a);
                     client.GetTreatments({"f1", "f2"});
-                    client.Track("event", 1.0);
-                    (void)client.GetAttributes();
-                    (void)client.status();
+                    client.Track("user", "event", 1.0);
+                    (void)factory.status();
                     if (t == 0) client.Flush(50ms);
                 } catch (...) {
                     ++thrown;
@@ -457,7 +454,7 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate_and_bind_attributes)
     }
     std::this_thread::sleep_for(150ms);
     const auto start = std::chrono::steady_clock::now();
-    client.Destroy();
+    factory.Destroy();
     CHECK(std::chrono::steady_clock::now() - start < 5s);
     std::this_thread::sleep_for(50ms);
     stop = true;
@@ -468,24 +465,26 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate_and_bind_attributes)
 
 SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     // Nothing listens on port 1, so every request is refused at once.
-    auto config = split::client::Client::DefaultConfig();
+    split::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
     config.streaming_enabled = false;
     config.logger = [](split::LogLevel, const std::string&) {};
-    split::client::Client client("device-sdk-key", "dev-1", config);
+    split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), config);
+    auto client = factory.client();
     const auto start = std::chrono::steady_clock::now();
     CHECK_EQ(client.GetTreatment("f1"), "control");
     CHECK(!client.IsReady());
-    CHECK(!Throws([&] { client.Track("checkout", 1.0); }));  // queued or refused, never thrown
-    // The only call that reports failure by throwing is the one that waits.
+    CHECK(!Throws([&] { client.Track("user", "checkout", 1.0); }));  // queued or refused, never thrown
+    // The call that waits reports a timeout by returning false (the factory's variant throws).
+    CHECK(!client.WaitUntilReady(300ms));
     bool timed_out = false;
     try {
-        client.BlockUntilReady(300ms);
+        factory.BlockUntilReady(300ms);
     } catch (const split::SdkError& e) {
         timed_out = e.kind() == split::SdkError::Kind::kTimeout;
     }
     CHECK(timed_out);
-    CHECK(!Throws([&] { client.Destroy(); }));
+    CHECK(!Throws([&] { factory.Destroy(); }));
     CHECK(std::chrono::steady_clock::now() - start < 10s);
     CHECK_EQ(client.GetTreatment("f1"), "control");
 }

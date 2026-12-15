@@ -40,6 +40,9 @@ ConfigsRuntime::ConfigsRuntime(RuntimeConfig base, ConfigsRuntimeOptions options
       http_(config_),
       headers_(RequestHeaders(config_)),
       stop_(std::make_shared<StopSignal>()) {
+    UsePositiveRate(options_.poll_interval, ConfigsRuntimeOptions{}.poll_interval, "pollingInterval", config_.logger);
+    UsePositiveRate(options_.impressions_interval, ConfigsRuntimeOptions{}.impressions_interval,
+                    "impressionsPushInterval", config_.logger);
     health_.SetMode(SyncMode::kPolling);
     sync_thread_ = std::thread([this] { SyncLoop(); });
     try {

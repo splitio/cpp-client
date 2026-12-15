@@ -238,18 +238,26 @@ struct OverflowGate {
 // Auth answers `auth`; flag f (treatment v1, change number 1) is the initial data. Routes added
 // with `route` answer "<path>?since=<since>" and win over the defaults.
 struct Env {
+    // Test hooks that can throw, to see how the background threads cope.
+    struct Hooks {
+        EventSink sink;
+        std::function<void(const PushTelemetry&)> on_telemetry;
+    };
+
     SseHub hub;
     std::mutex mutex;
     Response auth;
     std::map<std::string, Response> routes;
+    Hooks hooks;
     std::vector<PushTelemetry> telemetry;
     MockServer server;
     std::unique_ptr<Runtime> rt;
 
     explicit Env(Response auth_response, const std::function<void(RuntimeConfig&, SyncTimings&)>& tune = {},
-                 std::map<std::string, Response> initial_routes = {})
+                 std::map<std::string, Response> initial_routes = {}, Hooks test_hooks = {})
         : auth(std::move(auth_response)),
           routes(std::move(initial_routes)),
+          hooks(std::move(test_hooks)),
           server([this](const Request& r) { return Handle(r); }) {
         RuntimeConfig c(kKey);
         c.urls = ServiceUrls::FromSplitProxy(server.Url());
@@ -271,9 +279,11 @@ struct Env {
         t.push_backoff_max = Millis(100);
         t.sse_idle_timeout = Millis(10'000);
         t.token_refresh_grace = Millis(600'000);
+        t.token_refresh_min = Millis(1);
         if (tune) tune(c, t);
-        rt = std::make_unique<Runtime>(std::move(c), EventSink{}, t);
+        rt = std::make_unique<Runtime>(std::move(c), hooks.sink, t);
         rt->OnPushTelemetry([this](const PushTelemetry& e) {
+            if (hooks.on_telemetry) hooks.on_telemetry(e);
             std::lock_guard<std::mutex> lock(mutex);
             telemetry.push_back(e);
         });
@@ -360,7 +370,7 @@ SPLIT_TEST(push_streaming_up_stops_polling_and_applies_instant_updates) {
                  "[?occupancy=metrics.publishers]control_sec");
         CHECK_EQ(s.header("accept"), "text/event-stream");
         CHECK_EQ(s.header("splitsdkclientkey"), "1234");
-        CHECK(s.header("splitsdkversion").rfind("cpp-", 0) == 0);
+        CHECK(s.header("splitsdkversion").rfind("cpp_", 0) == 0);
         CHECK_EQ(s.header("splitsdkmachineip"), "10.1.2.3");
     }
     const auto auth = env.server.Requests("/api/v2/auth");
@@ -546,6 +556,50 @@ SPLIT_TEST(push_occupancy_and_control_switch_between_streaming_and_polling) {
     CHECK((env.StreamingEvents(StreamingEventType::kOccupancySec) == std::vector<std::int64_t>{0, 1}));
 }
 
+// Only the fetch that a notification triggers asks the CDN for fresh data; the initial sync, the polls
+// and the catch-up after streaming comes up do not.
+SPLIT_TEST(push_cache_control_is_sent_only_on_notification_triggered_flag_fetches) {
+    Env env(TokenOk());
+    env.Route("/api/splitChanges?since=1", Page({MakeFlag("f", 3, "v3")}, 1, 3));
+    CHECK(env.Connect(1));
+    const auto before = env.server.Requests("/splitChanges");
+    CHECK(!before.empty());
+    for (const auto& r : before) CHECK(r.headers.count("cache-control") == 0);
+
+    env.hub.Send(Message("xxxx_xxxx_splits", Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 3}}, 2));
+    CHECK(Until([&] { return env.Treatment("f") == "v3"; }));
+    CHECK(Until([&] { return env.server.Requests("/splitChanges").size() > before.size(); }));
+    const auto all = env.server.Requests("/splitChanges");
+    for (std::size_t i = before.size(); i < all.size(); ++i) {
+        CHECK_EQ(all[i].header("cache-control"), std::string("no-cache"));
+    }
+}
+
+// STREAMING_RESET (Dart `ControlReset`): drop the connection, fall back to polling, authenticate again and
+// reconnect. It is a control message, not a parse error.
+SPLIT_TEST(push_streaming_reset_reauthenticates_and_reconnects) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Requests("/v2/auth"), 1u);
+    env.hub.Send(MakeControl("STREAMING_RESET", 5));
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    CHECK(Until([&] { return env.hub.Connections() == 2; }));
+    CHECK_EQ(env.Requests("/v2/auth"), 2u);
+    CHECK(env.Connect(2));
+    const auto auth = env.server.Requests("/api/v2/auth");
+    CHECK_EQ(auth.size(), 2u);
+    for (const auto& a : auth) CHECK_EQ(a.raw_query, std::string("s=1.3"));
+    // The reset is not a connection error: the stream reconnects once and stays up.
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK_EQ(env.hub.Connections(), 2u);
+    CHECK(env.Mode() == SyncMode::kStreaming);
+    // A reset on the new connection restarts the flow again.
+    env.hub.Send(MakeControl("STREAMING_RESET", 6));
+    CHECK(Until([&] { return env.hub.Connections() == 3; }));
+    CHECK(env.Connect(3));
+    CHECK_EQ(env.Requests("/v2/auth"), 3u);
+}
+
 SPLIT_TEST(push_retryable_errors_and_disconnects_reconnect) {
     Env env(TokenOk());
     CHECK(env.Connect(1));
@@ -669,6 +723,149 @@ SPLIT_TEST(push_short_lived_token_does_not_reauthenticate_immediately) {
     CHECK(env.Connect(1));
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     CHECK_EQ(env.Requests("/v2/auth"), 1u);
+}
+
+// A token with a one-second lifetime is refreshed no sooner than the floor (half its lifetime would be
+// 500 ms), so it cannot spin against the auth endpoint.
+SPLIT_TEST(push_expired_token_refresh_is_floored) {
+    const Json claims{
+        {"x-ably-capability", "{\"xxxx_xxxx_splits\":[\"subscribe\"]}"}, {"exp", 1700000001}, {"iat", 1700000000}};
+    const auto jwt = "e30." + Base64(claims.dump()) + ".sig";
+    Env env(Response{200, Json{{"pushEnabled", true}, {"token", jwt}}.dump()},
+            [](RuntimeConfig&, SyncTimings& t) { t.token_refresh_min = Millis(1000); });
+    const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+    for (std::int64_t ts = 1; std::chrono::steady_clock::now() < end; ++ts) {
+        env.hub.Send(MakeOccupancy("control_pri", 2, ts));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    const auto auths = env.Requests("/v2/auth");
+    CHECK(auths >= 2);
+    CHECK(auths <= 4);
+}
+
+// The proactive token refresh waits while streaming is paused, and happens once it resumes.
+SPLIT_TEST(push_token_refresh_is_postponed_while_streaming_is_paused) {
+    Env env(TokenOk(), [](RuntimeConfig&, SyncTimings& t) { t.token_refresh_grace = Millis(3'599'000); });
+    CHECK(env.Connect(1));
+    env.hub.Send(MakeControl("STREAMING_PAUSED", 10));
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(1600));
+    CHECK_EQ(env.Requests("/v2/auth"), 1u);
+    CHECK_EQ(env.hub.Connections(), 1u);
+    CHECK(env.Mode() == SyncMode::kPolling);
+    env.hub.Send(MakeControl("STREAMING_RESUMED", 11));
+    CHECK(Until([&] { return env.hub.Connections() == 2; }));
+    CHECK_EQ(env.Requests("/v2/auth"), 2u);
+}
+
+// The occupancy state survives a token refresh: a stale occupancy message on the new connection is
+// still ignored, so it cannot pause streaming.
+SPLIT_TEST(push_status_tracker_is_kept_across_token_refreshes) {
+    Env env(TokenOk(), [](RuntimeConfig&, SyncTimings& t) { t.token_refresh_grace = Millis(3'599'000); });
+    CHECK(env.Connect(1));
+    env.hub.Send(MakeOccupancy("control_pri", 2, 100));
+    CHECK(Until([&] { return env.hub.Connections() == 2; }));
+    env.hub.Send(MakeOccupancy("control_pri", 0, 50));
+    env.hub.Send(MakeOccupancy("control_sec", 0, 51));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK(env.Mode() == SyncMode::kStreaming);
+}
+
+// The ERROR lines the SDK logged.
+struct ErrorLog {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+
+    Logger logger() {
+        return Logger([this](LogLevel level, const std::string& text) {
+            if (level != LogLevel::kError) return;
+            std::lock_guard<std::mutex> lock(mutex);
+            lines.push_back(text);
+        });
+    }
+    bool Has(const std::string& part) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return std::any_of(lines.begin(), lines.end(),
+                           [&](const std::string& l) { return l.find(part) != std::string::npos; });
+    }
+};
+
+// An exception on the connection thread must not reach the host: the SDK logs it, polls, and connects again.
+SPLIT_TEST(push_exception_on_the_connection_thread_is_contained) {
+    ErrorLog errors;
+    auto throws = std::make_shared<std::atomic<int>>(1);
+    Env::Hooks hooks;
+    hooks.on_telemetry = [throws](const PushTelemetry& e) {
+        if (e.kind == PushTelemetry::Kind::kTokenRefresh && throws->fetch_sub(1) > 0) throw std::runtime_error("boom");
+    };
+    Env env(TokenOk(), [&](RuntimeConfig& c, SyncTimings&) { c.logger = errors.logger(); }, {}, hooks);
+    CHECK(Until([&] { return errors.Has("Unexpected exception"); }));
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Requests("/v2/auth"), 2u);
+    CHECK_EQ(env.Treatment("f"), "v1");
+    CHECK(!errors.Has(kJwt));
+}
+
+// A flag fetch that throws something other than a SyncError must not end the flag worker.
+SPLIT_TEST(push_exception_in_the_flag_worker_is_contained) {
+    ErrorLog errors;
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    Env::Hooks hooks;
+    hooks.sink = [armed](InternalEvent event, const NameSet&) {
+        if (event == InternalEvent::kFlagsUpdated && armed->exchange(false)) throw std::runtime_error("boom");
+    };
+    Env env(TokenOk(), [&](RuntimeConfig& c, SyncTimings&) { c.logger = errors.logger(); }, {}, hooks);
+    CHECK(env.Connect(1));
+    env.Route("/api/splitChanges?since=1", Page({MakeFlag("f", 3, "v3")}, 1, 3));
+    armed->store(true);
+    env.hub.Send(Message("xxxx_xxxx_splits", Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 3}}, 2));
+    CHECK(Until([&] { return errors.Has("Unexpected exception"); }));
+    env.Route("/api/splitChanges?since=3", Page({MakeFlag("f", 4, "v4")}, 3, 4));
+    env.hub.Send(Message("xxxx_xxxx_splits", Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 4}}, 3));
+    CHECK(Until([&] { return env.Treatment("f") == "v4"; }));
+    CHECK(env.Mode() == SyncMode::kStreaming);
+}
+
+// A full sync that throws while the supervisor switches to polling must not end the supervisor.
+SPLIT_TEST(push_exception_in_the_supervisor_sync_is_contained) {
+    ErrorLog errors;
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    Env::Hooks hooks;
+    hooks.sink = [armed](InternalEvent event, const NameSet&) {
+        if (event == InternalEvent::kFlagsUpdated && armed->exchange(false)) throw std::runtime_error("boom");
+    };
+    Env env(TokenOk(), [&](RuntimeConfig& c, SyncTimings&) { c.logger = errors.logger(); }, {}, hooks);
+    CHECK(env.Connect(1));
+    env.Route("/api/splitChanges?since=1", Page({MakeFlag("f", 3, "v3")}, 1, 3));
+    armed->store(true);
+    env.hub.Send(MakeOccupancy("control_pri", 0, 10));
+    env.hub.Send(MakeOccupancy("control_sec", 0, 11));
+    CHECK(Until([&] { return errors.Has("Unexpected exception"); }));
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    env.hub.Send(MakeOccupancy("control_sec", 1, 12));
+    CHECK(Until([&] { return env.Mode() == SyncMode::kStreaming; }));
+}
+
+// A poll that throws (here, from the event sink) must not end the process, even though the poll loop has
+// a segments thread running; polling starts again and keeps applying changes.
+SPLIT_TEST(push_exception_in_the_poll_loop_is_contained) {
+    ErrorLog errors;
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    Env::Hooks hooks;
+    hooks.sink = [armed](InternalEvent event, const NameSet&) {
+        if (event == InternalEvent::kFlagsUpdated && armed->exchange(false)) throw std::runtime_error("boom");
+    };
+    Env env(
+        Response{200, Json{{"pushEnabled", false}, {"token", ""}}.dump()},
+        [&](RuntimeConfig& c, SyncTimings&) { c.logger = errors.logger(); }, {}, hooks);
+    CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+    env.Route("/api/splitChanges?since=1", Page({MakeFlag("f", 3, "v3")}, 1, 3));
+    armed->store(true);
+    CHECK(Until([&] { return errors.Has("Unexpected exception in periodic polling"); }));
+    env.Route("/api/splitChanges?since=3", Page({MakeFlag("f", 4, "v4")}, 3, 4));
+    CHECK(Until([&] { return env.Treatment("f") == "v4"; }));
+    CHECK(env.Mode() == SyncMode::kPolling);
 }
 
 SPLIT_TEST(push_segment_queue_overflow_recovers_memberships) {

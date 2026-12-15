@@ -16,7 +16,10 @@
 #include "core/json.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
+#include "split/client_side.hpp"
+#include "split/server_side.hpp"
 #include "split/split.hpp"
+#include "split/version.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -90,8 +93,8 @@ split::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_
     return config;
 }
 
-split::SplitFactory ReadyLocalhost(const split::Config& config) {
-    split::SplitFactory factory("localhost", config);
+split::server_side::SplitFactory ReadyLocalhost(const split::Config& config) {
+    split::server_side::SplitFactory factory("localhost", config);
     factory.BlockUntilReady(5s);
     return factory;
 }
@@ -136,10 +139,10 @@ struct Gate {
 }  // namespace
 
 // The two entry points share one handle type; the flavor can no longer be left to an optional field.
-static_assert(std::is_same_v<split::SplitFactory, split::ServerSideFactory>);
-static_assert(std::is_base_of_v<split::Factory, split::ServerSideFactory>);
-static_assert(std::is_base_of_v<split::Factory, split::ClientSideFactory>);
-static_assert(!std::is_constructible_v<split::ClientSideFactory, std::string>, "a device key is required");
+static_assert(std::is_same_v<split::server_side::SplitFactory, split::server_side::SplitFactory>);
+static_assert(std::is_base_of_v<split::Factory, split::server_side::SplitFactory>);
+static_assert(std::is_base_of_v<split::Factory, split::client_side::SplitFactory>);
+static_assert(!std::is_constructible_v<split::client_side::SplitFactory, std::string>, "a device key is required");
 static_assert(!std::is_constructible_v<split::Factory, std::string>, "Factory is not created directly");
 
 SPLIT_TEST(server_side_factory_has_no_device_key_and_shares_the_factory_interface) {
@@ -204,6 +207,21 @@ SPLIT_TEST(sdk_polling_default_depends_on_the_flavor_and_an_explicit_value_wins)
     CHECK(device.runtime.features_refresh_rate == 30s && device.runtime.segments_refresh_rate == 45s);
 }
 
+SPLIT_TEST(sdk_impressions_minimum_applies_to_the_server_side_flavor_only) {
+    split::Config short_period;
+    short_period.impressions_refresh_rate = 2s;
+    split::core::Logs logs;
+    const auto server = split::detail::Sanitize(short_period, "key", logs);
+    CHECK(server.runtime.impressions_refresh_rate == 60s);
+    const auto device = split::detail::Sanitize(short_period, "key", logs, false, std::string("device-1"));
+    CHECK(device.runtime.impressions_refresh_rate == 2s);
+
+    split::Config zero;
+    zero.impressions_refresh_rate = 0s;
+    const auto device_zero = split::detail::Sanitize(zero, "key", logs, false, std::string("device-1"));
+    CHECK(device_zero.runtime.impressions_refresh_rate == 300s);
+}
+
 SPLIT_TEST(sdk_zero_impressions_queue_size_keeps_the_listener_working) {
     std::atomic<int> seen{0};
     auto logs = std::make_shared<Logs>();
@@ -220,7 +238,7 @@ SPLIT_TEST(sdk_zero_impressions_queue_size_keeps_the_listener_working) {
 SPLIT_TEST(sdk_invalid_sdk_key_is_rejected) {
     bool threw = false;
     try {
-        split::SplitFactory factory("", MakeLocalhostConfig());
+        split::server_side::SplitFactory factory("", MakeLocalhostConfig());
     } catch (const split::SdkError& e) {
         threw = e.kind() == split::SdkError::Kind::kInvalidSdkKey;
     }
@@ -229,21 +247,21 @@ SPLIT_TEST(sdk_invalid_sdk_key_is_rejected) {
 
 SPLIT_TEST(sdk_try_create_returns_the_factory_and_never_throws) {
     // Success: the same factory the constructor builds.
-    auto created = split::ServerSideFactory::TryCreate("localhost", MakeLocalhostConfig());
+    auto created = split::server_side::SplitFactory::TryCreate("localhost", MakeLocalhostConfig());
     CHECK(created.ok() && static_cast<bool>(created) && !created.error);
     created.value->BlockUntilReady(5s);
     CHECK_EQ(created.value->client().GetTreatment("user-1", "f1"), "on");
     created.value->Destroy();
 
     // Failure: whatever the constructor throws comes back as the error, with the same kind.
-    const auto empty_key = split::ServerSideFactory::TryCreate("", MakeLocalhostConfig());
+    const auto empty_key = split::server_side::SplitFactory::TryCreate("", MakeLocalhostConfig());
     CHECK(!empty_key.ok() && !empty_key.value && empty_key.error);
     CHECK(empty_key.error->kind() == split::SdkError::Kind::kInvalidSdkKey);
     CHECK(std::string(empty_key.error->what()).find("sdk_key") != std::string::npos);
 
     auto missing = MakeLocalhostConfig();
     missing.split_file = (MakeTempDir() / "missing.yaml").string();
-    const auto unreadable = split::ServerSideFactory::TryCreate("localhost", missing);
+    const auto unreadable = split::server_side::SplitFactory::TryCreate("localhost", missing);
     CHECK(!unreadable.ok());
     CHECK(unreadable.error->kind() == split::SdkError::Kind::kLocalhost);
     // A failed creation leaves no live factory behind.
@@ -252,7 +270,7 @@ SPLIT_TEST(sdk_try_create_returns_the_factory_and_never_throws) {
     // The key and the same inputs give the same answer through the constructor and TryCreate.
     bool threw = false;
     try {
-        split::ServerSideFactory factory("", MakeLocalhostConfig());
+        split::server_side::SplitFactory factory("", MakeLocalhostConfig());
     } catch (const split::SdkError& e) {
         threw = e.kind() == empty_key.error->kind();
     }
@@ -282,7 +300,7 @@ SPLIT_TEST(sdk_unreadable_localhost_yaml_fails_to_start) {
     config.split_file = (MakeTempDir() / "missing.yaml").string();
     bool threw = false;
     try {
-        split::SplitFactory factory("localhost", config);
+        split::server_side::SplitFactory factory("localhost", config);
     } catch (const split::SdkError& e) {
         threw = e.kind() == split::SdkError::Kind::kLocalhost;
     }
@@ -406,11 +424,16 @@ SPLIT_TEST(sdk_ready_event_and_impression_listener) {
         std::lock_guard<std::mutex> lock(mutex);
         seen.push_back(data);
     };
-    split::SplitFactory factory("localhost", config);
+    split::server_side::SplitFactory factory("localhost", config);
     factory.client().On(split::SdkEvent::kSdkReady, [&](split::SdkEvent e, const split::EventMetadata* meta) {
         std::lock_guard<std::mutex> lock(mutex);
         events.push_back(e);
-        CHECK(meta == nullptr);
+        // Localhost definitions do not come from Harness through this process: not an initial load, no timestamp.
+        CHECK(meta != nullptr);
+        if (meta != nullptr) {
+            CHECK(!meta->initial_cache_load);
+            CHECK(!meta->last_update_timestamp.has_value());
+        }
     });
     CHECK(WaitUntil([&] {
         std::lock_guard<std::mutex> lock(mutex);
@@ -429,23 +452,24 @@ SPLIT_TEST(sdk_ready_event_and_impression_listener) {
     CHECK(seen[0].impression.feature == "f1" && seen[0].impression.treatment == "on");
     CHECK(seen[0].impression.properties == std::optional<std::string>("{\"source\": \"test\"}"));
     CHECK(seen[0].attributes == std::optional<split::Attributes>(attributes));
-    CHECK_EQ(seen[0].sdk_language_version, std::string("cpp-") + split::Version());
+    CHECK_EQ(seen[0].sdk_language_version, std::string(split::ServerSideSdkVersion()));
     CHECK(!seen[0].instance_id.empty());
 }
 
-SPLIT_TEST(sdk_registering_after_ready_calls_the_handler_once) {
+SPLIT_TEST(sdk_registering_after_ready_calls_each_handler_once) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     std::atomic<int> calls{0};
     factory.client().On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) { ++calls; });
     factory.client().On(split::SdkEvent::kSdkReady,
                         [&](split::SdkEvent, const split::EventMetadata*) { calls += 100; });
-    CHECK(WaitUntil([&] { return calls.load() >= 1; }));
+    CHECK(WaitUntil([&] { return calls.load() >= 101; }));
     std::this_thread::sleep_for(50ms);
-    CHECK_EQ(calls.load(), 1);
+    // Both handlers are kept; each is called exactly once.
+    CHECK_EQ(calls.load(), 101);
     factory.Destroy();
 }
 
-SPLIT_TEST(sdk_empty_handler_is_ignored_and_does_not_take_the_slot) {
+SPLIT_TEST(sdk_empty_handler_is_ignored_and_does_not_take_a_slot) {
     auto logs = std::make_shared<Logs>();
     auto factory = ReadyLocalhost(MakeLocalhostConfig(logs));
     std::atomic<int> calls{0};
@@ -506,8 +530,8 @@ SPLIT_TEST(sdk_registry_counts_factories_per_key) {
     auto logs = std::make_shared<Logs>();
     auto config = MakeLocalhostConfig(logs);
     {
-        split::SplitFactory a("localhost", config);
-        split::SplitFactory b("localhost", config);
+        split::server_side::SplitFactory a("localhost", config);
+        split::server_side::SplitFactory b("localhost", config);
         CHECK_EQ(split::detail::ActiveFactories("localhost"), 2u);
         CHECK(logs->Contains("You already have 1 factory with this SDK Key"));
         a.Destroy();
@@ -519,12 +543,12 @@ SPLIT_TEST(sdk_registry_counts_factories_per_key) {
 
 SPLIT_TEST(sdk_destroy_releases_handlers_that_hold_a_client) {
     std::weak_ptr<int> alive;
-    std::weak_ptr<split::SplitFactory> held;
+    std::weak_ptr<split::server_side::SplitFactory> held;
     {
         auto factory = ReadyLocalhost(MakeLocalhostConfig());
         auto client = factory.client();
         auto token = std::make_shared<int>(1);
-        auto self = std::make_shared<split::SplitFactory>(factory);
+        auto self = std::make_shared<split::server_side::SplitFactory>(factory);
         alive = token;
         held = self;
         client.On(split::SdkEvent::kSdkUpdate, [client, token](split::SdkEvent, const split::EventMetadata*) {});
@@ -635,7 +659,7 @@ SPLIT_TEST(sdk_standalone_syncs_evaluates_and_flushes_on_destroy) {
     config.impressions_mode = split::ImpressionsMode::kDebug;
     config.machine_ip = "10.0.0.1";
     {
-        split::SplitFactory factory("standalone-test-key", config);
+        split::server_side::SplitFactory factory("standalone-test-key", config);
         factory.BlockUntilReady(5s);
         CHECK(factory.IsReady());
         CHECK(WaitUntil([&] { return factory.status().mode == split::SyncMode::kPolling; }));

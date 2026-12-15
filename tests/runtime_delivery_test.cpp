@@ -276,6 +276,34 @@ SPLIT_TEST(delivery_permanently_rejected_bulk_is_dropped_without_blocking_newer_
     CHECK(took < Millis(2000));
 }
 
+// Client errors (4xx except 408 and 429) are not retried: the batch is dropped after one post. 408, 429 and
+// 5xx are transient and are posted again (Dart `classifyStatus`). 401 and 403 are covered below.
+SPLIT_TEST(delivery_client_error_statuses_drop_the_batch_and_transient_ones_are_retried) {
+    for (const int status : {400, 404, 405, 413, 422}) {
+        Harness h;
+        h.Fail("/api/events/bulk", status, 100);
+        auto rt = Start(h.config());
+        CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+        const auto telemetry = rt->telemetry();
+        const auto recorder = rt->recorder();
+        const Millis took = Stop(*rt);
+        CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(1));
+        CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(1));
+        CHECK(recorder->Pending() == std::make_pair(std::size_t{0}, std::size_t{0}));
+        CHECK(took < Millis(2000));
+    }
+    for (const int status : {408, 429, 500, 503}) {
+        Harness h;
+        h.Fail("/api/events/bulk", status, 1);
+        auto rt = Start(h.config());
+        CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+        const auto telemetry = rt->telemetry();
+        CHECK(rt->stop());
+        CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(2));
+        CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+    }
+}
+
 SPLIT_TEST(delivery_destroy_posts_kinds_concurrently) {
     Harness h;
     RuntimeConfig c = h.config();

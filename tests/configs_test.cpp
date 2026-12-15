@@ -330,6 +330,21 @@ SPLIT_TEST(configs_client_lists_variants) {
     CHECK(client.IsDestroyed());
 }
 
+SPLIT_TEST(configs_client_falls_back_to_the_default_poll_interval_for_a_non_positive_one) {
+    split_test::MockServer server(Serving({PlainConfig()}));
+    auto options = OptionsFor(server);
+    options.polling_interval = 0ms;
+    options.impressions_push_interval = -1ms;
+    split::ConfigsClient client("test-sdk-key", options);
+    client.BlockUntilReady(5s);
+    CHECK(client.IsReady());
+    // The first sync is two requests (the page, then the empty confirmation). The default period is
+    // 60 s; the 1 s minimum would have polled again by now.
+    std::this_thread::sleep_for(2500ms);
+    CHECK_EQ(server.Requests("/v1/configs").size(), static_cast<std::size_t>(2));
+    client.Destroy();
+}
+
 SPLIT_TEST(configs_client_applies_fallback_configs) {
     split_test::MockServer server(Serving({PlainConfig()}));
     auto options = OptionsFor(server);

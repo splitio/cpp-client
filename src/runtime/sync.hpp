@@ -45,7 +45,7 @@ private:
 // Retry timings. Defaults match Python (on-demand fetches) and Go (initial sync).
 struct SyncTimings {
     Millis on_demand_base{10'000};
-    Millis flags_on_demand_max{30'000};
+    Millis flags_on_demand_max{60'000};
     Millis segments_on_demand_max{60'000};
     unsigned on_demand_retries = 10;
     Millis sync_all_base{2'000};
@@ -58,6 +58,9 @@ struct SyncTimings {
     Millis sse_idle_timeout{70'000};
     // The token is refreshed this long before it expires.
     Millis token_refresh_grace{10 * 60'000};
+    // The token is never refreshed sooner than this after its connection started, however short its
+    // lifetime, so a short-lived token cannot spin against the auth endpoint.
+    Millis token_refresh_min{5'000};
 };
 
 // What the sync tells the SDK events manager. `names` lists the changed flags or segment.
@@ -66,8 +69,9 @@ using EventSink = std::function<void(InternalEvent, const NameSet& names)>;
 
 class SyncError : public std::runtime_error {
 public:
-    // HTTP 414: too many flag sets. Not retried.
-    enum class Kind { kUriTooLong, kApi };
+    // HTTP 414: too many flag sets. Not retried. A client error is a 4xx other than 408 and 429 (Dart
+    // `HttpStatusAction.doNotRetry`): repeating the request cannot fix it, so the initial sync does not.
+    enum class Kind { kUriTooLong, kClientError, kApi };
     SyncError(Kind kind, const std::string& message) : std::runtime_error(message), kind_(kind) {}
     Kind kind() const noexcept { return kind_; }
 
@@ -75,11 +79,17 @@ private:
     Kind kind_;
 };
 
+// What asked for a flag fetch. Only a fetch started by a streaming notification (and its CDN-bypass
+// retry) sends `Cache-Control: no-cache`: the initial sync, periodic polls and the catch-up after
+// streaming comes up do not (Dart `FlagsFetcher.fetchWithOptions`).
+enum class FetchTrigger { kPoll, kStreaming };
+
 // Maximum concurrent segment fetches (`sync/segment.py` `_MAX_WORKERS`).
 inline constexpr std::size_t kMaxSegmentWorkers = 10;
 
 // Outcome of `SyncContext::SyncAll`. `UriTooLong` (HTTP 414) is a configuration error: the flag
-// sets filter makes the request too long, and retrying cannot fix it.
+// sets filter makes the request too long, and retrying cannot fix it. A failed sync that hit a client
+// error is `kFailed` without retries; polling picks it up on its next period.
 enum class SyncAllResult { kSynced, kFailed, kUriTooLong };
 
 class SyncContext {
@@ -96,12 +106,14 @@ public:
     // Syncs flags, bypassing the CDN when `till` is not reached (`SynchronizeSplits` of the
     // split synchronizer). Returns the standard segments the fetched definitions reference.
     // Throws SyncError.
-    NameSet SynchronizeFlags(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till);
+    NameSet SynchronizeFlags(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till,
+                             FetchTrigger trigger = FetchTrigger::kPoll);
 
     // Syncs flags, then the segments not yet stored when `sync_segments` (`Synchronizer.
     // SynchronizeSplits`). The Rust SDK schedules those segments without waiting; here they
     // run before returning. Throws SyncError.
-    void SynchronizeSplits(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till, bool sync_segments);
+    void SynchronizeSplits(std::optional<std::int64_t> till, std::optional<std::int64_t> rbs_till, bool sync_segments,
+                           FetchTrigger trigger = FetchTrigger::kPoll);
 
     // Initial synchronization (`Synchronizer.sync_all`): retries flags with backoff until they
     // sync, unless `retry` is false, the error is 414, or a stop is requested. Whether a segment
@@ -139,12 +151,17 @@ public:
     // a full `SyncAll` without retries instead.
     void Poll(Millis flags_every, Millis segments_every);
     // Same, until `stop` or the context's own stop signal fires.
-    void Poll(Millis flags_every, Millis segments_every, const StopSignal& stop);
+    void Poll(Millis flags_every, Millis segments_every, StopSignal& stop);
 
     const SyncTimings& timings() const noexcept { return timings_; }
     std::optional<core::Flag> ParseFlag(const core::Json& raw) const;
     std::optional<core::RuleBasedSegment> ParseRbs(const core::Json& raw) const;
     void Emit(InternalEvent event, const NameSet& names) const;
+    // The segments a client-side key now belongs to or no longer belongs to changed. Goes to the key sink
+    // when there is one, so a listener can tell the keys apart; to the event sink otherwise.
+    void EmitKeySegments(const std::string& key, const NameSet& names) const;
+    // Set before synchronization starts.
+    void set_key_sink(std::function<void(const std::string&, const NameSet&)> sink) { key_sink_ = std::move(sink); }
 
     InMemoryStorage& storage() noexcept { return *storage_; }
     Health& health() noexcept { return *health_; }
@@ -185,7 +202,7 @@ private:
         NameSet segments;
     };
 
-    FetchOptions FlagOptions(std::optional<std::int64_t> till) const;
+    FetchOptions FlagOptions(std::optional<std::int64_t> till, FetchTrigger trigger) const;
     // Returns (flag change number, rbs change number, referenced segments).
     // One page of flag definitions. Throws SyncError.
     FlagsFetch FetchPage(std::int64_t cn, std::int64_t rbs_cn, const FetchOptions& options);
@@ -197,6 +214,7 @@ private:
     std::shared_ptr<InMemoryStorage> storage_;
     std::shared_ptr<SplitsApi> splits_;
     EventSink sink_;
+    std::function<void(const std::string&, const NameSet&)> key_sink_;
     std::shared_ptr<Health> health_;
     SyncTimings timings_;
     core::ParseOptions parse_options_;

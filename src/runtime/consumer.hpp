@@ -1,6 +1,7 @@
 #ifndef SPLIT_RUNTIME_CONSUMER_HPP_
 #define SPLIT_RUNTIME_CONSUMER_HPP_
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -256,6 +257,10 @@ public:
 
     void Start();
     // Writes pending counts and unique keys, retrying for at most flush_timeout, then stops.
+    // Called from the ready callback, which runs on the worker thread, it only requests the stop: the
+    // thread writes what is pending and ends by itself once the callback returns, and the next `stop`
+    // from another thread, or the destructor, joins it. The consumer must not be destroyed from its
+    // own callback.
     void stop();
 
 private:
@@ -274,6 +279,8 @@ private:
     bool started_ = false;
     bool stopped_ = false;
     std::thread thread_;
+    // Set by the worker thread when it starts; lets `stop` recognise a call made from that thread.
+    std::atomic<std::thread::id> worker_id_{};
 };
 
 }  // namespace split::runtime

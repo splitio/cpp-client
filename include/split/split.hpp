@@ -1,23 +1,33 @@
 #ifndef SPLIT_SPLIT_HPP_
 #define SPLIT_SPLIT_HPP_
 
-// Harness FME (Split) SDK for C++.
+// Harness FME (Split) SDK for C++: the types the two entry points share.
 //
-//     split::ServerSideFactory factory("YOUR_SDK_KEY", split::Config{});
-//     factory.BlockUntilReady(std::chrono::seconds(10));
-//     split::SplitClient client = factory.client();
-//     if (client.GetTreatment("user-1", "new_checkout") == "on") { ... }
-//     client.Track("user-1", "user", "checkout", 42.0);
-//     factory.Destroy();
+// Include the entry point for your flavor, not this file:
 //
-// Two entry points share one runtime and differ only in the flavor they select:
-//  - ServerSideFactory (also named SplitFactory) takes a server-side SDK key and serves any key.
-//    It synchronizes with Harness and keeps definitions in memory. The SDK key "localhost" reads
-//    Config::split_file and sends nothing; Config::redis and Config::storage_wrapper select
-//    consumer mode.
-//  - ClientSideFactory takes a client-side SDK key and one immutable device key, and serves only
-//    that key, using membership synchronization instead of segment downloads. It does not
-//    support the localhost key, redis or storage_wrapper.
+//  - <split/server_side.hpp>, namespace split::server_side. A server-side SDK key; any key can be
+//    evaluated and the key is passed on every call.
+//
+//        auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
+//        factory.WaitUntilReady(std::chrono::seconds(10));
+//        auto client = factory.client();
+//        if (client.GetTreatment("user-1", "new_checkout") == "on") { ... }
+//        client.Track("user-1", "user", "checkout", 42.0);
+//        factory.Destroy();
+//
+//  - <split/client_side.hpp>, namespace split::client_side. A client-side SDK key and the key of the
+//    user or device; a client is bound to its key and evaluates for it only.
+//
+//        auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_KEY", "device-1");
+//        auto client = factory.client();
+//        client.WaitUntilReady(std::chrono::seconds(10));
+//        if (client.GetTreatment("new_checkout") == "on") { ... }
+//        auto other = factory.client("user-2");  // another identity, same factory and connection
+//
+// Both share one runtime and differ only in the flavor they select. Each factory's `Create` never
+// throws: it logs the problem and returns a factory that does nothing, so a host that cannot or does
+// not want to use exceptions (or that must start whatever the SDK does) can ignore the result. The
+// constructor and `TryCreate` are the ways to learn why it failed, by exception or by value.
 //
 // Every method is safe to call from any thread. Evaluation never throws: invalid input, a
 // destroyed factory or an internal error is logged and yields control (or the configured
@@ -91,9 +101,11 @@ public:
     bool Flush(std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
 
     // Calls `handler` when `event` fires, on the events thread. kSdkReady and kSdkReadyTimedOut
-    // fire at most once; registering after kSdkReady fired calls the handler right away. Only
-    // the first handler per event is kept; an empty handler is logged and ignored. A handler
-    // that holds a client or factory keeps the SDK alive: call Destroy() explicitly.
+    // fire at most once; registering after kSdkReady fired calls the handler right away. Any number of
+    // handlers per event are kept and called in registration order; one that throws is logged and does not
+    // stop the others. Each late handler gets its own replay of an event that already fired (the earlier
+    // ones are not called again). An empty handler is logged and ignored, and registering after Destroy()
+    // does nothing. A handler that holds a client or factory keeps the SDK alive: call Destroy() explicitly.
     void On(SdkEvent event, EventHandler handler) const;
 
     // Destroys the factory this client belongs to.
@@ -130,8 +142,8 @@ private:
 // keeps the SDK and its threads running, so call Destroy() explicitly, which releases the
 // callbacks. Prefer calling Destroy() before exit in every case.
 //
-// Create one with ServerSideFactory or ClientSideFactory. Code that does not care which flavor it
-// has, such as the OpenFeature provider, takes a Factory.
+// Create one with server_side::SplitFactory or client_side::SplitFactory. Code that does not care
+// which flavor it has, such as the OpenFeature provider, takes a Factory.
 class Factory {
 public:
     // The evaluation and tracking handle.
@@ -139,18 +151,23 @@ public:
     // Read-only view of the stored flags.
     SplitManager Manager() const;
 
-    // Immutable matching identity of a ClientSideFactory; nullopt for a ServerSideFactory.
+    // Matching key a client_side::SplitFactory was created with; nullopt for a server-side factory.
     // To change identity, destroy this factory and create a new one.
     std::optional<std::string> DeviceKey() const;
 
     // Grants, declines or defers sending impressions and events; see UserConsent. Applies to
-    // standalone and device mode; localhost and consumer modes log a warning and ignore it.
+    // standalone and device mode; localhost and consumer modes log a warning and ignore it. Once
+    // Granted or Declined the status cannot return to Unknown: that call logs a warning and is ignored.
     void SetUserConsent(UserConsent consent) const;
     UserConsent user_consent() const;
 
     // Blocks until ready or `timeout` elapses. A timeout is recorded in telemetry, fires
     // kSdkReadyTimedOut and throws SdkError(kTimeout).
     void BlockUntilReady(std::chrono::milliseconds timeout) const;
+    // The same without throwing: true when ready, false on timeout (the SDK keeps trying in the
+    // background), after Destroy() and on a factory that could not be created. For a client-side
+    // factory this is the readiness of its first key; see client_side::SplitClient::WaitUntilReady.
+    bool WaitUntilReady(std::chrono::milliseconds timeout) const;
     // True once the first sync completed, or immediately in localhost and consumer modes.
     bool IsReady() const;
     // True after Destroy().
@@ -159,7 +176,9 @@ public:
     Status status() const;
 
     // Flushes impressions, events and telemetry (bounded by Config::flush_timeout), stops every
-    // background thread and makes all clients return control. Idempotent. A backend call
+    // background thread and makes all clients return control. Idempotent: a second call from another
+    // thread, while the first is still flushing, blocks until the first has finished (a call from an
+    // event handler or the impression listener returns at once, as waiting there could never end). A backend call
     // already in flight is not interrupted, so destroy can take longer than flush_timeout:
     // up to the HTTP request timeout, RedisConfig::socket_timeout per wait, or however long a
     // StorageWrapper call takes (a wrapper must bound its own I/O).
@@ -167,50 +186,11 @@ public:
 
 protected:
     explicit Factory(std::shared_ptr<detail::Inner> inner) : inner_(std::move(inner)) {}
+    const std::shared_ptr<detail::Inner>& inner() const { return inner_; }
 
 private:
     std::shared_ptr<detail::Inner> inner_;
 };
-
-// Server-side entry point: any key can be evaluated, and the key is passed on every call.
-class ServerSideFactory : public Factory {
-public:
-    // Validates the SDK key and configuration, then starts synchronization in the background.
-    // Does not wait for readiness. Throws SdkError for an invalid key, an unreadable localhost
-    // YAML or legacy file, or a background thread or HTTP configuration that cannot start.
-    explicit ServerSideFactory(const std::string& sdk_key, const Config& config = {});
-
-    // The same, without throwing: whatever the constructor would throw comes back as the error.
-    // For a host that cannot or does not want to catch exceptions. Never throws.
-    static CreateResult<ServerSideFactory> TryCreate(const std::string& sdk_key, const Config& config = {});
-};
-
-// Client-side entry point for one device or user. It needs a client-side SDK key, never a
-// server-side one: the SDK cannot tell them apart from the string, so choosing the right
-// credential is the application's responsibility.
-//
-// The factory evaluates and tracks for `device_key` only. Flags come from splitChanges and the
-// key's segment memberships from /memberships; no segment definitions are downloaded. Other
-// matching keys get control and are not tracked. Streaming (Config::streaming_enabled)
-// delivers membership and flag changes as they happen, polling is the fallback. The machine
-// name and IP are never sent.
-class ClientSideFactory : public Factory {
-public:
-    // Validates the keys and configuration, then starts synchronization in the background.
-    // Does not wait for readiness. Throws SdkError for an invalid SDK key or device key, the
-    // localhost key, redis or storage_wrapper (not supported on a device), a zero
-    // Config::device_max_response_bytes, or a background thread or HTTP configuration that
-    // cannot start.
-    ClientSideFactory(const std::string& sdk_key, const std::string& device_key, const Config& config = {});
-
-    // The same, without throwing: whatever the constructor would throw comes back as the error.
-    // Never throws.
-    static CreateResult<ClientSideFactory> TryCreate(const std::string& sdk_key, const std::string& device_key,
-                                                     const Config& config = {});
-};
-
-// The original name of the server-side factory, kept so existing code keeps compiling.
-using SplitFactory = ServerSideFactory;
 
 }  // namespace split
 

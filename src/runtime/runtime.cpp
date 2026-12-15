@@ -32,7 +32,7 @@ SyncTimings ForFlavor(SyncTimings timings, const Flavor& flavor) {
 }  // namespace
 
 Runtime::Runtime(RuntimeConfig config, EventSink sink, SyncTimings timings)
-    : config_(std::move(config)),
+    : config_(std::move(config).Normalized()),
       sink_(std::move(sink)),
       timings_(ForFlavor(timings, *config_.flavor)),
       created_ms_(NowMs()),
@@ -56,6 +56,16 @@ void Runtime::OnReady(ReadyCallback callback) {
     ready_callback_ = std::move(callback);
 }
 
+void Runtime::OnMembershipsLoaded(std::function<void(const std::string&)> callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    memberships_loaded_callback_ = std::move(callback);
+}
+
+void Runtime::OnKeySegmentsUpdated(std::function<void(const std::string&, const NameSet&)> callback) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    key_segments_callback_ = std::move(callback);
+}
+
 void Runtime::OnReadyFromCache(ReadyCallback callback) {
     std::lock_guard<std::mutex> lock(mutex_);
     ready_from_cache_callback_ = std::move(callback);
@@ -63,12 +73,28 @@ void Runtime::OnReadyFromCache(ReadyCallback callback) {
 
 bool Runtime::IsRunning() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return started_ && !stopped_;
+    return Running();
 }
 
 void Runtime::Start() {
+    ReadyCallback from_cache;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (started_ || stopped_) return;
+        if (Prepare()) from_cache = ready_from_cache_callback_;
+        started_ = true;
+        flushed_ = false;
+    }
+    // User code runs without the lock, so the callback may call back into the SDK, even stop it.
+    if (from_cache) from_cache();
     std::lock_guard<std::mutex> lock(mutex_);
-    if (started_ || stopped_) return;
+    // Stopped by the callback or by another thread meanwhile: there is nothing left to run.
+    if (stopped_ || stop_deferred_) return;
+    sync_thread_ = std::thread([this] { RunSync(); });
+    delivery_thread_ = std::thread([data = data_, stop = stop_] { data->RunPeriodic(*stop); });
+}
+
+bool Runtime::Prepare() {
     const HttpClient http(config_);
     const SdkMetadata metadata = SdkMetadata::FromConfig(config_);
     const HttpClient sync_http = http.Abortable(abort_sync_);
@@ -79,6 +105,8 @@ void Runtime::Start() {
         sink_, health_, timings_, ParseOptionsFor(*config_.flavor), config_.logger, stop_);
     sync_->set_segment_feed(config_.flavor->MakeSegmentFeed(
         *sync_, sync_http.Observed(telemetry_->observer(HttpResource::kSegment)), config_.urls.sdk, metadata));
+    sync_->segment_feed().OnMembershipsLoaded(memberships_loaded_callback_);
+    sync_->set_key_sink(key_segments_callback_);
     data_ =
         std::make_shared<DataSync>(recorder_, Senders(http.Abortable(abort_delivery_), *telemetry_, config_, metadata),
                                    storage_, config_, created_ms_);
@@ -90,17 +118,14 @@ void Runtime::Start() {
             *config_.cache, std::vector<std::string>{config_.sdk_key, config_.flavor->CacheIdentity(), flag_sets},
             config_.logger);
         sync_->set_cache(cache_);
-        LoadCache();
+        return LoadCache();
     }
-    started_ = true;
-    flushed_ = false;
-    sync_thread_ = std::thread([this] { RunSync(); });
-    delivery_thread_ = std::thread([data = data_, stop = stop_] { data->RunPeriodic(*stop); });
+    return false;
 }
 
-void Runtime::LoadCache() {
+bool Runtime::LoadCache() {
     const auto loaded = cache_->Load(NowMs());
-    if (!loaded) return;
+    if (!loaded) return false;
     std::vector<core::RuleBasedSegment> rbs;
     for (const auto& raw : loaded->rule_based_segments) {
         if (auto parsed = sync_->ParseRbs(raw)) rbs.push_back(std::move(*parsed));
@@ -111,12 +136,13 @@ void Runtime::LoadCache() {
     }
     // Same order as a network page: rule-based segments first, memberships before flags are used.
     storage_->UpdateRuleBasedSegments(std::move(rbs), loaded->rule_based_segments_till, true);
-    storage_->ReplaceMemberships(loaded->memberships);
+    storage_->ReplaceMemberships(config_.flavor->CacheIdentity(), loaded->memberships);
     storage_->UpdateFlags(std::move(flags), loaded->flags_till, true);
+    cache_saved_ms_.store(loaded->saved_ms);
     from_cache_.store(true);
     config_.logger.Info("Loaded " + std::to_string(storage_->snapshot()->FlagCount()) +
                         " feature flags from the cache; synchronizing in the background.");
-    if (ready_from_cache_callback_) ready_from_cache_callback_();
+    return true;
 }
 
 void Runtime::MarkReady() {
@@ -134,6 +160,7 @@ void Runtime::MarkReady() {
 }
 
 void Runtime::RunSync() {
+    sync_thread_id_.store(std::this_thread::get_id());
     if (!sync_->synced()) {
         const SyncAllResult result = sync_->SyncAll(config_.retry_enabled);
         if (stop_->StopRequested()) return;
@@ -178,30 +205,61 @@ void Runtime::RunSync() {
     sync_->Poll(config_.features_refresh_rate, config_.segments_refresh_rate);
 }
 
+bool Runtime::AddKey(const std::string& key) {
+    std::shared_ptr<SyncContext> sync;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!Running()) return false;
+        sync = sync_;
+    }
+    return sync->segment_feed().AddKey(key);
+}
+
+bool Runtime::RemoveKey(const std::string& key) {
+    std::shared_ptr<SyncContext> sync;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!Running()) return false;
+        sync = sync_;
+    }
+    return sync->segment_feed().RemoveKey(key);
+}
+
 bool Runtime::Flush(Millis timeout) {
     std::shared_ptr<DataSync> data;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!started_ || stopped_) return false;
+        if (!Running()) return false;
         data = data_;
     }
     return data->FlushNow(std::chrono::steady_clock::now() + timeout);
 }
 
 bool Runtime::stop() {
+    // From a ready callback, `stop` runs on the sync thread, which cannot join itself.
+    const bool on_sync_thread = std::this_thread::get_id() == sync_thread_id_.load();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!started_ || stopped_) {
             stopped_ = true;
             return flushed_;
         }
-        stopped_ = true;
+        if (on_sync_thread) {
+            stop_deferred_ = true;
+        } else {
+            stopped_ = true;
+        }
     }
     stop_->RequestStop();
     recorder_->signals().Notify(FlushSignals::kStop);
     // Nothing is lost by cutting a fetch short.
     abort_sync_->store(true);
+    // The sync thread ends by itself once its callback returns, because the stop was requested. Its
+    // join, and the flush, wait for a `stop` from another thread (or the destructor): the thread must
+    // not be joined by itself, nor abandoned while it still runs on this object.
+    if (on_sync_thread) return false;
     if (sync_thread_.joinable()) sync_thread_.join();
+    sync_->segment_feed().Stop();
     if (cache_) cache_->SaveIfDue(true, NowMs());
 
     const auto deadline = std::chrono::steady_clock::now() + config_.flush_timeout;

@@ -19,7 +19,9 @@
 #include "core/json.hpp"
 #include "mock_server.hpp"
 #include "openfeature/openfeature_api.h"
+#include "split/client_side.hpp"
 #include "split/openfeature.hpp"
+#include "split/server_side.hpp"
 
 using openfeature::ErrorCode;
 using openfeature::EvaluationContext;
@@ -79,16 +81,18 @@ split::Config MakeLocalhostConfig(const std::vector<std::string>& treatments = {
     return cfg;
 }
 
-split::SplitFactory MakeFactory() { return split::SplitFactory("localhost", MakeLocalhostConfig()); }
+split::server_side::SplitFactory MakeFactory() {
+    return split::server_side::SplitFactory("localhost", MakeLocalhostConfig());
+}
 
 // A networked SDK that cannot reach its service, so it never becomes ready.
-split::SplitFactory UnreachableFactory() {
+split::server_side::SplitFactory UnreachableFactory() {
     split::Config cfg;
     cfg.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:9");
     cfg.streaming_enabled = false;
     cfg.flush_timeout = std::chrono::milliseconds(100);
     cfg.logger = [](split::LogLevel, const std::string&) {};
-    return split::SplitFactory("openfeature-test-key", cfg);
+    return split::server_side::SplitFactory("openfeature-test-key", cfg);
 }
 
 EvaluationContext User(const std::string& key = "user-1") {
@@ -124,7 +128,7 @@ struct DeviceImpressions {
     }
 };
 
-split::ClientSideFactory DeviceFactory(const split_test::MockServer& server, DeviceImpressions& impressions) {
+split::client_side::SplitFactory DeviceFactory(const split_test::MockServer& server, DeviceImpressions& impressions) {
     split::Config cfg;
     cfg.urls = split::ServiceUrls::FromSplitProxy(server.Url());
     cfg.streaming_enabled = false;
@@ -134,7 +138,7 @@ split::ClientSideFactory DeviceFactory(const split_test::MockServer& server, Dev
         std::lock_guard<std::mutex> lock(impressions.mutex);
         impressions.list.push_back(d);
     };
-    return split::ClientSideFactory("openfeature-device-key", kDevice, cfg);
+    return split::client_side::SplitFactory("openfeature-device-key", kDevice, cfg);
 }
 
 }  // namespace
@@ -198,7 +202,7 @@ SPLIT_TEST(openfeature_provider_reasons_follow_the_matched_rule) {
 SPLIT_TEST(openfeature_provider_uses_configured_fallback_treatments) {
     split::Config cfg = MakeLocalhostConfig();
     cfg.fallback_treatments.by_flag.emplace("nope", split::FallbackTreatment{"on", std::string("{\"f\":1}")});
-    split::SplitFactory f("localhost", cfg);
+    split::server_side::SplitFactory f("localhost", cfg);
     split::SplitProvider provider(f);
     CHECK(provider.Init(User()).ok());
     const auto r = *provider.GetBooleanEvaluation("nope", false, User());
@@ -212,7 +216,7 @@ SPLIT_TEST(openfeature_provider_uses_configured_fallback_treatments) {
 SPLIT_TEST(openfeature_provider_fallback_for_an_existing_flag_has_reason_default) {
     split::Config cfg = MakeLocalhostConfig();
     cfg.fallback_treatments.global = split::FallbackTreatment{"on", std::nullopt};
-    split::SplitFactory f("localhost", cfg);
+    split::server_side::SplitFactory f("localhost", cfg);
     split::SplitProvider provider(f);
     CHECK(provider.Init(User()).ok());
     for (const char* name : {"unsup", "kc"}) {
@@ -279,7 +283,7 @@ SPLIT_TEST(openfeature_attributes_reach_targeting_rules_through_the_api) {
         std::lock_guard<std::mutex> lock(mutex);
         impressions.push_back(d);
     };
-    split::SplitFactory f("localhost", cfg);
+    split::server_side::SplitFactory f("localhost", cfg);
     auto& api = openfeature::OpenFeatureAPI::GetInstance();
     api.SetProviderAndWait("attributes", std::make_shared<split::SplitProvider>(f));
     auto client = api.GetClient("attributes");
@@ -487,7 +491,7 @@ SPLIT_TEST(openfeature_numeric_treatments_follow_go_strconv) {
     std::vector<std::string> treatments;
     for (const auto& d : doubles) treatments.push_back(d.first);
     for (const auto& i : ints) treatments.push_back(i.first);
-    split::SplitFactory f("localhost", MakeLocalhostConfig(treatments));
+    split::server_side::SplitFactory f("localhost", MakeLocalhostConfig(treatments));
     split::SplitProvider provider(f);
     CHECK(provider.Init(User()).ok());
     for (std::size_t n = 0; n < doubles.size(); ++n) {
@@ -509,7 +513,7 @@ SPLIT_TEST(openfeature_numeric_treatments_follow_go_strconv) {
 }
 
 SPLIT_TEST(openfeature_numeric_treatments_ignore_the_process_locale) {
-    split::SplitFactory f("localhost", MakeLocalhostConfig({"1,5"}));
+    split::server_side::SplitFactory f("localhost", MakeLocalhostConfig({"1,5"}));
     split::SplitProvider provider(f);
     CHECK(provider.Init(User()).ok());
     const std::string previous = std::setlocale(LC_NUMERIC, nullptr);

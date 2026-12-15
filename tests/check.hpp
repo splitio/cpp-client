@@ -21,6 +21,8 @@ const char* Fixture(const char* env);
 // Marks the running case skipped because `env` is missing. When `env` is listed in
 // SPLIT_TEST_REQUIRE_FIXTURES (comma-separated variable names) this is a failure instead.
 void RecordSkip(const char* env, const char* file, int line);
+// Marks the running case skipped for `reason` (an environment the case cannot run in).
+void RecordSkipReason(const char* reason);
 
 struct Register {
     Register(const char* name, void (*fn)()) { Registry().push_back({name, fn}); }
@@ -56,6 +58,13 @@ void CheckEq(const A& a, const B& b, const char* expr, const char* file, int lin
     do {                                                     \
         ::split_test::RecordSkip((env), __FILE__, __LINE__); \
         return;                                              \
+    } while (0)
+
+// Ends the running case as skipped, with a reason printed in the report.
+#define SKIP_TEST(reason)                       \
+    do {                                        \
+        ::split_test::RecordSkipReason(reason); \
+        return;                                 \
     } while (0)
 
 #endif

@@ -152,8 +152,22 @@ std::string Base64Decode(std::string_view text, bool url_safe_no_pad) {
     return out;
 }
 
+namespace {
+
+// A push payload is standard base64, with or without the trailing padding (the Dart SDK accepts both).
+std::string DecodePushBase64(std::string_view text) {
+    std::string padded(Trim(text));
+    if (padded.size() % 4 == 2)
+        padded += "==";
+    else if (padded.size() % 4 == 3)
+        padded += "=";
+    return Base64Decode(padded, false);
+}
+
+}  // namespace
+
 Json DecodePayload(std::string_view data, Compression compression) {
-    std::string raw = Base64Decode(Trim(data), false);
+    std::string raw = DecodePushBase64(data);
     if (compression != Compression::kNone) raw = InflateAll(raw, compression);
     if (raw.size() > kMaxPayloadBytes)
         throw Error("payload larger than " + std::to_string(kMaxPayloadBytes) + " bytes");
@@ -185,7 +199,7 @@ MembershipStrategy MembershipUpdate::kind() const noexcept {
 std::uint64_t MembershipKeyHash(std::string_view key) noexcept { return Murmur3128X64(key, 0); }
 
 std::string DecodeBitmap(std::string_view data, Compression compression) {
-    std::string raw = Base64Decode(Trim(data), false);
+    std::string raw = DecodePushBase64(data);
     if (compression != Compression::kNone) raw = InflateAll(raw, compression);
     if (raw.size() > kMaxPayloadBytes)
         throw Error("payload larger than " + std::to_string(kMaxPayloadBytes) + " bytes");

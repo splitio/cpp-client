@@ -245,18 +245,26 @@ Memberships MembershipsApi::Fetch(const std::string& key, const FetchOptions& op
 
 namespace split::runtime {
 
-AuthApi::AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger, Query extra_query)
+AuthApi::AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger,
+                 QueryProvider extra_query)
     : http_(std::move(http)),
       base_(std::move(base)),
       metadata_(metadata.headers()),
       logger_(std::move(logger)),
       extra_query_(std::move(extra_query)) {}
 
+AuthApi::AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger, Query extra_query)
+    : AuthApi(std::move(http), std::move(base), metadata, std::move(logger),
+              QueryProvider([query = std::move(extra_query)] { return query; })) {}
+
 core::Token AuthApi::Authenticate() const {
     HttpResponse response;
     try {
         Query query{{"s", kSpecVersion}};
-        query.insert(query.end(), extra_query_.begin(), extra_query_.end());
+        if (extra_query_) {
+            const Query extra = extra_query_();
+            query.insert(query.end(), extra.begin(), extra.end());
+        }
         response = http_.Get(base_, "v2/auth", query, metadata_);
     } catch (const HttpError& e) {
         // The caller logs the error: a request that Destroy() aborted is not one.

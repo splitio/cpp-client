@@ -1,0 +1,395 @@
+// The entry points: split::client_side::SplitFactory (one factory, several keys, a client bound to each) and
+// split::server_side::SplitFactory, and what they do when they cannot start.
+
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "check.hpp"
+#include "core/json.hpp"
+#include "mock_server.hpp"
+#include "split/client_side.hpp"
+#include "split/server_side.hpp"
+
+using namespace std::chrono_literals;
+using split::core::Json;
+
+namespace {
+
+bool EndsWith(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+template <typename F>
+bool WaitUntil(F ready, std::chrono::milliseconds limit = 10s) {
+    const auto give_up = std::chrono::steady_clock::now() + limit;
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() >= give_up) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
+// "vip": on for the keys in the segment `vip`, off for the others.
+Json VipFlag(const std::string& name, std::int64_t change_number = 10) {
+    const Json matcher{{"keySelector", {{"trafficType", "user"}}},
+                       {"matcherType", "IN_SEGMENT"},
+                       {"negate", false},
+                       {"userDefinedSegmentMatcherData", {{"segmentName", "vip"}}}};
+    return Json{
+        {"trafficTypeName", "user"},
+        {"name", name},
+        {"trafficAllocation", 100},
+        {"trafficAllocationSeed", 1},
+        {"seed", 1},
+        {"status", "ACTIVE"},
+        {"killed", false},
+        {"defaultTreatment", "off"},
+        {"changeNumber", change_number},
+        {"algo", 2},
+        {"conditions", Json::array({Json{{"conditionType", "ROLLOUT"},
+                                         {"matcherGroup", {{"combiner", "AND"}, {"matchers", Json::array({matcher})}}},
+                                         {"partitions", Json::array({Json{{"treatment", "on"}, {"size", 100}}})},
+                                         {"label", "vip"}}})}};
+}
+
+struct Logs {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    bool Contains(const std::string& text) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto& l : lines) {
+            if (l.find(text) != std::string::npos) return true;
+        }
+        return false;
+    }
+};
+
+// Flags with one rule, and memberships per key: a key is a vip when it was told to be.
+class Backend {
+public:
+    Backend()
+        : server_([this](const split_test::Request& r) -> split_test::Response {
+              if (EndsWith(r.path, "/splitChanges")) {
+                  const bool first = r.Param("since") == "-1";
+                  const Json flags = first ? Json::array({VipFlag("vip")}) : Json::array();
+                  return {200, Json{{"ff", {{"d", flags}, {"s", first ? -1 : 10}, {"t", 10}}},
+                                    {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}}
+                                   .dump()};
+              }
+              const std::string prefix = "/api/memberships/";
+              if (r.raw_path.rfind(prefix, 0) != 0) return {200, ""};
+              const std::string key = r.raw_path.substr(prefix.size());
+              std::lock_guard<std::mutex> lock(mutex_);
+              const auto delay = delays_.find(key);
+              const int wait = delay == delays_.end() ? 0 : delay->second;
+              if (missing_.count(key) > 0) return {404, "{}", wait};
+              const bool vip = vips_.count(key) > 0;
+              return {200, std::string(R"({"ms":{"k":[)") + (vip ? R"({"n":"vip"})" : "") + R"(]},"ls":{"k":[]}})",
+                      wait};
+          }) {}
+
+    void MakeVip(const std::string& key) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        vips_.insert(key);
+    }
+    void Delay(const std::string& key, int ms) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        delays_[key] = ms;
+    }
+    void Missing(const std::string& key) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        missing_.insert(key);
+    }
+
+    split::Config Config(const std::shared_ptr<Logs>& logs) const {
+        split::Config config;
+        config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
+        config.streaming_enabled = false;
+        config.features_refresh_rate = 50ms;
+        config.segments_refresh_rate = 50ms;
+        config.impressions_mode = split::ImpressionsMode::kDebug;
+        config.logger = [logs](split::LogLevel, const std::string& message) {
+            std::lock_guard<std::mutex> lock(logs->mutex);
+            logs->lines.push_back(message);
+        };
+        return config;
+    }
+
+    split_test::MockServer& server() { return server_; }
+
+private:
+    std::mutex mutex_;
+    std::set<std::string> vips_;
+    std::map<std::string, int> delays_;
+    std::set<std::string> missing_;
+    // Declared last: members are destroyed in reverse order, so the server stops its handler threads
+    // before the state the handler reads is destroyed.
+    split_test::MockServer server_;
+};
+
+}  // namespace
+
+SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
+    auto logs = std::make_shared<Logs>();
+    split::Config config;
+    config.logger = [logs](split::LogLevel, const std::string& message) {
+        std::lock_guard<std::mutex> lock(logs->mutex);
+        logs->lines.push_back(message);
+    };
+
+    auto client_factory = split::client_side::SplitFactory::Create("", "device-1", config);
+    CHECK(logs->Contains("factory instantiation failed"));
+    CHECK(client_factory.IsDestroyed());
+    CHECK(!client_factory.IsReady());
+    CHECK(!client_factory.WaitUntilReady(10ms));
+    auto client = client_factory.client();
+    CHECK_EQ(client.GetTreatment("vip"), "control");
+    CHECK(client.GetTreatmentDetails("vip").error ==
+          std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
+    CHECK((client.GetTreatments({"a", "b"}) == split::Treatments{{"a", "control"}, {"b", "control"}}));
+    CHECK(client.GetTreatmentsByFlagSet("set").empty());
+    CHECK(!client.Track("user", "checkout"));
+    CHECK(!client.WaitUntilReady(10ms));
+    CHECK(!client.IsReady());
+    CHECK(!client.Flush(10ms));
+    client.On(split::SdkEvent::kSdkReady, [](split::SdkEvent, const split::EventMetadata*) {});
+    CHECK_EQ(client_factory.client("other").GetTreatment("vip"), "control");
+    CHECK(client_factory.Manager().SplitNames().empty());
+    CHECK(!client_factory.Manager().Split("vip"));
+    bool threw = false;
+    try {
+        client_factory.BlockUntilReady(10ms);
+    } catch (const split::SdkError&) {
+        threw = true;
+    }
+    CHECK(threw);
+    client.Destroy();
+    client_factory.Destroy();
+
+    auto server_factory = split::server_side::SplitFactory::Create("", config);
+    CHECK(server_factory.IsDestroyed());
+    CHECK(!server_factory.WaitUntilReady(10ms));
+    auto server_client = server_factory.client();
+    CHECK_EQ(server_client.GetTreatment("user-1", "vip"), "control");
+    CHECK((server_client.GetTreatments("user-1", {"a"}) == split::Treatments{{"a", "control"}}));
+    CHECK(!server_client.Track("user-1", "user", "checkout"));
+    server_factory.Destroy();
+
+    // The constructor and TryCreate say why.
+    bool constructor_threw = false;
+    try {
+        split::client_side::SplitFactory("", "device-1", config);
+    } catch (const split::SdkError&) {
+        constructor_threw = true;
+    }
+    CHECK(constructor_threw);
+    const auto tried = split::server_side::SplitFactory::TryCreate("", config);
+    CHECK(!tried.ok() && tried.error);
+}
+
+SPLIT_TEST(client_side_clients_are_bound_to_their_key) {
+    Backend backend;
+    backend.MakeVip("alice");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(factory.WaitUntilReady(10s));
+
+    auto alice = factory.client();
+    CHECK(alice.key().matching_key == "alice");
+    CHECK_EQ(alice.GetTreatment("vip"), "on");
+    CHECK(alice.IsReady());
+
+    auto bob = factory.client("bob");
+    CHECK(bob.WaitUntilReady(10s));
+    CHECK(bob.IsReady());
+    CHECK_EQ(bob.GetTreatment("vip"), "off");
+    CHECK_EQ(alice.GetTreatment("vip"), "on");
+    CHECK(alice.Track("user", "checkout"));
+    CHECK(bob.Track("user", "checkout"));
+    CHECK(factory.client("bob").key().matching_key == "bob");
+    CHECK_EQ(factory.client("bob").GetTreatment("vip"), "off");
+
+    // The base class handle takes a key per call and serves the keys the factory serves.
+    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("bob", "vip"), "off");
+    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("carol", "vip"), "control");
+    CHECK(logs->Contains("does not serve that key"));
+    factory.Destroy();
+}
+
+SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
+    Backend backend;
+    backend.MakeVip("alice");
+    backend.MakeVip("slow");
+    backend.Delay("slow", 600);
+    auto logs = std::make_shared<Logs>();
+    split::Config config = backend.Config(logs);
+    auto not_ready_level = std::make_shared<std::atomic<int>>(-1);
+    config.logger = [logs, not_ready_level](split::LogLevel level, const std::string& message) {
+        if (message.find("Client is not ready") != std::string::npos) *not_ready_level = static_cast<int>(level);
+        std::lock_guard<std::mutex> lock(logs->mutex);
+        logs->lines.push_back(message);
+    };
+    std::mutex mutex;
+    std::vector<split::Impression> impressions;
+    config.impression_listener = [&](const split::ImpressionData& data) {
+        std::lock_guard<std::mutex> lock(mutex);
+        impressions.push_back(data.impression);
+    };
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(factory.WaitUntilReady(10s));
+
+    auto slow = factory.client("slow");
+    CHECK(!slow.IsReady());
+    // The first key was not held back.
+    CHECK_EQ(factory.client().GetTreatment("vip"), "on");
+    const auto before = slow.GetTreatmentDetails("vip");
+    CHECK_EQ(before.treatment, "control");
+    CHECK(before.error == std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
+    CHECK(before.label == std::optional<std::string>("not ready"));
+    // A call made before the client is ready is a warning, not an error.
+    CHECK_EQ(not_ready_level->load(), static_cast<int>(split::LogLevel::kWarning));
+    CHECK(!slow.WaitUntilReady(50ms));
+
+    CHECK(slow.WaitUntilReady(10s));
+    CHECK(slow.IsReady());
+    CHECK_EQ(slow.GetTreatment("vip"), "on");
+
+    factory.Destroy();
+    std::lock_guard<std::mutex> lock(mutex);
+    bool saw_not_ready = false;
+    bool saw_on = false;
+    for (const auto& i : impressions) {
+        if (i.key_name == "slow" && i.label && *i.label == "not ready") saw_not_ready = true;
+        if (i.key_name == "slow" && i.treatment == "on") saw_on = true;
+    }
+    CHECK(saw_not_ready);
+    CHECK(saw_on);
+}
+
+SPLIT_TEST(events_are_per_key) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    auto alice = factory.client();
+    auto bob = factory.client("bob");
+
+    std::atomic<int> alice_ready{0}, bob_ready{0}, alice_updates{0}, bob_updates{0};
+    alice.On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) { ++alice_ready; });
+    bob.On(split::SdkEvent::kSdkReady, [&](split::SdkEvent, const split::EventMetadata*) { ++bob_ready; });
+    alice.On(split::SdkEvent::kSdkUpdate, [&](split::SdkEvent, const split::EventMetadata*) { ++alice_updates; });
+    bob.On(split::SdkEvent::kSdkUpdate, [&](split::SdkEvent, const split::EventMetadata*) { ++bob_updates; });
+    CHECK(WaitUntil([&] { return alice_ready == 1 && bob_ready == 1; }));
+    CHECK(bob.WaitUntilReady(10s));
+
+    // A handler registered after readiness is called at once.
+    std::atomic<int> late{0};
+    bob.On(split::SdkEvent::kSdkReadyFromCache, [&](split::SdkEvent, const split::EventMetadata*) { ++late; });
+    CHECK(WaitUntil([&] { return late == 1; }));
+
+    // Bob joins the segment: only bob hears about it.
+    std::this_thread::sleep_for(200ms);
+    const int alice_before = alice_updates;
+    backend.MakeVip("bob");
+    CHECK(WaitUntil([&] { return bob_updates >= 1; }));
+    CHECK_EQ(alice_updates.load(), alice_before);
+    CHECK(WaitUntil([&] { return bob.GetTreatment("vip") == "on"; }));
+    CHECK_EQ(alice.GetTreatment("vip"), "off");
+    CHECK_EQ(alice_ready.load(), 1);
+    CHECK_EQ(bob_ready.load(), 1);
+    factory.Destroy();
+}
+
+SPLIT_TEST(a_key_that_never_loads_times_out_alone) {
+    Backend backend;
+    backend.Missing("ghost");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(factory.WaitUntilReady(10s));
+    auto ghost = factory.client("ghost");
+    std::atomic<int> timed_out{0}, alice_timed_out{0};
+    ghost.On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent, const split::EventMetadata*) { ++timed_out; });
+    factory.client().On(split::SdkEvent::kSdkReadyTimedOut,
+                        [&](split::SdkEvent, const split::EventMetadata*) { ++alice_timed_out; });
+    CHECK(!ghost.WaitUntilReady(200ms));
+    CHECK(WaitUntil([&] { return timed_out == 1; }));
+    CHECK(!ghost.IsReady());
+    CHECK_EQ(ghost.GetTreatment("vip"), "control");
+    CHECK(factory.IsReady());
+    CHECK_EQ(alice_timed_out.load(), 0);
+    factory.Destroy();
+}
+
+SPLIT_TEST(destroying_a_client_stops_serving_its_key_and_leaves_the_others) {
+    Backend backend;
+    backend.MakeVip("alice");
+    backend.MakeVip("bob");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    auto bob = factory.client("bob");
+    CHECK(bob.WaitUntilReady(10s));
+    CHECK_EQ(bob.GetTreatment("vip"), "on");
+
+    bob.Destroy();
+    CHECK_EQ(bob.GetTreatment("vip"), "control");
+    CHECK(!bob.Track("user", "checkout"));
+    CHECK(!bob.IsReady());
+    CHECK(!bob.WaitUntilReady(10ms));
+    CHECK_EQ(factory.client().GetTreatment("vip"), "on");
+
+    // The first key lives as long as the factory.
+    factory.client().Destroy();
+    CHECK_EQ(factory.client().GetTreatment("vip"), "on");
+    CHECK(!factory.IsDestroyed());
+
+    // Asking again starts again, from scratch.
+    auto again = factory.client("bob");
+    CHECK(again.WaitUntilReady(10s));
+    CHECK_EQ(again.GetTreatment("vip"), "on");
+    factory.Destroy();
+    CHECK_EQ(again.GetTreatment("vip"), "control");
+}
+
+SPLIT_TEST(an_invalid_key_gets_a_client_that_does_nothing) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(factory.WaitUntilReady(10s));
+    auto invalid = factory.client("");
+    CHECK(logs->Contains("client: the key is invalid"));
+    CHECK_EQ(invalid.GetTreatment("vip"), "control");
+    CHECK(!invalid.Track("user", "checkout"));
+    CHECK(!invalid.WaitUntilReady(10ms));
+    CHECK(!invalid.IsReady());
+    // The factory is unaffected.
+    CHECK_EQ(factory.client().GetTreatment("vip"), "off");
+    factory.Destroy();
+    CHECK(!factory.client("late").WaitUntilReady(10ms));
+}
+
+SPLIT_TEST(waiting_for_a_key_returns_when_the_factory_is_destroyed) {
+    Backend backend;
+    backend.Delay("slow", 3000);
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(factory.WaitUntilReady(10s));
+    auto slow = factory.client("slow");
+    std::atomic<bool> result{true}, returned{false};
+    std::thread waiter([&] {
+        result = slow.WaitUntilReady(30s);
+        returned = true;
+    });
+    std::this_thread::sleep_for(100ms);
+    CHECK(!returned);
+    const auto start = std::chrono::steady_clock::now();
+    factory.Destroy();
+    waiter.join();
+    CHECK(!result);
+    CHECK(std::chrono::steady_clock::now() - start < 10s);
+}

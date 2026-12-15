@@ -7,7 +7,7 @@
   "supports": "!uwp",
   "dependencies": [
     "hiredis",
-    "split-commons",
+    { "name": "split-commons", "version>=": "0.1.0" },
     { "name": "vcpkg-cmake", "host": true },
     { "name": "vcpkg-cmake-config", "host": true }
   ]

@@ -148,6 +148,16 @@ build_combined() {
     "$work/build/split_package_acceptance"
 }
 
+require_archive_entry() {
+    local archive="$1"
+    local expected="$2"
+    local contents="$3"
+    if ! grep -q "$expected" <<<"$contents"; then
+        printf 'ERROR: %s is missing expected path matching %s\n' "$archive" "$expected" >&2
+        exit 1
+    fi
+}
+
 printf '== %s acceptance ==\n' "$method"
 case "$method" in
 archive)
@@ -160,9 +170,9 @@ archive)
     commons_archive="$work/archives/split-commons-$original_commons-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
     [[ -f "$commons_archive" ]] || { echo "ERROR: missing commons archive: $commons_archive" >&2; exit 1; }
     commons_contents="$(tar -tzf "$commons_archive")"
-    grep -q '/share/doc/split-sdk/changelogs/commons.md$' <<<"$commons_contents"
-    grep -q '/share/doc/split-sdk/LICENSE$' <<<"$commons_contents"
-    grep -q '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$commons_contents"
+    require_archive_entry "$commons_archive" '/share/doc/split-sdk/changelogs/commons.md$' "$commons_contents"
+    require_archive_entry "$commons_archive" '/share/doc/split-sdk/LICENSE$' "$commons_contents"
+    require_archive_entry "$commons_archive" '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' "$commons_contents"
     for product in client server; do
         product_version="$(tr -d '[:space:]' <"$root/versions/${product}_side")"
         archive="$work/archives/split-${product}-side-$product_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
@@ -172,10 +182,10 @@ archive)
             echo "ERROR: $product archive contains commons" >&2
             exit 1
         fi
-        grep -q '/share/doc/split-sdk/LICENSE$' <<<"$archive_contents"
-        grep -q '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' <<<"$archive_contents"
+        require_archive_entry "$archive" '/share/doc/split-sdk/LICENSE$' "$archive_contents"
+        require_archive_entry "$archive" '/share/doc/split-sdk/third-party/THIRD-PARTY.txt$' "$archive_contents"
         if [[ "$product" == server ]] && grep -q 'libsplit_hiredis' <<<"$archive_contents"; then
-            grep -q '/share/doc/split-sdk/third-party/hiredis/COPYING$' <<<"$archive_contents"
+            require_archive_entry "$archive" '/share/doc/split-sdk/third-party/hiredis/COPYING$' "$archive_contents"
         fi
     done
     cmake -S "$root" -B "$work/build-absolute-libdir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -186,6 +196,30 @@ archive)
         exit 1
     fi
     grep -q 'CMAKE_INSTALL_LIBDIR must be relative' "$work/absolute-libdir.log"
+    cmake -S "$root" -B "$work/build-escape-libdir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_LIBDIR=../lib
+    if "$root/tools/package-release.sh" commons "$work/build-escape-libdir" "$work/escape-libdir-archives" \
+        >"$work/escape-libdir.log" 2>&1; then
+        echo "ERROR: package-release accepted a CMAKE_INSTALL_LIBDIR that escapes the prefix" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_LIBDIR must stay inside' "$work/escape-libdir.log"
+    cmake -S "$root" -B "$work/build-escape-includedir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_INCLUDEDIR=../include
+    if "$root/tools/package-release.sh" commons "$work/build-escape-includedir" "$work/escape-includedir-archives" \
+        >"$work/escape-includedir.log" 2>&1; then
+        echo "ERROR: package-release accepted a CMAKE_INSTALL_INCLUDEDIR that escapes the prefix" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_INCLUDEDIR must stay inside' "$work/escape-includedir.log"
+    cmake -S "$root" -B "$work/build-escape-bindir" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_BINDIR=../bin
+    if "$root/tools/package-release.sh" commons "$work/build-escape-bindir" "$work/escape-bindir-archives" \
+        >"$work/escape-bindir.log" 2>&1; then
+        echo "ERROR: package-release accepted a CMAKE_INSTALL_BINDIR that escapes the prefix" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_BINDIR must stay inside' "$work/escape-bindir.log"
     cmake -S "$root" -B "$work/build-lib64" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_LIBDIR=lib64
     cmake --build "$work/build-lib64" --target split_commons split_client_side split_server_side --parallel
     for product in commons client_side server_side; do
@@ -197,7 +231,7 @@ archive)
         archive="$work/lib64-archives/$package-$product_version-$(uname -s | tr '[:upper:]' '[:lower:]')-$(uname -m).tar.gz"
         [[ -f "$archive" ]] || { echo "ERROR: missing lib64 $product archive: $archive" >&2; exit 1; }
         archive_contents="$(tar -tzf "$archive")"
-        grep -q "/lib64/cmake/$package/$package-config.cmake$" <<<"$archive_contents"
+        require_archive_entry "$archive" "/lib64/cmake/$package/$package-config.cmake$" "$archive_contents"
     done
     cmake -S "$root" -B "$work/build-absolute-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_DATAROOTDIR="$work/absolute-share"
@@ -211,8 +245,9 @@ archive)
         -DCMAKE_INSTALL_DATAROOTDIR=share/runtime
     cmake --build "$work/build-dataroot" --target split_commons --parallel
     "$root/tools/package-release.sh" commons "$work/build-dataroot" "$work/dataroot-archives"
-    dataroot_contents="$(tar -tzf "$work"/dataroot-archives/split-commons-*.tar.gz)"
-    grep -q '/share/runtime/doc/split-sdk/LICENSE$' <<<"$dataroot_contents"
+    dataroot_archive="$(find "$work/dataroot-archives" -name 'split-commons-*.tar.gz' -print -quit)"
+    dataroot_contents="$(tar -tzf "$dataroot_archive")"
+    require_archive_entry "$dataroot_archive" '/share/runtime/doc/split-sdk/LICENSE$' "$dataroot_contents"
     cmake -S "$root" -B "$work/build-escaping-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_DATAROOTDIR=../share
     if "$root/tools/package-release.sh" commons "$work/build-escaping-dataroot" "$work/escaping-dataroot-archives" \

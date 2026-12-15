@@ -78,33 +78,21 @@ pipeline:
                         esac
                       done
 
-                      # Install commons plus one product from the archives alone and build a consumer against them.
+                      # Install commons plus one product from the archives alone and build the checked-in consumers.
                       for product in server-side client-side; do
                         work="/tmp/consume-$product"
-                        mkdir -p "$work/prefix" "$work/src"
+                        mkdir -p "$work/prefix"
                         for archive in "$dist"/split-commons-*.tar.gz "$dist"/split-$product-*.tar.gz; do
                           tar -xzf "$archive" -C "$work/prefix"
                         done
                         prefixes="$(printf '%s;' "$work"/prefix/*)"
-                        ident="${product//-/_}"
-                        target="split::$ident"
-                        cat >"$work/src/CMakeLists.txt" <<CMAKE
-                      cmake_minimum_required(VERSION 3.24)
-                      project(consumer CXX)
-                      find_package(split-$product CONFIG REQUIRED)
-                      add_executable(consumer main.cpp)
-                      target_link_libraries(consumer PRIVATE $target)
-                      CMAKE
-                        # A consumer of the product itself: its public header, and a factory call that must link the
-                        # product library. The invalid arguments make the SDK throw before any network or file access.
-                        if [ "$ident" = server_side ]; then
-                          ctor='split::server_side::SplitFactory factory("", split::server_side::Config{});'
+                        if [ "$product" = server-side ]; then
+                          sample=examples/offline
                         else
-                          ctor='split::client_side::SplitFactory factory("", split::Key("k"));'
+                          sample=examples/client-side-package-consumer
                         fi
-                        printf '#include <split/%s.hpp>\nint main() {\n  try {\n    %s\n    return 1;\n  } catch (const split::SdkError&) {\n    return 0;\n  }\n}\n' "$ident" "$ctor" >"$work/src/main.cpp"
-                        cmake -S "$work/src" -B "$work/build" -G Ninja -DCMAKE_PREFIX_PATH="$prefixes"
+                        cmake -S "$sample" -B "$work/build" -G Ninja -DCMAKE_PREFIX_PATH="$prefixes"
                         cmake --build "$work/build"
-                        "$work/build/consumer"
+                        ctest --test-dir "$work/build" --output-on-failure
                       done
                   timeout: 45m

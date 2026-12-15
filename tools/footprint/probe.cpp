@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #include "split/client_side.hpp"
 
@@ -54,7 +55,14 @@ int main(int argc, char** argv) {
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};
         split::client_side::SplitFactory factory("probe-sdk-key", "device-1", config);
-        factory.BlockUntilReady(std::chrono::seconds(120));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+        while (!factory.IsReady()) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                std::cerr << "probe failed: readiness timed out\n";
+                return 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         Report("ready");
         // Hand freed memory back: what is left is close to what the SDK really holds.
         malloc_trim(0);

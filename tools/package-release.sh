@@ -44,24 +44,33 @@ system="$(uname -s | tr '[:upper:]' '[:lower:]')"
 machine="$(uname -m)"
 name="split-${product//_/-}-${version}-${system}-${machine}"
 config="${CMAKE_BUILD_TYPE:-$(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "$build_dir/CMakeCache.txt")}"
+check_install_dir() {
+    local name="$1"
+    local value="$2"
+    if [[ "$value" == /* || "$value" == [A-Za-z]:[\\/]* ]]; then
+        echo "package-release: $name must be relative to the install prefix, not '$value'" >&2
+        exit 2
+    fi
+    case "/$value/" in
+        */../*)
+            echo "package-release: $name must stay inside the install prefix, not '$value'" >&2
+            exit 2
+            ;;
+    esac
+}
+
 install_libdir="$(sed -n 's/^CMAKE_INSTALL_LIBDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
 install_libdir="${install_libdir:-lib}"
-if [[ "$install_libdir" == /* ]]; then
-    echo "package-release: CMAKE_INSTALL_LIBDIR must be relative to the install prefix, not '$install_libdir'" >&2
-    exit 2
-fi
 install_dataroot="$(sed -n 's/^CMAKE_INSTALL_DATAROOTDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
 install_dataroot="${install_dataroot:-share}"
-if [[ "$install_dataroot" == /* ]]; then
-    echo "package-release: CMAKE_INSTALL_DATAROOTDIR must be relative to the install prefix, not '$install_dataroot'" >&2
-    exit 2
-fi
-case "/$install_dataroot/" in
-    */../*)
-        echo "package-release: CMAKE_INSTALL_DATAROOTDIR must stay inside the install prefix, not '$install_dataroot'" >&2
-        exit 2
-        ;;
-esac
+install_includedir="$(sed -n 's/^CMAKE_INSTALL_INCLUDEDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
+install_includedir="${install_includedir:-include}"
+install_bindir="$(sed -n 's/^CMAKE_INSTALL_BINDIR:[^=]*=//p' "$build_dir/CMakeCache.txt")"
+install_bindir="${install_bindir:-bin}"
+check_install_dir CMAKE_INSTALL_LIBDIR "$install_libdir"
+check_install_dir CMAKE_INSTALL_DATAROOTDIR "$install_dataroot"
+check_install_dir CMAKE_INSTALL_INCLUDEDIR "$install_includedir"
+check_install_dir CMAKE_INSTALL_BINDIR "$install_bindir"
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -78,6 +87,29 @@ notice_root="$prefix/$install_dataroot/doc/split-sdk"
     echo "package-release: missing third-party notices in the $product archive" >&2
     exit 1
 }
+
+package="split-${product//_/-}"
+[[ -f "$package_root/$package/$package-config.cmake" ]] || {
+    echo "package-release: missing the $product package config" >&2
+    exit 1
+}
+header="$prefix/$install_includedir/split/${product}.hpp"
+if [[ "$product" == commons ]]; then
+    header="$prefix/$install_includedir/split/types.hpp"
+fi
+[[ -f "$header" ]] || { echo "package-release: missing the $product public headers" >&2; exit 1; }
+library_found=0
+for directory in "$prefix/$install_libdir" "$prefix/$install_bindir"; do
+    for stem in "libsplit_${product}" "split_${product}"; do
+        for candidate in "$directory/$stem".*; do
+            if [[ -f "$candidate" ]]; then
+                library_found=1
+                break 3
+            fi
+        done
+    done
+done
+[[ "$library_found" -eq 1 ]] || { echo "package-release: missing the $product library" >&2; exit 1; }
 
 # Only the selected component may ship in this archive.
 for other in commons server_side client_side; do

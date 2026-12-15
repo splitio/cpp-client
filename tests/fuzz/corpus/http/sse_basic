@@ -1,0 +1,8 @@
+id:1
+event:message
+data:{"id":"x","event":"message"}
+
+:keep-alive
+
+retry:10
+

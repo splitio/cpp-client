@@ -8,6 +8,7 @@
 
 #include "core/error.hpp"
 #include "core/input.hpp"
+#include "core/pycompat.hpp"
 #include "core/validation.hpp"
 
 namespace split::core {
@@ -134,7 +135,7 @@ Json ParseText(std::string_view text) {
 std::optional<std::int64_t> AsInt(const Json* v) {
     if (v == nullptr || v->is_null()) return std::nullopt;
     if (v->is_number_integer()) return v->get<std::int64_t>();
-    if (v->is_number_float()) return static_cast<std::int64_t>(v->get<double>());
+    if (v->is_number_float()) return TruncateToInt64(v->get<double>());
     return std::nullopt;
 }
 
@@ -492,9 +493,13 @@ private:
                 ++pos_;
                 return out;
             }
+            const std::size_t item_start = pos_;
             out.push_back(FlowValue());
             SkipFlowSpace();
             if (pos_ < text_.size() && text_[pos_] == ',') ++pos_;
+            // A stray `}` ends a plain scalar without being consumed; without this check the loop would
+            // never move and the list would grow until memory ran out.
+            if (pos_ == item_start) Fail("unexpected character in a flow sequence");
         }
     }
 
@@ -659,7 +664,8 @@ std::vector<Json> ParseYamlDefinitions(std::string_view text) {
             const auto treatment_node = data.find("treatment");
             const auto treatment = treatment_node == data.end() ? std::nullopt : YamlScalar(*treatment_node);
             if (!treatment) {
-                throw ParseError("no treatment for [" + entries[i].name + "] keys " + data.dump());
+                throw ParseError("no treatment for [" + entries[i].name + "] keys " +
+                                 data.dump(-1, ' ', false, Json::error_handler_t::replace));
             }
             const auto keys = data.find("keys");
             if (keys != data.end() && !keys->is_null()) {
@@ -682,7 +688,7 @@ std::vector<Json> ParseYamlDefinitions(std::string_view text) {
                 else if (config->is_null())
                     configs[*treatment] = nullptr;
                 else
-                    configs[*treatment] = YamlToJsonText(*config).dump();
+                    configs[*treatment] = YamlToJsonText(*config).dump(-1, ' ', false, Json::error_handler_t::replace);
             }
         }
         for (auto& c : all_keys) whitelist.push_back(std::move(c));

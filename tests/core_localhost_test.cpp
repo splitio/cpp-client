@@ -1,3 +1,4 @@
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -68,6 +69,28 @@ SPLIT_TEST(localhost_malformed_files_raise_parse_error) {
     CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [unterminated\n"); }));
 }
 
+// Found by fuzzing: invalid UTF-8 in a YAML file made nlohmann's dump() throw a type_error, which is not a
+// ParseError and so escaped the parser.
+SPLIT_TEST(localhost_yaml_invalid_utf8_is_a_parse_error_or_replaced) {
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f:\n    config: \xff\n"); }));
+    bool escaped = false;
+    try {
+        const auto flags = split::core::ParseYamlDefinitions("- f:\n    treatment: on\n    config: [\xff]\n");
+        CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    } catch (...) {
+        escaped = true;
+    }
+    CHECK(!escaped);
+}
+
+// Found by fuzzing: a stray closer inside a flow sequence used to loop forever, growing the list until
+// the process ran out of memory.
+SPLIT_TEST(localhost_yaml_stray_closer_in_flow_sequence_is_rejected) {
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [}\n"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [\"a\", }\n"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("[a, b }]\n"); }));
+}
+
 SPLIT_TEST(localhost_yaml_flow_mapping_unquotes_keys) {
     const auto flags = split::core::ParseYamlDefinitions(
         "- f:\n    treatment: on\n    config: {\"color\": \"blue\", 'mode': \"on\", plain: 1}\n");
@@ -101,4 +124,11 @@ SPLIT_TEST(localhost_static_files_replace_every_flag) {
     split::core::ApplyStatic(store, split::core::ParseLegacyDefinitions("b off\n"));
     CHECK(store.flag("a") == nullptr);
     CHECK(store.flag("b") != nullptr);
+}
+
+// A change number too large for 64 bits is the largest one on every CPU, not whatever a float cast gives.
+SPLIT_TEST(localhost_huge_float_change_numbers_saturate) {
+    const auto segment =
+        split::core::ParseSegmentFile("{\"name\":\"beta\",\"added\":[],\"removed\":[],\"till\":2.2e24}");
+    CHECK_EQ(segment.till, std::numeric_limits<std::int64_t>::max());
 }

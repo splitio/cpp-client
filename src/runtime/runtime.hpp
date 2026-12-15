@@ -114,7 +114,8 @@ private:
     RuntimeConfig config_;
     EventSink sink_;
     SyncTimings timings_;
-    std::int64_t created_ms_;
+    // Monotonic: durations taken from the wall clock go negative when it is stepped back (NTP, VM sync).
+    std::chrono::steady_clock::time_point created_at_;
     std::shared_ptr<InMemoryStorage> storage_;
     std::shared_ptr<Health> health_;
     std::shared_ptr<TelemetryStorage> telemetry_;

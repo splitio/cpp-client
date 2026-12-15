@@ -13,15 +13,23 @@
 //              match (and not match); prints "flag|inputs|treatment|expected|label" and fails on a mismatch
 //   negative   bad key, unreachable service, wrong host: nothing may throw or hang
 //   soak       SECONDS            evaluate and poll for a while, print resident memory and threads
+//   outage     SECONDS            evaluate every 250 ms while the network path is cut and restored (see
+//                                 tools/live_check/outage.sh); fails on a changed treatment, a slow
+//                                 evaluation, an exception or a Flush that overruns
 //
 // SPLIT_LIVE_ENV=prod switches to the production URLs; the default is staging (split-stage.io).
+// SPLIT_LIVE_TIMEOUT_MS sets Config::connection_timeout (1500 is the default, which the SDK raises to 5 s).
+// SPLIT_LIVE_PROXY=http://host:port sends every request through that HTTP proxy.
 // SPLIT_LIVE_STREAMING=0 turns streaming off. SPLIT_LIVE_POLL_SECONDS sets the polling period.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -76,6 +84,9 @@ split::Config BaseConfig() {
     config.urls = Urls();
     const char* streaming = std::getenv("SPLIT_LIVE_STREAMING");
     config.streaming_enabled = !(streaming && std::string(streaming) == "0");
+    if (const char* ms = std::getenv("SPLIT_LIVE_TIMEOUT_MS"))
+        config.connection_timeout = std::chrono::milliseconds(std::atoi(ms));
+    if (const char* proxy = std::getenv("SPLIT_LIVE_PROXY")) config.proxy = split::ProxyConfig{proxy, std::nullopt, {}};
     if (const char* poll = std::getenv("SPLIT_LIVE_POLL_SECONDS")) {
         config.features_refresh_rate = std::chrono::seconds(std::atoi(poll));
         config.segments_refresh_rate = std::chrono::seconds(std::atoi(poll));
@@ -351,8 +362,8 @@ int Soak(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::
     });
     for (int elapsed = 0; elapsed < duration; elapsed += 30) {
         std::this_thread::sleep_for(seconds(30));
-        Say("evaluations=" + std::to_string(evaluations.load()) + " " + Rss() + " mode=" +
-            ModeName(factory.status().mode));
+        Say("evaluations=" + std::to_string(evaluations.load()) + " " + Rss() +
+            " mode=" + ModeName(factory.status().mode));
     }
     stop = true;
     worker.join();

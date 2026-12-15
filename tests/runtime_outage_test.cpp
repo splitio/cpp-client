@@ -28,6 +28,11 @@ enum class Behaviour {
     kNotJson,        // HTTP 200 and text that is not JSON
     kEmptyBody,      // HTTP 200 and nothing
     kWrongShape,     // HTTP 200 and valid JSON of the wrong kind
+    kRedirectLoop,   // HTTP 302 to the same address, forever
+    kBadGzip,        // HTTP 200 announced as gzip, with bytes that are not gzip
+    kHugeHeader,     // HTTP 200 with a 1 MB header value
+    kOversizedBody,  // HTTP 200 and ten times the response size limit, streamed
+    kSlowDrip,       // HTTP 200 and a body that arrives one byte every 20 ms, for as long as the client listens
 };
 
 Json MakeFlag(const std::string& treatment, std::int64_t change_number) {
@@ -89,6 +94,41 @@ struct Service {
             case Behaviour::kNotJson: return {200, "<html>captive portal</html>"};
             case Behaviour::kEmptyBody: return {200, ""};
             case Behaviour::kWrongShape: return {200, "[1,2,3]"};
+            case Behaviour::kRedirectLoop: {
+                split_test::Response res{302};
+                res.headers["Location"] = r.raw_path + "?" + r.raw_query;
+                return res;
+            }
+            case Behaviour::kBadGzip: {
+                split_test::Response res{200, "this is not gzip data"};
+                res.headers["Content-Encoding"] = "gzip";
+                return res;
+            }
+            case Behaviour::kHugeHeader: {
+                split_test::Response res{200, good.dump()};
+                res.headers["X-Padding"] = std::string(1024 * 1024, 'a');
+                return res;
+            }
+            case Behaviour::kSlowDrip: {
+                split_test::Response res{200};
+                res.stream = [](const split_test::Writer& write) {
+                    for (int i = 0; i < 100000; ++i) {
+                        if (!write(" ")) return;
+                        std::this_thread::sleep_for(20ms);
+                    }
+                };
+                return res;
+            }
+            case Behaviour::kOversizedBody: {
+                split_test::Response res{200};
+                res.stream = [](const split_test::Writer& write) {
+                    const std::string chunk(1024 * 1024, ' ');
+                    for (int i = 0; i < 80; ++i) {
+                        if (!write(chunk)) return;
+                    }
+                };
+                return res;
+            }
             case Behaviour::kTruncatedBody: {
                 const std::string body = good.dump();
                 split_test::Response res{200};
@@ -151,6 +191,25 @@ SPLIT_TEST(outage_after_ready_keeps_serving_the_flags_it_has_and_recovers) {
     factory.Destroy();
 }
 
+// Each byte arrives before any "no data" timeout, so only the SDK's own bounds protect the application.
+SPLIT_TEST(a_service_that_drips_its_answer_does_not_block_evaluation_or_destroy) {
+    Service service;
+    service.behaviour = Behaviour::kSlowDrip;
+    auto factory = MakeFactory(service);
+    auto client = LegacyClient(factory);
+    CHECK(WaitUntil([&] { return service.FlagRequests() >= 1; }));
+    std::this_thread::sleep_for(500ms);
+
+    const auto evaluating = std::chrono::steady_clock::now();
+    CHECK_EQ(client.GetTreatment("device", "f"), "control");
+    CHECK(std::chrono::steady_clock::now() - evaluating < 200ms);
+    CHECK(!factory.IsReady());
+
+    const auto destroying = std::chrono::steady_clock::now();
+    factory.Destroy();
+    CHECK(std::chrono::steady_clock::now() - destroying < 4s);
+}
+
 SPLIT_TEST(a_service_that_never_answers_does_not_block_evaluation_or_destroy) {
     Service service;
     service.behaviour = Behaviour::kHang;
@@ -183,7 +242,8 @@ SPLIT_TEST(a_service_that_never_answers_does_not_block_evaluation_or_destroy) {
 // "initial synchronization backoff" entry in docs/open-questions.md.
 SPLIT_TEST(bad_responses_never_make_the_sdk_ready_or_crash_it_and_it_recovers) {
     for (const Behaviour bad : {Behaviour::kNotJson, Behaviour::kTruncatedBody, Behaviour::kEmptyBody,
-                                Behaviour::kWrongShape, Behaviour::kServerError}) {
+                                Behaviour::kWrongShape, Behaviour::kServerError, Behaviour::kRedirectLoop,
+                                Behaviour::kBadGzip, Behaviour::kHugeHeader, Behaviour::kOversizedBody}) {
         Service service;
         service.behaviour = bad;
         auto factory = MakeFactory(service);
@@ -209,7 +269,8 @@ SPLIT_TEST(bad_responses_after_ready_do_not_corrupt_the_flags_it_has) {
 
     service.version = 2;  // a newer version exists, but every answer is damaged
     for (const Behaviour bad :
-         {Behaviour::kNotJson, Behaviour::kTruncatedBody, Behaviour::kEmptyBody, Behaviour::kWrongShape}) {
+         {Behaviour::kNotJson, Behaviour::kTruncatedBody, Behaviour::kEmptyBody, Behaviour::kWrongShape,
+          Behaviour::kRedirectLoop, Behaviour::kBadGzip, Behaviour::kHugeHeader, Behaviour::kOversizedBody}) {
         service.behaviour = bad;
         const std::size_t before = service.FlagRequests();
         CHECK(WaitUntil([&] { return service.FlagRequests() >= before + 3; }));

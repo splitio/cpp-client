@@ -285,4 +285,44 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
     CHECK_EQ(failures, 0);
 }
 
+// The generation counter is what tells an object it was inherited through a fork: it stays put
+// in the process that never forked, and goes up by one in each child.
+SPLIT_TEST(fork_generation_is_unchanged_in_the_parent_and_one_higher_in_each_child) {
+    const std::uint64_t before = split::runtime::ForkGeneration();
+    CHECK_EQ(split::runtime::ForkGeneration(), before);
+    const pid_t pid = ::fork();
+    CHECK(pid >= 0);
+    if (pid == 0) {
+        const std::uint64_t in_child = split::runtime::ForkGeneration();
+        // A child that forks again is one generation further.
+        const pid_t grandchild = ::fork();
+        if (grandchild == 0) ::_exit(split::runtime::ForkGeneration() == in_child + 1 ? 0 : 3);
+        int status = 0;
+        ::waitpid(grandchild, &status, 0);
+        ::_exit(in_child == before + 1 && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 2);
+    }
+    int status = 0;
+    CHECK_EQ(::waitpid(pid, &status, 0), pid);
+    CHECK(WIFEXITED(status));
+    CHECK_EQ(WEXITSTATUS(status), 0);
+    CHECK_EQ(split::runtime::ForkGeneration(), before);
+}
+
+// Abandoned objects are never destroyed, from any thread, and a null pointer is ignored.
+SPLIT_TEST(fork_abandoned_objects_are_never_destroyed) {
+    static std::atomic<int> destroyed{0};
+    struct Probe {
+        ~Probe() { ++destroyed; }
+    };
+    split::runtime::AbandonAfterFork(nullptr);
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 4; ++t) {
+        threads.emplace_back([] {
+            for (int i = 0; i < 50; ++i) split::runtime::AbandonAfterFork(new Probe);
+        });
+    }
+    for (auto& thread : threads) thread.join();
+    CHECK_EQ(destroyed.load(), 0);
+}
+
 #endif

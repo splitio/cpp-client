@@ -35,7 +35,7 @@ Runtime::Runtime(RuntimeConfig config, EventSink sink, SyncTimings timings)
     : config_(std::move(config).Normalized()),
       sink_(std::move(sink)),
       timings_(ForFlavor(timings, *config_.flavor)),
-      created_ms_(NowMs()),
+      created_at_(std::chrono::steady_clock::now()),
       storage_(config_.flavor->MakeStorage(FlagSetsFilter(config_.flag_sets_filter))),
       health_(std::make_shared<Health>()),
       telemetry_(std::make_shared<TelemetryStorage>()),
@@ -109,7 +109,7 @@ bool Runtime::Prepare() {
     sync_->set_key_sink(key_segments_callback_);
     data_ =
         std::make_shared<DataSync>(recorder_, Senders(http.Abortable(abort_delivery_), *telemetry_, config_, metadata),
-                                   storage_, config_, created_ms_);
+                                   storage_, config_, created_at_);
     sync_->OnSynced([this] { MarkReady(); });
     if (config_.cache && !config_.flavor->CacheIdentity().empty()) {
         std::string flag_sets;
@@ -149,7 +149,8 @@ void Runtime::MarkReady() {
     // A stop during the sync leaves the SDK not ready.
     if (stop_->StopRequested()) return;
     health_->SetReady();
-    telemetry_->RecordReadyTime(NowMs() - created_ms_);
+    telemetry_->RecordReadyTime(
+        std::chrono::duration_cast<Millis>(std::chrono::steady_clock::now() - created_at_).count());
     data_->StartConfig();
     ReadyCallback callback;
     {

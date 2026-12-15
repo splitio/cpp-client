@@ -164,6 +164,14 @@ bool Murmur128Line(const std::string& line) {
     return Murmur3128X64(line.substr(0, a), seed) == hashed;
 }
 
+// Two results agree when they are equal, or when both say the definitions could not be loaded: the message
+// is each SDK's own wording.
+bool SameOutcome(const Json& expected, const Json& actual) {
+    if (actual == expected) return true;
+    return expected.is_object() && actual.is_object() && expected.contains("exception") &&
+           actual.contains("exception");
+}
+
 struct Failure {
     std::string where;
     Json expected;
@@ -280,7 +288,7 @@ int main(int argc, char** argv) {
         for (auto& r : results) {
             const std::string reference = rel + "::" + r.id;
             const auto k = known.find(reference);
-            if (r.actual == r.expected) {
+            if (SameOutcome(r.expected, r.actual)) {
                 ++passed;
                 if (verbose) std::cout << "PASS " << reference << "\n";
             } else if (k != known.end()) {

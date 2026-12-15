@@ -502,6 +502,19 @@ void ApplyTls(CURL* h, const TlsConfig& tls, const std::string& url) {
 
 }  // namespace
 
+namespace {
+thread_local std::optional<std::chrono::steady_clock::time_point> t_request_deadline;
+}  // namespace
+
+ScopedRequestDeadline::ScopedRequestDeadline(std::chrono::steady_clock::time_point deadline)
+    : previous_(t_request_deadline) {
+    t_request_deadline = previous_ ? std::min(*previous_, deadline) : deadline;
+}
+
+ScopedRequestDeadline::~ScopedRequestDeadline() { t_request_deadline = previous_; }
+
+std::optional<std::chrono::steady_clock::time_point> CurrentRequestDeadline() { return t_request_deadline; }
+
 long HttpClient::Perform(const std::string& url, const std::string* body, const Headers& extra,
                          size_t (*write_fn)(char*, size_t, size_t, void*), void* write_data, long low_speed_seconds,
                          const std::function<bool()>* stop, bool compressed, void** handle_out) const {
@@ -535,6 +548,13 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
         curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, AbortRequested);
         curl_easy_setopt(h, CURLOPT_XFERINFODATA, &flags);
+    }
+    if (const auto deadline = CurrentRequestDeadline()) {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0)
+            throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
+        curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
     }
     if (body != nullptr) SetPostBody(h, *body);
     if (s.proxy) ApplyProxy(easy, *s.proxy);

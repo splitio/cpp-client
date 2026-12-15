@@ -21,8 +21,11 @@ bool IsAsciiNumeric(std::string_view part) {
     return true;
 }
 
-// Rust part.Chars().all(char::IsNumeric), which is true for an empty part.
-bool AllUnicodeNumeric(std::string_view part) {
+// Python part.isnumeric(): true for a non-empty part whose characters are all numeric.
+bool IsPyNumeric(std::string_view part) {
+    if (part.empty()) {
+        return false;
+    }
     std::size_t i = 0;
     while (i < part.size()) {
         if (!IsNumeric(NextCodePoint(part, i))) {
@@ -76,10 +79,9 @@ std::optional<Semver> Semver::Parse(std::string_view version) {
             return std::nullopt;
         }
         for (std::string_view part : Split(data, '.')) {
-            if (AllUnicodeNumeric(part) && !part.empty() && !IsAsciiNumeric(part)) {
-                return std::nullopt;
-            }
-            if (IsAsciiNumeric(part)) {
+            if (IsPyNumeric(part)) {
+                // str(int(part)): a Unicode decimal digit reads as its value, any other numeric
+                // character makes int() raise and the version invalid.
                 auto c = Component(part);
                 if (!c) {
                     return std::nullopt;

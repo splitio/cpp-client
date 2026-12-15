@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -40,6 +41,24 @@ public:
 private:
     Kind kind_;
 };
+
+// While one of these is alive, every request the calling thread makes ends with a transport error
+// when `deadline` passes, however its connect and read timeouts are set; a request started after
+// the deadline fails at once. Used by `Flush(timeout)` so the timeout bounds the whole call.
+// Nested ones keep the earlier deadline. Affects only the thread that created it.
+class ScopedRequestDeadline {
+public:
+    explicit ScopedRequestDeadline(std::chrono::steady_clock::time_point deadline);
+    ~ScopedRequestDeadline();
+    ScopedRequestDeadline(const ScopedRequestDeadline&) = delete;
+    ScopedRequestDeadline& operator=(const ScopedRequestDeadline&) = delete;
+
+private:
+    std::optional<std::chrono::steady_clock::time_point> previous_;
+};
+
+// The calling thread's request deadline, if a `ScopedRequestDeadline` is alive on it.
+std::optional<std::chrono::steady_clock::time_point> CurrentRequestDeadline();
 
 // SDK version, machine name and machine IP (`client/util.py` `get_metadata`).
 struct SdkMetadata {

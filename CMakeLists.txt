@@ -47,6 +47,14 @@ if(SPLIT_SANITIZER)
         message(FATAL_ERROR "Unknown SPLIT_SANITIZER '${SPLIT_SANITIZER}'. Use address, undefined, or thread.")
     endif()
 endif()
+option(SPLIT_FUZZ "Build the libFuzzer targets in tests/fuzz (Clang with SPLIT_SANITIZER=address; see cmake/fuzz.cmake)" OFF)
+if(SPLIT_FUZZ)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR NOT SPLIT_SANITIZER STREQUAL "address")
+        message(FATAL_ERROR "SPLIT_FUZZ needs Clang and -DSPLIT_SANITIZER=address")
+    endif()
+    # Coverage instrumentation for the SDK itself; the fuzz targets add the engine when they link.
+    list(APPEND SPLIT_SANITIZER_FLAGS "-fsanitize=fuzzer-no-link")
+endif()
 
 function(split_configure_target target)
     if(MSVC)
@@ -159,6 +167,7 @@ split_configure_target(split_sdk)
 if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
+include(cmake/fuzz.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
@@ -169,9 +178,13 @@ add_executable(split_tests
     tests/sdk_version_test.cpp
     tests/shared_fixture_test.cpp
     tests/core_evaluator_test.cpp
+    tests/core_events_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
+    tests/core_int128_test.cpp
+    tests/core_input_test.cpp
     tests/core_impressions_test.cpp
+    tests/core_json_unicode_test.cpp
     tests/core_localhost_test.cpp
     tests/core_pycompat_test.cpp
     tests/core_push_test.cpp
@@ -181,7 +194,9 @@ add_executable(split_tests
     tests/fork_test.cpp
     tests/host_safety_test.cpp
     tests/mock_server.cpp
+    tests/runtime_configs_test.cpp
     tests/runtime_consumer_test.cpp
+    tests/runtime_consumer_edge_test.cpp
     tests/runtime_delivery_test.cpp
     tests/runtime_device_test.cpp
     tests/runtime_device_push_test.cpp
@@ -198,14 +213,17 @@ add_executable(split_tests
     tests/runtime_push_test.cpp
     tests/runtime_rates_test.cpp
     tests/runtime_flavor_test.cpp
+    tests/runtime_localhost_test.cpp
     tests/runtime_recorder_test.cpp
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
     tests/sdk_test.cpp
+    tests/sdk_try_create_test.cpp
+    tests/core_model_test.cpp
     tests/runtime_telemetry_cache_test.cpp
-    # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
-    # docs/qualification-results.md, "ASan fork test depends on test order").
+    # Listed last (history: with this file earlier, the fork test hung under AddressSanitizer on GCC 11; that test
+    # is now skipped there, see docs/qualification-results.md, "the ASan fork test hangs on GCC 11").
     tests/core_attribute_rules_test.cpp)
 if(SPLIT_CONFIGS)
     target_sources(split_tests PRIVATE tests/configs_test.cpp)

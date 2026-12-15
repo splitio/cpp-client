@@ -3,7 +3,9 @@
 #include <unordered_map>
 
 #include "check.hpp"
+#include "core/error.hpp"
 #include "core/evaluator.hpp"
+#include "core/matcher.hpp"
 #include "core/model.hpp"
 
 // How numeric and date rules read the attributes the application passes.
@@ -163,4 +165,103 @@ SPLIT_TEST(attribute_rules_server_keeps_reading_date_attributes_as_seconds) {
 SPLIT_TEST(attribute_rules_default_is_the_server_rules) {
     ParseOptions options;
     CHECK(options.attribute_rules == AttributeRules::kServer);
+}
+
+namespace {
+
+Json Whitelist(const char* type, const Json& items) {
+    return Json{{"matcherType", type},
+                {"negate", false},
+                {"keySelector", {{"trafficType", "user"}, {"attribute", "a"}}},
+                {"whitelistMatcherData", {{"whitelist", items}}}};
+}
+
+}  // namespace
+
+SPLIT_TEST(attribute_rules_less_than_or_equal_includes_the_boundary) {
+    const Json lte = Unary("LESS_THAN_OR_EQUAL_TO", "NUMBER", 18);
+    CHECK_EQ(Browser(lte, 18.0), std::string("on"));
+    CHECK_EQ(Browser(lte, 18), std::string("on"));
+    CHECK_EQ(Server(lte, 18), std::string("on"));
+    CHECK_EQ(Server(lte, 19), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_between_refuses_an_attribute_that_is_not_an_integer) {
+    const Json between = Between("NUMBER", 10, 20);
+    CHECK_EQ(Server(between, 15), std::string("on"));
+    CHECK_EQ(Server(between, "abc"), std::string("off"));
+    CHECK_EQ(Server(between, true), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_set_matchers_follow_python_set_semantics) {
+    const Json items = Json::array({"a", "b"});
+    // equal to set: same members, nothing else, and an empty list is not equal to a non-empty one.
+    const Json equal = Whitelist("EQUAL_TO_SET", items);
+    CHECK_EQ(Server(equal, Json::array({"a", "b"})), std::string("on"));
+    CHECK_EQ(Server(equal, Json::array({"b", "a", "a"})), std::string("on"));
+    CHECK_EQ(Server(equal, Json::array({"a"})), std::string("off"));
+    CHECK_EQ(Server(equal, Json::array()), std::string("off"));
+    CHECK_EQ(Server(equal, Json::array({"a", "b", 1})), std::string("off"));
+    CHECK_EQ(Server(equal, Json::object({{"a", 1}, {"b", 2}})), std::string("on"));
+    CHECK_EQ(Server(equal, Json::object({{"a", 1}})), std::string("off"));
+    // part of set: every member is in the rule's list; a non-string member or an empty list is not.
+    const Json part = Whitelist("PART_OF_SET", items);
+    CHECK_EQ(Server(part, Json::array({"a"})), std::string("on"));
+    CHECK_EQ(Server(part, Json::array({"a", "c"})), std::string("off"));
+    CHECK_EQ(Server(part, Json::array({"a", 1})), std::string("off"));
+    CHECK_EQ(Server(part, Json::array()), std::string("off"));
+    // contains all / any
+    CHECK_EQ(Server(Whitelist("CONTAINS_ALL_OF_SET", items), Json::array({"a", "b", "c"})), std::string("on"));
+    CHECK_EQ(Server(Whitelist("CONTAINS_ALL_OF_SET", items), Json::array({"a"})), std::string("off"));
+    CHECK_EQ(Server(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c", "b"})), std::string("on"));
+    CHECK_EQ(Server(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c"})), std::string("off"));
+    // a number or a nested list makes Python raise, so the rule does not match
+    CHECK_EQ(Server(equal, 5), std::string("off"));
+    CHECK_EQ(Server(equal, Json::array({Json::array({"a"})})), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_boolean_matcher_trims_all_whitespace_and_ignores_case) {
+    const auto boolean = [](const Json& expected) {
+        return Json{{"matcherType", "EQUAL_TO_BOOLEAN"},
+                    {"negate", false},
+                    {"keySelector", {{"trafficType", "user"}, {"attribute", "a"}}},
+                    {"booleanMatcherData", expected}};
+    };
+    CHECK_EQ(Server(boolean(true), "true"), std::string("on"));
+    CHECK_EQ(Server(boolean(true), "  TRUE\t"), std::string("on"));
+    CHECK_EQ(Server(boolean(true), "\ntrue\r"), std::string("on"));
+    CHECK_EQ(Server(boolean(true), "\r\n true \n\r"), std::string("on"));
+    CHECK_EQ(Server(boolean(true), "yes"), std::string("off"));
+    CHECK_EQ(Server(boolean(false), "False"), std::string("on"));
+    CHECK_EQ(Server(boolean(true), true), std::string("on"));
+    CHECK_EQ(Server(boolean(true), false), std::string("off"));
+    CHECK_EQ(Server(boolean(true), 1), std::string("off"));
+    // a number in the rule is compared with 1 and 0
+    CHECK_EQ(Server(boolean(1), "true"), std::string("on"));
+    CHECK_EQ(Server(boolean(0), "true"), std::string("off"));
+    CHECK_EQ(Server(boolean(0), "false"), std::string("on"));
+    CHECK_EQ(Server(boolean("true"), "true"), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_matcher_wire_form_checks_negate_and_numeric_value) {
+    Json good = Unary("GREATER_THAN_OR_EQUAL_TO", "NUMBER", 18);
+    ValidateMatcherDto(good);
+    bool threw = false;
+    Json bad_negate = good;
+    bad_negate["negate"] = "no";
+    try {
+        ValidateMatcherDto(bad_negate);
+    } catch (const split::core::ParseError&) {
+        threw = true;
+    }
+    CHECK(threw);
+    threw = false;
+    Json bad_value = good;
+    bad_value["unaryNumericMatcherData"]["value"] = "x";
+    try {
+        ValidateMatcherDto(bad_value);
+    } catch (const split::core::ParseError&) {
+        threw = true;
+    }
+    CHECK(threw);
 }

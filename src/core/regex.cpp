@@ -60,16 +60,43 @@ std::optional<std::string> UnsupportedConstruct(std::string_view pattern) {
     return std::nullopt;
 }
 
-// Rust's fancy-regex `\Z` matches at the end of the text or before any run of trailing newlines.
-// PCRE2's `\Z` allows only one final newline, so `\Z` is rewritten to the equivalent lookahead.
+bool IsHex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+// The length of a `\uXXXX` or `\UXXXXXXXX` escape starting at pattern[i] (the letter after the backslash),
+// or 0 when the digits are missing.
+std::size_t UnicodeEscapeDigits(std::string_view pattern, std::size_t i) {
+    const std::size_t want = pattern[i] == 'u' ? 4 : 8;
+    if (i + want >= pattern.size()) {
+        return 0;
+    }
+    for (std::size_t k = 1; k <= want; ++k) {
+        if (!IsHex(pattern[i + k])) {
+            return 0;
+        }
+    }
+    return want;
+}
+
+// Rewrites what PCRE2 spells differently from the dialect the other SDKs accept:
+//  - Rust's fancy-regex `\Z` matches at the end of the text or before any run of trailing newlines.
+//    PCRE2's `\Z` allows only one final newline, so `\Z` becomes the equivalent lookahead.
+//  - Python, JavaScript and Rust write a code point as `\uXXXX` or `\UXXXXXXXX`; PCRE2 writes `\x{...}`.
+//    Anything else after `\u` or `\U` is left for PCRE2 to reject.
 // An escaped backslash is copied as is.
 std::string ToPcre2(std::string_view pattern) {
     std::string out;
     out.reserve(pattern.size());
     for (std::size_t i = 0; i < pattern.size(); ++i) {
         if (pattern[i] == '\\' && i + 1 < pattern.size()) {
-            if (pattern[i + 1] == 'Z') {
+            const char next = pattern[i + 1];
+            const std::size_t digits = (next == 'u' || next == 'U') ? UnicodeEscapeDigits(pattern, i + 1) : 0;
+            if (next == 'Z') {
                 out += "(?=\\n*\\z)";
+            } else if (digits > 0) {
+                out += "\\x{";
+                out.append(pattern.substr(i + 2, digits));
+                out += "}";
+                i += digits;
             } else {
                 out.push_back('\\');
                 out.push_back(pattern[i + 1]);

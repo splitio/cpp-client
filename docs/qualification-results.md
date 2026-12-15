@@ -58,8 +58,8 @@ Reproduced deterministically by `flush_waits_for_a_send_the_delivery_thread_alre
 impressions post open at the mock server and checks that `Flush()` does not return until it is released. It failed
 3 of 3 runs before the fix. The fix is one send lock per kind of data in `DataSync`, held from taking a batch until its
 post ends, so a concurrent `Flush()` waits and then sees what is really left. A `Flush()` can now wait for another
-thread's post, bounded by that post's own HTTP timeouts rather than by the flush deadline. `Destroy()` was not affected,
-because it joins the delivery thread before its final flush.
+thread's post. That wait was first bounded only by the post's own HTTP timeouts; it now stops at the flush deadline (see
+the `Flush(timeout)` fix below). `Destroy()` was not affected, because it joins the delivery thread before its final flush.
 
 ## Finding: ThreadSanitizer does not support the fork tests
 
@@ -246,7 +246,7 @@ identical to the JavaScript SDK, with no differences.
 | Linux ASan + UBSan + LSan (GCC 11.4) | `split_tests` 302 tests, 0 failed, 6 skipped, with the new test file listed last. See the finding "the ASan fork test hangs on GCC 11, not because of test order". |
 | Live `rules` against staging (macOS) | 28 cases and the whitelist check, all identical to the JavaScript SDK. |
 
-Not run after this change: TSan, the Linux live run, and the persistent-cache path against a real cache file (the
+Not run at the time: TSan and the Linux live run (both done later, see "Linux live run after the attribute-rules change"), and the persistent-cache path against a real cache file (the
 cache is parsed with the same options as the network path, which the code shows but no test exercises).
 
 Impressions were off for the JavaScript run, so nothing compares impression contents.
@@ -280,7 +280,7 @@ host, so not a device), run against staging with the fixes above. The key was co
 | Mode | Result |
 |---|---|
 | `discover` | Ready in 1.6 s, 19 flags, evaluations as on macOS. |
-| `rules` | (Before the attribute-rules change.) Same two differences from the browser SDK as on macOS (decimal attribute, date attribute); everything else matched. Not rerun on Linux after the change. |
+| `rules` | (Before the attribute-rules change.) Same two differences from the browser SDK as on macOS (decimal attribute, date attribute); everything else matched. Rerun on Linux after the change: see the next section. |
 | `track` | Ready, event queued, streaming up, `Flush` delivered everything. |
 | `negative` | Empty keys give error values; a bad key never becomes ready and returns within 20 s; an unreachable service gives `control` instantly and the wait times out with `kTimeout`. With the rejected key the impressions post was sent once (it was about five times before the fix). |
 
@@ -293,12 +293,407 @@ Two small things seen in this run, not fixed:
 - With a rejected key the destroy warning says "timed out" although the flush stopped early because of the 401.
   The wording is misleading, the behaviour is right.
 
+### Linux live run after the attribute-rules change, and a one-hour soak (6 November 2026)
+
+Same program and container as above (GCC 11.4, device profile, Release, arm64 host), built from the tree with the
+attribute-rules change, against staging. The key file was mounted read-only and never copied into the container.
+
+| Mode | Result |
+|---|---|
+| `rules` | Ready in 3.6 s. All 28 cases and the whitelist check gave the expected treatment and label; no `MISMATCH` line. This includes the decimal and the millisecond-date attributes that differed before the change. |
+| `track` | Ready, event queued, streaming up, `Flush` delivered everything. |
+| `negative` | Same results as before: empty keys give error values, a bad key never becomes ready and returns within 20 s, an unreachable service gives `control` instantly and the wait times out. |
+| `soak` 3600 s (evaluating every flag about every 50 ms, streaming) | At the last reading I captured (53 minutes in): 1.2 million evaluations, 18.5 MB resident (18.2 MB after the first minutes), 9 threads, still on streaming. No growth in memory or threads. The container removed itself at the end, so the final readings were not kept. |
+
+The soak was one hour, one device key, a healthy network. It does not cover outages, reconnect storms or hours of
+flag changes.
+
+Clang 18 ThreadSanitizer (`tools/docker-check.sh ubuntu:24.04 17 thread clang`, C++17) on the same tree: 2 of 2 ctest
+targets passed.
+
+The usage-stats "Callback aborted" ERROR on destroy (see above) appears on Linux too and is still not fixed.
+
+## Fuzzing (6 November 2026)
+
+`tests/fuzz/` has six libFuzzer targets for everything that parses bytes from outside the process. They use
+libFuzzer from Clang, so there is no new dependency. `tools/fuzz.sh [SECONDS [OUT_DIR]]` builds them with Clang
+and AddressSanitizer + UBSan in a container and runs each, starting from the seed corpus in `tests/fuzz/corpus`.
+See `cmake/fuzz.cmake` for the manual commands.
+
+| Target | Covers |
+|---|---|
+| `fuzz_api_parsers` | Flag, segment and membership response bodies |
+| `fuzz_push` | SSE events, base64, gzip and zlib payloads, bitmaps, key lists |
+| `fuzz_definitions` | Flag and rule-based-segment definitions, localhost JSON, YAML, legacy and segment files |
+| `fuzz_matchers` | Regular expressions and semantic versions (also checks that `Compare` is antisymmetric) |
+| `fuzz_evaluator` | Random flag and rule-based-segment definitions evaluated for random keys and attributes under both attribute-rule sets; `Evaluate` must not throw or hang and must answer the same twice |
+| `fuzz_cache` | A damaged, truncated or hostile persistent cache file (raw, and patched so it passes the validity checks), including parsing the flags it holds |
+
+First run, 600 s per target: `fuzz_api_parsers` 6.3 million runs, `fuzz_push` 9.3 million and `fuzz_matchers` 14.6
+million, no findings. `fuzz_definitions` found two bugs, both in the localhost YAML reader, both fixed with a
+test that failed first:
+
+- A stray `}` inside a `[...]` list made the reader loop without moving, growing the list until the process ran out
+  of memory (a 109-byte input). It now throws `ParseError`. Test: `core_localhost_test`
+  (stray closer in a flow sequence).
+- Invalid UTF-8 in a YAML file made nlohmann's `dump()` throw a `type_error`, which is not a `ParseError` and so
+  escaped the parser. The two `dump()` calls now replace invalid bytes, as the other call sites do. Test:
+  `core_localhost_test` (invalid UTF-8).
+
+The same family of bug was in the persistent attribute store: one attribute with invalid UTF-8 made the whole save
+fail silently (caught, so no crash) and none of the attributes survived a restart. Fixed the same way. Test:
+`runtime_device_push_test` (attribute with invalid UTF-8); it failed before the fix.
+
+After the fixes, a second run of 300 s per target (2.7 million, 4.1 million, 2.2 million and 7.3 million runs) found
+nothing.
+
+Third run, all six targets, 600 s each, on the tree with the fixes: `fuzz_api_parsers` 6.2 million runs, `fuzz_push`
+12.1 million, `fuzz_definitions` 1.4 million, `fuzz_matchers` 20.8 million, `fuzz_evaluator` 12.2 million and
+`fuzz_cache` 6.2 million. No findings. The three inputs behind the fixes above are kept as regression seeds
+(`tests/fuzz/corpus/definitions/regress_*`).
+
+This is minutes of fuzzing from a small corpus on one machine. It finds shallow bugs, not deep ones, and does not
+cover the HTTP layer (see "Hostile responses" below for tests of that). Run it longer (for example
+`tools/fuzz.sh 3600`) before a release, and keep the grown corpus.
+
+## Hostile responses (6 November 2026)
+
+`tests/runtime_outage_test.cpp` already covered a service that fails, hangs, truncates, sends text, nothing, or the
+wrong JSON shape. Added, each against a real `ClientSideFactory` and the loopback mock service: an endless
+redirect (302 to the same address), a body announced as gzip that is not gzip, a 1 MB header value, a body ten
+times the response size limit (80 MB against the 8 MB default), and a body that arrives one byte every 20 ms.
+For the first four the SDK never becomes ready from the bad answer, keeps the flags it already has, and recovers
+when the service does. For the slow drip, evaluation returns `control` in under 200 ms and `Destroy()` returns
+within 4 s. All passed on the first run, so these are regression tests, not bug finds.
+
+## Static analysis (6 November 2026)
+
+`tools/analyze.sh` runs clang-tidy 18 (bugprone, clang-analyzer, performance, a few cert checks) and cppcheck over
+`src/` and `include/` in a container. It reports; it is not a gate yet. Result: 93 clang-tidy notes and 7 cppcheck
+notes in project code, none a defect on reading:
+
+- 56 `performance-enum-size` (enums could use a smaller type) and 8 `performance-inefficient-vector-operation`
+  (missing `reserve`), 4 `performance-unnecessary-value-param`: style and speed, not correctness.
+- 14 `bugprone-empty-catch`: deliberate, the SDK must not throw into the host; worth a comment at each.
+- `cert-err33-c` on `snprintf` results (output sizes are fixed), `cert-err34-c` on an `atoi` of text produced by
+  `to_chars`, `bugprone-assignment-in-if-condition` in the Redis redirect loop, and cppcheck `accessMoved` in the
+  dispatcher (the handlers are cleared after being moved out on purpose).
+
+## Coverage (6 November 2026)
+
+`tools/coverage.sh` builds with GCC `--coverage` in a container, runs the unit tests and the conformance suite
+(all 3 ctest targets pass), and reports per file with gcovr (`$HOME/.cache/split-coverage`). This build has the
+Redis mode on, unlike the device profile, so the Redis files count against the totals.
+
+| | Covered |
+|---|---|
+| Lines (`src/`, without the generated Unicode tables) | 88.7% (8,760 of 9,880) |
+| Functions | 95.8% (1,310 of 1,367) |
+| Branches | 50.1% (11,130 of 22,237) |
+
+The branch figure is low mostly because every `try`, allocation and exception path counts as a branch; read it as
+a pointer to files, not as a score. Files below 80% of lines: `runtime/localhost.cpp` 63% (localhost file
+reading and watching), `runtime/pluggable.cpp` 68%, `runtime/consumer.cpp` 73% and `runtime/redis.cpp` 77% (both
+Redis modes, which need a Redis server and are not part of the device profile), `runtime/configs.cpp` 73% (the
+beta Configs client), `core/json.cpp` 73%, `core/unicode.cpp` 74%, `sdk/try_create.hpp` 51% and `runtime/fork.cpp`
+40% (the fork tests do not run under this build). The client-side device path (`runtime/api`, `cache`, `sync`,
+`push`, `delivery`, `recorder`, `core/evaluator`, `matcher`, `push`) is between 88% and 99%.
+
+### Device profile, after adding tests (10 November 2026)
+
+`DEVICE=1 tools/coverage.sh` builds with `-DSPLIT_DEVICE_PROFILE=ON` (no Redis). All 3 ctest targets pass.
+
+| | Before tests | After tests |
+|---|---|---|
+| Lines | 89.2% (8,395 of 9,408) | 90.8% (8,586 of 9,456) |
+| Functions | 96.2% | 96.9% |
+| Branches | 50.6% | 51.8% |
+
+| File | Before | After |
+|---|---|---|
+| `runtime/localhost.cpp` | 63% | 96% |
+| `runtime/configs.cpp` | 73% | 94% |
+| `core/json.cpp` | 73% | 99% |
+| `core/unicode.cpp` | 78% | 98% |
+| `sdk/try_create.hpp` | 51% | 52% (see below) |
+| `runtime/consumer.cpp`, `runtime/pluggable.cpp` | 72%, 68% | unchanged (Redis and wrapper consumer modes) |
+| `runtime/fork.cpp` | 40% | unchanged (needs a real `fork`, which the coverage build does not exercise) |
+
+`try_create.hpp` is a template, and gcov counts each instantiation separately. The generic template is now tested
+directly for all five outcomes (value, `SdkError` passed on, `bad_alloc`, other exception, non-exception); the
+remaining uncovered lines are in instantiations for the other factories.
+
+New tests: `tests/core_json_unicode_test.cpp`, `tests/runtime_localhost_test.cpp`, `tests/runtime_configs_test.cpp`,
+`tests/sdk_try_create_test.cpp`. They cover behaviour that already worked, so unlike the Unicode fixes they did not
+fail first.
+
+## Differential testing against the Python SDK (10 November 2026)
+
+`tools/differential/run.sh [seeds] [first-seed]` generates random flags, rule-based segments, segments and inputs
+(every matcher type, attribute values of every kind, semver and regex edge cases, prerequisites and dependencies),
+asks the Python SDK what each case evaluates to (through the conformance suite's own Python executor) and runs the
+C++ evaluator over the same cases (`split_conformance`). Any difference is a failed case.
+
+About 520,000 cases (seeds 1 to 300, then 10,000 to 19,999) now match. Two differences were found and fixed, each
+with a test that failed before the fix:
+
+- Python's `int()` reads any Unicode decimal digit (category Nd, for example Arabic-Indic or fullwidth digits). The
+  C++ parser took ASCII digits only, so `"١٢٣"` was not a number where Python reads 123.
+- A semver pre-release part that is `isnumeric()` is read with `int()` in Python. A Unicode decimal digit is
+  therefore its value, and a numeric character `int()` cannot read (`²`, a CJK numeral) makes the version invalid.
+  C++ rejected every non-ASCII numeric part and treated CJK numerals as text.
+
+### Wider generator, later on 10 November 2026
+
+The generator now also produces dependency and rule-based-segment cycles, regular-expression edge cases (invalid
+patterns are checked per definition), NaN and infinite attribute values (carried as `$float` markers), very large
+segments and whitelists, long strings, and a robustness pass for definitions the Python SDK itself fails on (the C++
+SDK must only survive those). The runner treats two load failures as the same outcome. Partitions now vary: one,
+two or three partitions, a single partition smaller than the whole range or of size zero, and sizes that do not add
+up to 100.
+
+| Run (seeds) | Cases recorded | Passed | Failed |
+|---|---|---|---|
+| First wide run | not kept | 355,181 | 24 |
+| After the fixes, seeds 1 to 8000 | 472,176 | 473,311 | 0 |
+| Varied partitions, seeds 30000 to 30199 | 8,003 | 8,040 | 0 |
+| Varied partitions, seeds 40000 to 42999 | 118,613 | 119,063 | 0 |
+
+(The runner counts a few extra pass lines per definition, so "passed" can be slightly above "recorded".) The 24 failures
+of the first wide run led to the fix for `\uXXXX` and `\UXXXXXXXX` escapes in `MATCHES_STRING` patterns, which Python, JavaScript
+and Rust accept and PCRE2 does not; they are rewritten to `\x{...}` (commit `4e4856b`, test `core_regex_test`).
+
+Kept out of the comparison on purpose, because they are known dialect differences and not bugs: regular expressions
+that behave differently in PCRE2 and Python's `re`, matches that exceed the PCRE2 limits (match steps 100,000, depth
+10,000, heap 20 MiB), and strings longer than the long-string limit. The generator's `--dialect-differences` option
+produces them for inspection.
+
+## Fuzzing the HTTP layer (10 November 2026)
+
+`tests/fuzz/fuzz_http.cpp` has three entry points: URL building, percent-encoding, certificate pinning and the log
+scrubbers, checked against invariants; the SSE decoder with every event handed to the event parser; and a real
+`HttpClient` (libcurl) talking over loopback to a server that answers with the fuzzer's bytes, as GET, GET by path,
+POST and streamed GET. Redirects the response asks for are rewritten to point back at the loopback server.
+
+A 10-minute run: 3,282,188 inputs, no crash, hang or out-of-memory finding. The first 2-minute run stopped on an
+invariant of the target itself (it required a scrubbed log line to hold no part of a key made of repeated bytes,
+which the mask's own last four characters can re-form); the check was narrowed to a key inside an ordinary log
+line. That explanation was not reproduced directly.
+
+## Longer fuzz runs (10 November 2026)
+
+One hour per target, in a container (Clang, AddressSanitizer + UBSan, libFuzzer), several targets at a time
+(`JOBS`, see `tools/fuzz.sh`); logs and findings are kept under `~/.cache/split-fuzz-long*/` on the machine that ran them.
+
+| Target | Runs in one hour | Findings |
+|---|---|---|
+| `fuzz_api_parsers` | 51.3 million | none |
+| `fuzz_push` | 91.1 million | none |
+| `fuzz_matchers` | 116.3 million, and again 91.2 million after the fixes below | none (see the note on slow units) |
+| `fuzz_evaluator` | 46.5 million | none |
+| `fuzz_cache` | 12.4 million | none |
+| `fuzz_http` | 7.7 million | none |
+| `fuzz_definitions` | stopped by a finding, then 5.6 million on the fixed tree | one crash, fixed (below) |
+
+The definitions target found **undefined behaviour** within the hour: a change number written as a float outside the
+64-bit range (`{"ff":{"1d":[],"t":2222222222222222222222222}}`) was cast to `int64`. ARM saturates; x86-64 gives
+`INT64_MIN`; the C++ standard leaves it undefined. `TruncateToInt64` (`src/core/pycompat.cpp`) now saturates and
+returns 0 for NaN, and the localhost reader and the Configs reader use it. Tests: `core_pycompat_test`,
+`core_localhost_test`. The input is kept as `tests/fuzz/corpus/definitions/regress_float_change_number_out_of_range`.
+This is the kind of bug that would have shown only on a x86-64 device.
+
+Slow units: the second run reported one "slow unit" artifact in each of `fuzz_matchers` and `fuzz_definitions`, both
+"186 s" and both at the same minute. Two unrelated targets being slow for the same 186 s points at the host (the
+container or the machine stalled while other jobs were running), not at the inputs. Confirmed afterwards: run on their own in the same build, the two inputs take 17 ms and 21 ms. Both artifacts were host stalls, not slow inputs.
+
+What this does not show: fuzzing for hours finds shallow bugs in a small corpus; there is no coverage-guided run of the
+TLS layer, the Redis modes or a full SDK instance on a real device.
+
+## Mutation testing (10 November 2026)
+
+`tools/mutation/mutate.py` changes one source file one small way at a time (flip a comparison, swap `&&` and `||`, move
+a constant by one, remove a statement) in a private copy of the repository, then runs the tests that belong to that
+file (and the conformance suite for the core files). A mutant that no test notices "survived", and points at a
+behaviour nothing checks. A sample of up to 50 mutants per file was run.
+
+| Step | Mutants | Killed | Kill rate |
+|---|---|---|---|
+| First run, 15 core files (`configs.cpp` and `events.cpp` were mapped to the wrong tests and are left out), valid mutants only | 674 | 474 | 70% |
+| After the tests below, the same files | 675 | 548 | 81% |
+
+Of the mutants that were in both runs (537), the survivors fell from 178 to 81. Per-file results after the new tests
+include `fallback.cpp` 97%, `json.cpp` 97%, `semver.cpp` 96%, `int128.cpp` 94%, `matcher.cpp` 93%, `input.cpp` 93%,
+`events.cpp` 93% (62% before), `hash.cpp` 86%. The weakest files left are `localhost.cpp` (53%, the YAML reader,
+which the fuzzers and the differential runs cover but unit tests only partly), `model.cpp` (55%, mostly removed
+validation calls; not triaged one by one) and `regex.cpp` (67%). Runtime files: `consumer.cpp` 52%,
+`pluggable.cpp` 87%, `storage.cpp` 61%, `telemetry.cpp` 48%, `recorder.cpp` 43% with the wider test mapping
+(26% with `runtime_recorder_test` alone), `fork.cpp` 14% (only 7 mutants, mapped to `fork_test.cpp` alone; not
+investigated further). The samples differ between the first and second run, so file-by-file comparison is
+approximate.
+
+Many survivors are equivalent mutants (a `reserve()` size, a nesting depth that only matters beyond a limit, a bound
+that PCRE2 enforces anyway) and are not worth a test. Real gaps found and closed with tests:
+
+- `events.cpp` (the SDK_READY, SDK_UPDATE, timeout and from-cache rules) had no direct test: `core_events_test`.
+- Boundaries of the numeric rules (`<=` equality), set rules (empty sets, non-string members), the boolean rule
+  (whitespace, case, numeric expected value), and the matcher wire checks: `core_attribute_rules_test`.
+- Nested rule-based segments with excluded keys, and single partitions that do not cover the range:
+  `core_evaluator_test`.
+- Murmur3 (32 and 128 bit) and the legacy hash at every tail length and over block boundaries, with the expected
+  values taken from the Python SDK's own functions: `core_hash_test`.
+- `Int128` against the compiler's 128-bit integer over several hundred values (decimal round trip, comparison, floor to a
+  multiple, float conversion, 64-bit limits): `core_int128_test`. No bug was found.
+- Impression time truncation before 1970, the Bloom filter, unique-key separators and restore limits, LRU bounds:
+  `core_impressions_test`.
+- Python `repr` of strings, lists and maps, and JSON conversion: `core_input_test`.
+- Fallback treatment name characters and length limits and warning order: `core_fallback_test`.
+- Limits of event types, flag sets and properties, semver pre-release order, float formatting, JSON escaping,
+  regular-expression back-reference limit: the matching files.
+
+**A real difference found while triaging:** Python's `repr()` of a string escapes every non-printable code point
+(`\xad`, `\u200b`, `\u2028`, ...). `ReprStr` escapes only control characters and U+007F to U+00A0. It matters only
+when an attribute that is a list or object is turned into text for a string matcher and holds such characters. Not
+fixed; a Unicode "printable" table is needed. See `docs/risk-strategy.md`, risk 2.
+
+What mutation testing does not show: it measures whether the tests notice a change, not whether the code is right,
+and it ran on a sample.
+
+## Tests added in this round (10 November 2026)
+
+- `tests/runtime_consumer_edge_test.cpp` (consumer mode: retry once and uncertain writes, local cache TTL and size,
+  prefetch, flush timeout on destroy, ready callback), the pluggable adapter checks, and the fork generation and
+  abandon-after-fork checks in `tests/fork_test.cpp`.
+- The unit tests listed under mutation testing above.
+
+## Live service re-check (10 November 2026)
+
+On the final tree (macOS arm64, Release, device profile, staging service, a device key of the form `parity-user-7`;
+the SDK key is read from a file outside the repository and never printed):
+
+| Mode | Result |
+|---|---|
+| `rules` (the attribute, semver, boolean, set, date and whitelist rules against the staging flags) | Ready in about 4 s, 30 result lines, 0 mismatches against the expected treatments, exit 0 |
+| `track` | Ready in about 2.4 s; `Flush` delivered everything; streaming came up and periodic fetching stopped |
+| `negative` | 7 of 7 pass: empty key and empty device key are error values, a bad key evaluates to `control` and never becomes ready, an unreachable service gives `control` at once and `kTimeout` from the wait, and `Destroy` returns within the limit |
+
+Not repeated: the Linux live run and the one-hour soak (the earlier results above stand), the comparison against the
+JavaScript browser SDK, and checking the dashboard for the tracked event and impressions. The log line at destroy
+("Flushing queued data on destroy timed out; 1 impressions ... were not sent") appears in the `negative` run with
+the service unreachable; its wording and level are one of the open decisions in `docs/risk-strategy.md`, risk 4.
+
+## Outage behaviour against the real staging service (11 November 2026)
+
+`tools/live_check/outage.sh` runs the client-side SDK against the real staging service through a local HTTP proxy
+(`outage_proxy.py`) that cuts and restores the network path on a timetable. TLS runs end to end through the proxy, so
+the service is never touched and no flag is changed; only the path between the device and the service is. The mode
+`live_check outage` evaluates every flag every 250 ms and calls `Track` and `Flush(5 s)` every 15 s, and checks that
+no treatment changes, no evaluation is slow (over 200 ms), nothing throws, `Flush` returns in time, `Destroy` returns,
+and the SDK is ready and connected at the end. macOS arm64, Release, device profile, staging, device key
+`parity-user-7`. The proxy and the SDK clocks are a few seconds apart (the SDK starts after the build step), so times
+below are approximate.
+
+Modes of the proxy: `blackhole` (new connections are never answered and open tunnels go silent, as when a link dies
+without a reset) and `refuse` (nothing listens, open tunnels are reset).
+
+| Scenario | Timetable | Result |
+|---|---|---|
+| Warm: ready, then outage | 25 s healthy, 30 s silent link, 30 s refused, then 65 s healthy | 11,141 evaluations: 0 changed, 0 slow (slowest pass over all 19 flags 158 microseconds), no exception. The SDK kept serving the flags it had. After the path came back it went to polling in about 20 s and back to streaming about 5 s later, with no restart. `Destroy` 4.1 s. |
+| Cold: link dead at start | 25 s silent, 20 s refused, then 75 s healthy | Before ready, evaluation returned `control` at once (slowest pass 1.4 ms). The SDK became ready by itself about 20 s after the path came back (ready at 64.8 s) and went to streaming 3.5 s later. 4,417 evaluations, 0 wrong, no exception. `Destroy` 3.0 s. |
+
+The first warm run was wrong and was discarded: `outage_proxy.py` waited for the clients to disconnect before moving to the
+next mode (`wait_closed`), so the silent phase lasted over two minutes. It did show the finding below.
+
+### Finding: `Flush(timeout)` does not stop at its timeout when the link is silent
+
+With a silent link, `Flush(5 s)` took 22 s in the discarded run and 15.1 s in the corrected run, against the header's
+"waiting at most `timeout`". The timeout is the deadline for waiting, but each kind of data (impressions, events,
+impression counts, unique keys) is sent in turn and each post can wait for its own low-speed HTTP timeout (5 s here),
+so the total is a multiple of the argument. When the connection is refused, `Flush` returns at once (0 ms). The data
+that was not sent stays queued and was delivered by the next `Flush` after the path came back (2 s). It matches what
+this record already says about `Flush` waiting for a post in flight, but it is a bigger overrun than that note implies,
+and a host that calls `Flush(5 s)` before powering off can be held for 15 to 22 s on a dead link. Only a manual
+`Flush()` call was affected; the SDK's own periodic delivery runs on its own thread and nobody waits for it.
+
+**Fixed (11 November 2026).** `Flush(timeout)` now sends the four kinds at the same time, each under the caller's
+deadline: a request still open at the deadline is cut off (libcurl total timeout set to the time left), and a wait for a
+send already in flight on the delivery thread stops at the deadline too. What was cut off stays queued and goes with the
+next flush or the periodic delivery. The 5 s connect and read timeouts are unchanged; they still govern the periodic
+delivery. A cut-off post the service did receive can be delivered a second time (at-least-once, as before for a
+retried batch). Tests: `flush_returns_at_its_deadline_when_the_service_does_not_answer` (a 500 ms flush against a
+service that never answers returns in under 1.5 s, and the data is delivered by the next flush),
+`flush_sends_the_kinds_at_the_same_time` (two posts answered a second late finish in under 1.8 s, not 2 s), and
+`flush_stops_waiting_for_an_in_flight_send_at_its_deadline`. The first two failed before the fix. Full suite: 411
+tests, 0 failed, 6 skipped. The thread-sanitizer binary could not be run on this Mac (it crashes at start-up before
+any test), so the new concurrency is not yet checked under TSan.
+
+Re-run of the warm scenario after the fix: with the link silent, `Flush(5 s)` returned after **5.0 s** (not delivered,
+data kept), and **1 ms** when connections were refused; after the path came back the next flushes delivered (1.3 to
+1.7 s). 11,084 evaluations, 0 changed, 0 slow, no exception, 0 flush overruns, `Destroy` 3.1 s. The SDK went back
+to streaming by itself.
+
+The healthy `Flush` took 4.6 s on the first call (a cold connection through the proxy to four hosts) and 0.7 to 2 s
+afterwards.
+
+What this does not show: only the client-side flavor and a single device key; macOS only (not Linux or a device); outages of a
+few minutes, not hours; a partial outage (some hosts reachable, others not) or a slow link; the service's own outage
+behaviour (this changes the path, not the service); no check that the events and impressions sent after recovery
+reached the dashboard.
+
+## Request timeout: cold starts against staging (11 November 2026)
+
+The C++ SDK uses 5 s for connect and read while `connection_timeout` is left at its 1500 ms default. The reason
+recorded in the code came from another SDK, so it was measured here. `live_check evaluate` was started 30 times at each
+setting (a new process each time, so new connections; `SPLIT_LIVE_TIMEOUT_MS`), against staging with a client-side key,
+macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for the 1.5 s default,
+because exactly 1,500 ms is replaced by 5 s. The time is from process start to ready.
+
+| `connection_timeout` | Starts | Not ready | Starts with a timeout or connect error logged | Ready time: median / 90th percentile / slowest |
+|---|---|---|---|---|
+| 1,501 ms | 30 | 0 | 3 | 1.34 s / 1.80 s / 4.19 s |
+| 3,000 ms | 30 | 0 | 0 | 1.38 s / 1.61 s / 1.91 s |
+| 5,000 ms | 30 | 0 | 0 | 1.38 s / 1.56 s / 2.57 s |
+
+At 1.5 s, 3 of 30 starts (10%) logged a timeout, and the slowest took 4.2 s to be ready because the first attempt
+failed and was retried. At 3 s and 5 s no start failed. All starts became ready. A cold start takes about 1.2 to 1.4 s
+here, so 1.5 s leaves almost no margin and 3 s is already safe on this network.
+
+What this does not show: one network (a Mac on an office or home link, with the operating system's DNS cache warm),
+one staging region, no packet loss, and not a device. A device on a mobile or congested link can be much slower, so the
+default needs Comcast's latency figures. The measurements say the 5 s default is generous here, not that it is right
+for a device.
+
+## Verification of the changes above (10 November 2026)
+
+| Build | Result |
+|---|---|
+| macOS arm64, full unit suite and conformance (329 tests) | pass |
+| Linux GCC 11, C++20, AddressSanitizer and UBSan | pass (3 of 3) |
+| Linux Clang 18, C++17, ThreadSanitizer | pass (2 of 2) |
+| Linux GCC 13, C++17, no sanitizer | pass (2 of 2) |
+
+The GCC 11 build caught a compile error the macOS build did not (an ambiguous `Service({...})` brace
+initializer in the new Configs runtime test); it was fixed before the runs above.
+
+### After the fuzz, differential, mutation and new unit tests (10 November 2026, later)
+
+| Build | Result |
+|---|---|
+| macOS arm64, full unit suite (394 tests) and conformance | pass |
+| Linux GCC 11.4, C++20, AddressSanitizer and UBSan (`tools/docker-check.sh`, conformance not mounted) | pass (3 of 3) |
+| Linux Clang 18, C++17, ThreadSanitizer | pass (2 of 2) |
+| `tools/format.sh --check`, `tools/check-code-quality.sh` | pass |
+
+The first GCC 11 attempt failed to compile `core_int128_test.cpp`: `-Wpedantic` rejects the compiler's `__int128` as a
+type name. The test now declares it with `__extension__`. As with the earlier case, the macOS build did not catch it.
+
 ## Not covered yet
 
-- x86-64 (only arm64 native so far; an emulated attempt earlier gave no result, so a native x86-64 runner is needed).
+- x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).
 - The Redis build.
-- Soak runs over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered only against the mock service.
-- Fuzzing the parsers. Behaviour when memory runs out is an OOM kill, see the memory section.
+- Soak runs of many hours, outage or reconnect behaviour over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
+- Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
+- Python `repr()` of non-printable code points above U+00A0 (found by mutation testing, not fixed).
+- Mutation survivors left in `localhost.cpp`, `model.cpp`, the consumer and recorder runtime files (see the mutation section).
 
 ## Host safety tests
 
@@ -320,3 +715,23 @@ Not covered by these tests: a server that hangs mid-response (covered separately
 
 The macOS AddressSanitizer binary hangs inside ASan's own startup on this host (before any SDK code runs), so
 sanitizer results come from the Linux containers only.
+
+## x86-64 under Rosetta (11 November 2026)
+
+Until now every run was arm64 (macOS and arm64 Linux containers). amd64 containers ran through Rosetta 2 on the Apple
+M4 (Colima, `--vm-type vz --vz-rosetta`); QEMU user-mode emulation was tried first and was unusable (the compiler crashed
+at random and a test run hung). Rosetta runs real x86-64 instructions, so x86-64 behaviour such as float-to-integer
+conversion is exercised, but it is a translation layer and not hardware, and it cannot run ThreadSanitizer.
+
+| Compiler | C++ | Sanitizer | Result |
+|---|---|---|---|
+| GCC 11.4, Ubuntu 22.04 | 20 | none, `-Werror` | all tests pass (124 s) |
+| GCC 11.4, Ubuntu 22.04 | 20 | ASan + UBSan, `-Werror` | all 3 ctest targets pass, no sanitizer report |
+| Clang 18.1.3, Ubuntu 24.04 | 17 | ASan + UBSan, `-Werror` | all 3 ctest targets pass, no sanitizer report (after the fix below) |
+
+Finding: the Clang build failed with `-Werror` on the new `Flush` deadline code (`try_lock_until` result ignored, marked
+nodiscard in libstdc++). The Apple Clang build on the Mac did not flag it. Fixed by discarding the result explicitly.
+
+Not covered: ThreadSanitizer on x86-64 (so the parallel `Flush` is not yet checked for races; the arm64 TSan runs
+predate it and the Mac TSan binary crashes at start-up), GCC 13 and C++17 on x86-64, and real x86-64 hardware.
+`tools/x86-check.sh` runs the whole matrix on a native machine.

@@ -44,7 +44,7 @@ std::vector<core::Json> UniqueKeysCsBulks(const core::UniqueKeysTracker::Keys& c
 class DataSync {
 public:
     DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::shared_ptr<InMemoryStorage> storage,
-             RuntimeConfig config, std::int64_t started_ms);
+             RuntimeConfig config, std::chrono::steady_clock::time_point started_at);
 
     // Sends one bulk of impressions. The number handled (sent, or dropped because the server
     // rejected them permanently), or nullopt when the post failed and the bulk was kept.
@@ -69,13 +69,16 @@ public:
     // delivered.
     bool FlushAll(std::chrono::steady_clock::time_point deadline);
 
-    // Sends everything queued now: impressions and events until their queues are empty, then
-    // counts and unique keys, one attempt each. What fails stays queued for the periodic task.
+    // Sends everything queued now: impressions and events until their queues are empty, and
+    // counts and unique keys, one attempt each. The four kinds are sent at the same time.
+    // What fails stays queued for the periodic task.
     // Usage statistics, the session length and the init config are not part of it. Returns true
     // when every kind was delivered (or consent keeps it queued). Safe to call while the
     // delivery thread runs: a batch that thread has in flight is waited for, so a true result
-    // means everything queued before the call was delivered. `deadline` bounds the draining
-    // loops; a wait for another thread's post is bounded by that post's own HTTP timeouts.
+    // means everything queued before the call was delivered. `deadline` bounds the whole call:
+    // a request still open at the deadline is cut off, and so is a wait for another thread's
+    // post. What was cut off stays queued (the server may still have received it, so it can be
+    // delivered twice).
     bool FlushNow(std::chrono::steady_clock::time_point deadline);
 
     Unsent unsent() const;
@@ -93,16 +96,16 @@ private:
     // finished. Without it, a `FlushNow` that runs while the delivery thread holds the only batch
     // finds the queue empty and reports "delivered" while that batch is still in flight. With it,
     // the second caller waits for the first and then sees what is really left.
-    std::mutex impressions_send_mutex_;
-    std::mutex events_send_mutex_;
-    std::mutex counts_send_mutex_;
-    std::mutex unique_keys_send_mutex_;
+    std::timed_mutex impressions_send_mutex_;
+    std::timed_mutex events_send_mutex_;
+    std::timed_mutex counts_send_mutex_;
+    std::timed_mutex unique_keys_send_mutex_;
 
     std::shared_ptr<Recorder> recorder_;
     Senders senders_;
     std::shared_ptr<InMemoryStorage> storage_;
     RuntimeConfig config_;
-    std::int64_t started_ms_;
+    std::chrono::steady_clock::time_point started_at_;
     mutable std::mutex mutex_;
     Unsent unsent_;
     bool config_due_ = false;

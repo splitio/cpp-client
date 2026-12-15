@@ -96,3 +96,32 @@ SPLIT_TEST(regex_unicode_classes_and_invalid_utf8_subject) {
     CHECK(!CompiledRegex("^ok$").IsMatch(std::string("\xff\xfe", 2)));
     CHECK(CompiledRegex("ok").IsMatch(std::string("\xff ok", 4)));
 }
+
+// Python's `re`, JavaScript and Rust accept `\uXXXX` and `\UXXXXXXXX`; PCRE2 spells them `\x{...}`.
+SPLIT_TEST(regex_unicode_escapes_are_accepted_as_in_python) {
+    CHECK(CompiledRegex(R"(^\u00e9$)").IsMatch("\xc3\xa9"));
+    CHECK(CompiledRegex(R"(^[\u4e00-\u9fa5]+$)").IsMatch("\xe4\xb8\x80\xe6\x97\xa5"));
+    CHECK(!CompiledRegex(R"(^[\u4e00-\u9fa5]+$)").IsMatch("abc"));
+    CHECK(CompiledRegex(R"(^\U0001F600$)").IsMatch("\xf0\x9f\x98\x80"));
+    // An escaped backslash is text, not the start of an escape.
+    CHECK(CompiledRegex(R"(^\\u00e9$)").IsMatch("\\u00e9"));
+    // Too few digits, or a surrogate, is still an invalid pattern.
+    CHECK(Rejected(R"(\u12)"));
+    CHECK(Rejected(R"(\ud800)"));
+    CHECK(Rejected(R"(\U00110000)"));
+}
+
+// A back reference may name group 999 and no higher; the pattern needs that many groups to be valid.
+SPLIT_TEST(regex_back_reference_limit_is_999_groups) {
+    std::string groups;
+    for (int i = 0; i < 1000; ++i) groups += "(a)";
+    const std::string at_limit = groups.substr(0, 999 * 3) + "\\999";
+    CHECK(!Rejected(at_limit.c_str()));
+    CHECK(CompiledRegex(at_limit).IsMatch(std::string(1000, 'a')));
+    const std::string over_limit = groups + "\\1000";
+    CHECK(Rejected(over_limit.c_str()));
+    CHECK(Rejected(R"((a)\k<-1000>)"));
+    CHECK(Rejected(R"((a)\k+1000)"));
+    // an escaped backslash followed by digits is text
+    CHECK(CompiledRegex(R"(\\1234)").IsMatch("\\1234"));
+}

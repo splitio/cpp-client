@@ -19,8 +19,13 @@ void AppendUtf8(std::string& out, char32_t cp);
 // Rust char::IsWhitespace (the Unicode White_Space property).
 bool IsWhitespace(char32_t cp) noexcept;
 
-// Rust char::IsNumeric (general categories Nd, Nl and No).
+// Python str.isnumeric() for one character (Numeric_Type Digit, Decimal or Numeric; includes CJK
+// numerals such as U+4E00, which are not in general categories Nd, Nl or No).
 bool IsNumeric(char32_t cp) noexcept;
+
+// The value 0..9 of a Unicode decimal digit (general category Nd), or -1 for any other code point.
+// This is the set Python's int() accepts, wider than ASCII.
+int DecimalDigitValue(char32_t cp) noexcept;
 
 const char* UnicodeVersion() noexcept;
 

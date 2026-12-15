@@ -52,6 +52,9 @@ SPLIT_TEST(pycompat_int_float_comparison) {
     CHECK_EQ(*CmpIntFloat(Int128::FromI64(-4), -3.5), -1);
     CHECK_EQ(*CmpIntFloat(Int128::FromI64(-3), -3.5), 1);
     CHECK_EQ(*CmpIntFloat(Int128::Max(), 1e39), -1);
+    CHECK_EQ(*CmpIntFloat(Int128::Max(), 1.7e38), 1);
+    constexpr double kInt128Limit = 170141183460469231731687303715884105728.0;
+    CHECK_EQ(*CmpIntFloat(Int128::Max(), kInt128Limit), -1);
     CHECK_EQ(*CmpIntFloat(Int128::FromI64(0), -1e39), 1);
     CHECK(!CmpIntFloat(Int128::FromI64(1), std::nan("")));
 }

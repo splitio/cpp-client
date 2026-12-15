@@ -4,7 +4,7 @@ The server-side product: a server-side SDK key, any key evaluated, the key passe
 Redis and storage-wrapper consumer modes, segment definitions. Versioned in
 `versions/server_side`; reports `cpp_mt-<version>` to the service. Requires `split-commons`.
 
-## 0.0.0 (unreleased)
+## 0.1.0 (unreleased)
 
 - No Harness Configs client: `ConfigsClient`, `GetConfig` and `GetAiConfig`, the `SPLIT_CONFIGS` build option and
   `split/server_side/configs.hpp` are gone. No other Split SDK has them (checked against the JavaScript browser SDK

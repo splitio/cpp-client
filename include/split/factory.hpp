@@ -145,9 +145,15 @@ private:
     std::shared_ptr<detail::Inner> inner_;
 };
 
-// What an adapter such as the OpenFeature provider needs from a factory of either product: the shared
-// lifecycle, the one key a client-side factory is bound to, and a way to evaluate. Each product header
-// provides `MakeEvaluationTarget(const SplitFactory&)` for its own factory.
+// Public extension point for adapters such as the OpenFeature provider. It exposes the shared lifecycle,
+// the one key a client-side factory is bound to, and detailed evaluation without exposing a product-specific
+// client. Each product header provides `MakeEvaluationTarget(const SplitFactory&)` for its own factory.
+//
+// EvaluationTarget, MakeEvaluationTarget and the TreatmentDetails / EvaluationError types they use are a
+// supported public API, stable within a major version: fields and functions are not removed or changed
+// incompatibly. This is source/API stability, not a stable ABI (see <split/config.hpp>). By contrast,
+// detail::DetailsAccess and the clients' GetTreatmentDetails methods remain private implementation details;
+// adapters must use this extension point instead.
 struct EvaluationTarget {
     Factory factory;
     // Set for a client-side factory: the only key it evaluates for. Empty for a server-side factory.

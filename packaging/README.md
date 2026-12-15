@@ -28,16 +28,6 @@ vcpkg install split-server-side --overlay-ports=packaging/vcpkg/ports   # or spl
 
 ## The OpenFeature provider
 
-Optional and off by default. It is part of `split-commons` (the `split::openfeature` target) and works with either
-product's factory. The OpenFeature C++ SDK it needs has no CMake build and no Conan or vcpkg package, so the recipes
-download its pinned release (checked by hash, the same one `cmake/openfeature-source.cmake` uses) and compile it into the
-provider; only Abseil comes from the package manager.
-
-```sh
-conan create packaging/conan/commons --build=missing -o 'split-commons/*:openfeature=True'
-conan create packaging/conan/server_side --build=missing -o 'split-commons/*:openfeature=True'   # consumers: split::openfeature
-vcpkg install "split-commons[openfeature]" split-server-side --overlay-ports=packaging/vcpkg/ports
-```
-
-Without the option the provider and Abseil are not built. The Conan `test_package` of each recipe also builds a consumer
-of `split::openfeature` when the option is on.
+The provider lives in the separate `split-openfeature-provider-cpp` repository. It is no longer part of the
+`split-commons` CMake package or these Conan and vcpkg recipes; install the commons and product you use here, then build
+the provider from that repository.

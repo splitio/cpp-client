@@ -18,13 +18,5 @@
       "name": "vcpkg-cmake-config",
       "host": true
     }
-  ],
-  "features": {
-    "openfeature": {
-      "description": "The OpenFeature provider (split::openfeature). Bundles the OpenFeature C++ SDK 0.1.4, which has no vcpkg port of its own.",
-      "dependencies": [
-        "abseil"
-      ]
-    }
-  }
+  ]
 }

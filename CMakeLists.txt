@@ -338,31 +338,10 @@ add_test(NAME split_packaging_versions COMMAND ${CMAKE_COMMAND}
     -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-packaging-versions.cmake)
 endif()  # SPLIT_BUILD_TESTS
 
-include(cmake/openfeature.cmake)
-if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
-    add_executable(split_openfeature_tests tests/main.cpp tests/junit.cpp tests/openfeature_test.cpp tests/mock_server.cpp)
-    target_include_directories(split_openfeature_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-    target_link_libraries(split_openfeature_tests PRIVATE split_openfeature split_sdk Threads::Threads)
-    if(WIN32)
-        target_link_libraries(split_openfeature_tests PRIVATE ws2_32)
-    endif()
-    split_configure_target(split_openfeature_tests)
-endif()
-
 if(SPLIT_BUILD_TESTS)
 enable_testing()
 add_test(NAME split_tests COMMAND split_tests)
-add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
-    -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/source-policy-test
-    -DUPSTREAM_SOURCE=${openfeature_cpp_sdk_SOURCE_DIR}
-    "-DTEST_GENERATOR=${CMAKE_GENERATOR}"
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/openfeature-source-test.cmake)
 set(SPLIT_TESTS split_tests)
-if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
-    add_test(NAME split_openfeature_tests COMMAND split_openfeature_tests)
-    list(APPEND SPLIT_TESTS split_openfeature_tests)
-endif()
 # A program that links one product must not carry the other's code. Each program runs, and its symbols are
 # checked: the client-side classes must be absent from the server-side program and the other way round.
 # (A shared build keeps the products in separate libraries, so there it only proves the program links and runs.)
@@ -449,7 +428,6 @@ if(SPLIT_PACKAGE_TEST_PREFIX)
         -DWORK_DIR=${CMAKE_BINARY_DIR}/package-test
         -DCONFIG=$<CONFIG>
         "-DGENERATOR=${CMAKE_GENERATOR}"
-        -DOPENFEATURE=${SPLIT_INSTALL_OPENFEATURE}
         "-DPRODUCTS=${_split_products}"
         -DPROJECT_LICENSE=${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/LICENSE
         -DPROJECT_LICENSE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE

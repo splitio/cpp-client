@@ -3,10 +3,10 @@
 # archives do not carry split-commons. Install the commons and product archives separately and expose both
 # prefixes through CMAKE_PREFIX_PATH.
 #
-#   tools/package-release.sh PRODUCT BUILD_DIR [OUT_DIR] [--with-openfeature]
+#   tools/package-release.sh PRODUCT BUILD_DIR [OUT_DIR]
 #
 # PRODUCT is commons, server_side, or client_side. BUILD_DIR is a configured and built tree (cmake --build).
-# OUT_DIR defaults to dist/. --with-openfeature is valid only with commons. The archive is
+# OUT_DIR defaults to dist/. The archive is
 # OUT_DIR/split-<product>-<version>-<system>-<machine>.tar.gz with a .sha256 next to it; it unpacks into a
 # directory of the same name that is a CMake prefix.
 #
@@ -24,10 +24,8 @@ build_dir="${2:-}"
 [[ -n "$product" && -n "$build_dir" ]] || usage
 shift 2
 out_dir="dist"
-with_openfeature=0
 for arg in "$@"; do
     case "$arg" in
-        --with-openfeature) with_openfeature=1 ;;
         -*) usage ;;
         *) out_dir="$arg" ;;
     esac
@@ -36,11 +34,6 @@ case "$product" in
     commons | server_side | client_side) ;;
     *) echo "package-release: PRODUCT must be commons, server_side, or client_side, not '$product'" >&2; exit 2 ;;
 esac
-if [[ "$with_openfeature" == 1 && "$product" != "commons" ]]; then
-    echo "package-release: --with-openfeature is valid only with the commons product" >&2
-    exit 2
-fi
-
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -f "$build_dir/CMakeCache.txt" ]] || { echo "package-release: $build_dir is not a CMake build tree" >&2; exit 2; }
 
@@ -68,7 +61,6 @@ trap 'rm -rf "$stage"' EXIT
 prefix="$stage/$name"
 package_root="$prefix/$install_libdir/cmake"
 components=("$product")
-if [[ "$with_openfeature" == 1 ]]; then components+=(openfeature); fi
 for component in "${components[@]}"; do
     cmake --install "$build_dir" --prefix "$prefix" --component "$component" ${config:+--config "$config"} >/dev/null
 done

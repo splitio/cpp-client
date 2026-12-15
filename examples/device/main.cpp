@@ -6,12 +6,6 @@
 
 #include "split/client_side.hpp"
 
-#ifdef SPLIT_SAMPLE_OPENFEATURE
-#include <openfeature/openfeature_api.h>
-#include <memory>
-#include <split/openfeature.hpp>
-#endif
-
 int main(int argc, char** argv) {
     if (argc != 2) {
         std::cerr << "Usage: split_device_sample FLAG_NAME\n"
@@ -43,27 +37,12 @@ int main(int argc, char** argv) {
         config.logger = [](split::LogLevel, const std::string&) {};
         split::client_side::SplitFactory factory(sdk_key, matching_key, config);
         try {
-#ifdef SPLIT_SAMPLE_OPENFEATURE
-            auto& api = openfeature::OpenFeatureAPI::GetInstance();
-            api.SetProviderAndWait(std::make_shared<split::SplitProvider>(factory, std::chrono::seconds(10)));
-            // With no context target, the provider uses the factory's fixed device identity.
-            const auto result = api.GetClient()->GetStringDetails(argv[1], "control");
-            const bool succeeded = !result.GetErrorCode().has_value();
-            api.Shutdown();
-#else
             factory.BlockUntilReady(std::chrono::seconds(10));
             const bool succeeded = factory.client().GetTreatment(argv[1]) != "control";
-#endif
             std::cout << (succeeded ? "Evaluation succeeded.\n" : "Evaluation used a safe fallback.\n");
             factory.Destroy();
             return succeeded ? 0 : 1;
         } catch (...) {
-#ifdef SPLIT_SAMPLE_OPENFEATURE
-            try {
-                openfeature::OpenFeatureAPI::GetInstance().Shutdown();
-            } catch (...) {
-            }
-#endif
             factory.Destroy();
             throw;
         }

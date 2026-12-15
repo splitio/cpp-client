@@ -3,12 +3,10 @@
 #
 #   component / package     contents                                                       version file
 #   commons / split-commons split::commons, the shared headers, licences and notices,       versions/commons
-#                           the optional "openfeature" CMake component
 #   server_side /           split::server_side, split/server_side.hpp, split/server_side/    versions/server_side
 #     split-server-side     (find_dependency(split-commons))
 #   client_side /           split::client_side, split/client_side.hpp, split/client_side/    versions/client_side
 #     split-client-side     (find_dependency(split-commons))
-#   openfeature             the OpenFeature provider and the OpenFeature C++ SDK            (with commons)
 #
 # Install commons and a product separately: `cmake --install build --component commons` and then
 # `--component server_side`. tools/package-release.sh creates one release archive for each component.
@@ -42,11 +40,10 @@ if(NOT SPLIT_SDK_SHARED AND SPLIT_COMMONS_BUNDLED)
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk COMPONENT commons)
 endif()
 
-# The shared headers: everything under include/split except the products' and the OpenFeature provider's.
+# The shared headers: everything under include/split except the products' headers.
 install(DIRECTORY include/split DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONENT commons
     PATTERN server_side* EXCLUDE
-    PATTERN client_side* EXCLUDE
-    PATTERN openfeature.hpp EXCLUDE)
+    PATTERN client_side* EXCLUDE)
 
 # --- the products ---------------------------------------------------------------------------------------------
 
@@ -74,48 +71,6 @@ if(SPLIT_CLIENT_SIDE)
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client_side)
     install(FILES include/split/client_side.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split COMPONENT client_side)
     install(DIRECTORY include/split/client_side DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split COMPONENT client_side)
-endif()
-
-# --- the OpenFeature provider -------------------------------------------------------------------------------
-# The optional "openfeature" component of split-commons (split::openfeature). It can only be installed when
-# Abseil is an installed package or installs itself.
-set(SPLIT_INSTALL_OPENFEATURE FALSE)
-option(SPLIT_REQUIRE_OPENFEATURE_INSTALL "Fail configuration unless the OpenFeature provider is built and installable" OFF)
-if(SPLIT_OPENFEATURE)
-    if(absl_FOUND OR ABSL_ENABLE_INSTALL)
-        set(SPLIT_INSTALL_OPENFEATURE TRUE)
-    else()
-        message(STATUS "split: the OpenFeature provider is not installed: Abseil was fetched without install rules")
-    endif()
-endif()
-if(SPLIT_REQUIRE_OPENFEATURE_INSTALL AND NOT SPLIT_INSTALL_OPENFEATURE)
-    message(FATAL_ERROR "SPLIT_REQUIRE_OPENFEATURE_INSTALL is ON, but the OpenFeature provider cannot be installed. "
-                        "Set SPLIT_OPENFEATURE=ON and provide an installed Abseil (find_package(absl CONFIG)).")
-endif()
-if(SPLIT_INSTALL_OPENFEATURE)
-    set_target_properties(split_openfeature PROPERTIES EXPORT_NAME openfeature)
-    set_target_properties(openfeature_cpp PROPERTIES EXPORT_NAME openfeature_cpp_sdk)
-    target_include_directories(split_openfeature PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-    target_include_directories(openfeature_cpp SYSTEM PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-    install(TARGETS split_openfeature
-        EXPORT split-commons-openfeature-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT openfeature
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT openfeature
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT openfeature)
-    install(TARGETS openfeature_cpp
-        EXPORT split-commons-openfeature-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk COMPONENT openfeature)
-    install(DIRECTORY ${openfeature_cpp_sdk_SOURCE_DIR}/openfeature/
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/openfeature COMPONENT openfeature
-        FILES_MATCHING PATTERN "*.h")
-    install(FILES include/split/openfeature.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split COMPONENT openfeature)
-    install(EXPORT split-commons-openfeature-targets
-        FILE split-commons-openfeature-targets.cmake
-        NAMESPACE split::
-        DESTINATION ${SPLIT_PACKAGE_ROOT}/split-commons
-        COMPONENT openfeature)
-    split_bundled_notice(openfeature-cpp-sdk 0.1.4 ${openfeature_cpp_sdk_SOURCE_DIR}/LICENSE)
-    split_system_notice(Abseil "${absl_VERSION}, installed copy, linked by split::openfeature")
 endif()
 
 # --- licence and third-party notices (with every distributed component) ---------------------------------

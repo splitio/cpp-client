@@ -11,9 +11,6 @@ src/core/regex.cpp split::core::UnsupportedConstruct
 src/core/semver.cpp split::core::Semver::Compare
 src/core/semver.cpp split::core::Semver::Parse
 src/core/unicode.cpp split::core::IsWhitespace
-src/openfeature/provider.cpp split::ParseDouble
-src/openfeature/provider.cpp split::Put
-src/openfeature/provider.cpp split::SplitProvider::attributes
 src/server_side/consumer.cpp split::runtime::Consumer::Run
 src/server_side/consumer.cpp split::runtime::ConsumerView::Load
 src/server_side/localhost_file.cpp split::core::ParseYamlDefinitions

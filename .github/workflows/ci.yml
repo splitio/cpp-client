@@ -33,21 +33,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      # openfeature: ON builds split_openfeature_tests against an installed Abseil (apt libabsl-dev,
-      # Homebrew abseil) and fails configuration if the provider would not be installable. Off on
-      # Ubuntu 22.04 (its Abseil 20210324 has not been tried with the provider) and on Windows
-      # (the provider is not supported there yet).
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-24.04, compiler: gcc, sanitizer: address, openfeature: "ON" }
-          - { name: linux-clang, os: ubuntu-24.04, compiler: clang, sanitizer: address, openfeature: "ON" }
-          - { name: linux-clang-tsan, os: ubuntu-24.04, compiler: clang, sanitizer: thread, openfeature: "ON" }
+          - { name: linux-gcc, os: ubuntu-24.04, compiler: gcc, sanitizer: address }
+          - { name: linux-clang, os: ubuntu-24.04, compiler: clang, sanitizer: address }
+          - { name: linux-clang-tsan, os: ubuntu-24.04, compiler: clang, sanitizer: thread }
           # No sanitizer: the fork tests and the wall-clock-stepping tests (SPLIT_TEST_WALL_CLOCK_STEP) are skipped or
           # compiled out under a sanitizer, so this row is the one that runs them.
-          - { name: linux-gcc-plain, os: ubuntu-24.04, compiler: gcc, sanitizer: "", openfeature: "OFF" }
-          - { name: linux-gcc11-cxx20, os: ubuntu-22.04, compiler: gcc, sanitizer: address, cxx_std: 20, openfeature: "OFF" }
-          - { name: macos-arm64, os: macos-15, compiler: clang, sanitizer: address, openfeature: "ON" }
-          - { name: windows-msvc, os: windows-2025, compiler: msvc, sanitizer: "", openfeature: "OFF" }
+          - { name: linux-gcc-plain, os: ubuntu-24.04, compiler: gcc, sanitizer: "" }
+          - { name: linux-gcc11-cxx20, os: ubuntu-22.04, compiler: gcc, sanitizer: address, cxx_std: 20 }
+          - { name: macos-arm64, os: macos-15, compiler: clang, sanitizer: address }
+          - { name: windows-msvc, os: windows-2025, compiler: msvc, sanitizer: "" }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # The conformance suite lives in the Rust SDK repository. SPLIT_CONFORMANCE_REPO (owner/name)
@@ -67,12 +63,6 @@ jobs:
       - name: Install libcurl and zlib
         if: ${{ runner.os == 'Linux' }}
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev ninja-build
-      - name: Install Abseil
-        if: ${{ matrix.openfeature == 'ON' && runner.os == 'Linux' }}
-        run: sudo apt-get install -y libabsl-dev
-      - name: Install Abseil
-        if: ${{ matrix.openfeature == 'ON' && runner.os == 'macOS' }}
-        run: brew install abseil
       # Windows has no system libcurl or zlib; the runner's preinstalled vcpkg provides them.
       - name: Install libcurl and zlib
         if: ${{ runner.os == 'Windows' }}
@@ -90,8 +80,6 @@ jobs:
           -DSPLIT_SANITIZER=${{ matrix.sanitizer }}
           -DSPLIT_CONFORMANCE_DIR=${{ github.workspace }}/rust-client/conformance
           -DSPLIT_REQUIRE_CONFORMANCE=ON
-          -DSPLIT_OPENFEATURE=${{ matrix.openfeature }}
-          -DSPLIT_REQUIRE_OPENFEATURE_INSTALL=${{ matrix.openfeature }}
           -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std || 17 }}
         env:
           CC: ${{ matrix.compiler == 'gcc' && 'gcc' || matrix.compiler == 'clang' && 'clang' || '' }}
@@ -104,16 +92,9 @@ jobs:
       - name: Require fatal undefined-behavior checks
         if: ${{ matrix.sanitizer == 'address' || matrix.sanitizer == 'undefined' }}
         run: ctest --test-dir build -R "^split_ubsan_failure$" --output-on-failure --no-tests=error
-      - name: Require offline source policy
-        run: ctest --test-dir build -R "^split_openfeature_source_policy$" --output-on-failure --no-tests=error
-      - name: Require the OpenFeature provider tests
-        if: ${{ matrix.openfeature == 'ON' }}
-        run: ctest --test-dir build -R "^split_openfeature_tests$" --output-on-failure --no-tests=error
-
   # Installs a Release build into a prefix outside the checkout and builds examples/offline against
-  # it with find_package(split-server-side CONFIG REQUIRED) alone (the split_package test, which also installs each product on its own). The openfeature
-  # rows install the provider against an installed Abseil and also build and run the OpenFeature
-  # sample through find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature).
+  # it with find_package(split-server-side CONFIG REQUIRED) alone (the split_package test, which also
+  # installs each product on its own).
   package:
     name: package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -121,26 +102,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-static, os: ubuntu-24.04, shared: "OFF", openfeature: "OFF" }
-          - { name: linux-shared, os: ubuntu-24.04, shared: "ON", openfeature: "OFF" }
-          - { name: linux-static-openfeature, os: ubuntu-24.04, shared: "OFF", openfeature: "ON" }
-          - { name: linux-shared-openfeature, os: ubuntu-24.04, shared: "ON", openfeature: "ON" }
-          - { name: macos-static, os: macos-15, shared: "OFF", openfeature: "OFF" }
-          - { name: macos-shared, os: macos-15, shared: "ON", openfeature: "OFF" }
-          - { name: macos-static-openfeature, os: macos-15, shared: "OFF", openfeature: "ON" }
-          - { name: macos-shared-openfeature, os: macos-15, shared: "ON", openfeature: "ON" }
-          - { name: windows-static, os: windows-2025, shared: "OFF", openfeature: "OFF" }
+          - { name: linux-static, os: ubuntu-24.04, shared: "OFF" }
+          - { name: linux-shared, os: ubuntu-24.04, shared: "ON" }
+          - { name: macos-static, os: macos-15, shared: "OFF" }
+          - { name: macos-shared, os: macos-15, shared: "ON" }
+          - { name: windows-static, os: windows-2025, shared: "OFF" }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - name: Install libcurl and zlib
         if: ${{ runner.os == 'Linux' }}
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev ninja-build
-      - name: Install Abseil
-        if: ${{ matrix.openfeature == 'ON' && runner.os == 'Linux' }}
-        run: sudo apt-get install -y libabsl-dev
-      - name: Install Abseil
-        if: ${{ matrix.openfeature == 'ON' && runner.os == 'macOS' }}
-        run: brew install abseil
       - name: Install libcurl and zlib
         if: ${{ runner.os == 'Windows' }}
         shell: bash
@@ -154,11 +125,9 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
-          -DSPLIT_OPENFEATURE=${{ matrix.openfeature }}
-          -DSPLIT_REQUIRE_OPENFEATURE_INSTALL=${{ matrix.openfeature }}
           -DSPLIT_PACKAGE_TEST_PREFIX=${{ runner.temp }}/split-prefix
       - name: Build
-        run: cmake --build build --target ${{ matrix.openfeature == 'ON' && 'split_commons split_server_side split_client_side split_openfeature' || 'split_commons split_server_side split_client_side' }}
+        run: cmake --build build --target split_commons split_server_side split_client_side
       - name: Build shared dependency isolation checks
         if: ${{ matrix.shared == 'ON' }}
         run: cmake --build build --target split_shared_isolation_preloaded split_shared_isolation_application
@@ -171,18 +140,16 @@ jobs:
         if: ${{ runner.os != 'Windows' }}
         shell: bash
         run: |
-          extra=""
-          if [ "${{ matrix.openfeature }}" = "ON" ]; then extra="--with-openfeature"; fi
-          tools/package-release.sh commons build "${{ runner.temp }}/dist" $extra
+          tools/package-release.sh commons build "${{ runner.temp }}/dist"
           tools/package-release.sh server_side build "${{ runner.temp }}/dist"
           tools/package-release.sh client_side build "${{ runner.temp }}/dist"
           ls -l "${{ runner.temp }}/dist"
       - name: Check release archive acceptance
-        if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' && matrix.openfeature == 'OFF' }}
+        if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' }}
         shell: bash
         run: tools/check-package-acceptance.sh archive
       - name: Check the standalone commons release
-        if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' && matrix.openfeature == 'OFF' }}
+        if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' }}
         shell: bash
         run: tools/check-commons-release.sh "${{ runner.temp }}/commons-release"
 

@@ -1,8 +1,8 @@
 # Installs the built SDK and consumes it with find_package alone, three ways: everything at once, each
 # product with a separate commons install (matching the separate release archives), and separate prefixes.
 # The other product must be absent. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
-# and optionally -DCONFIG, -DGENERATOR, -DOPENFEATURE=ON, -DPRODUCTS=server_side,client_side and
-# -DEXTRA_PREFIX_PATH (where the consumer finds dependencies such as Abseil).
+# and optionally -DCONFIG, -DGENERATOR, -DPRODUCTS=server_side,client_side and
+# -DEXTRA_PREFIX_PATH (where the consumer finds additional dependencies).
 
 foreach(var BUILD_DIR PREFIX SAMPLE_DIR WORK_DIR)
     if(NOT ${var})
@@ -16,10 +16,6 @@ if(NOT PRODUCTS)
     set(PRODUCTS "server_side,client_side")
 endif()
 string(REPLACE "," ";" PRODUCTS "${PRODUCTS}")
-if(NOT OPENFEATURE)
-    set(OPENFEATURE OFF)
-endif()
-
 function(split_run)
     execute_process(COMMAND ${ARGN} RESULT_VARIABLE result)
     if(NOT result EQUAL 0)
@@ -77,8 +73,7 @@ function(split_consume prefix work product)
     endif()
     set(ENV{CMAKE_PREFIX_PATH} "${prefix_path}")
     split_run(${CMAKE_COMMAND} -S ${sample_${product}} -B ${work} ${generator_args}
-        -DCMAKE_BUILD_TYPE=${CONFIG}
-        -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
+        -DCMAKE_BUILD_TYPE=${CONFIG})
     split_run(${CMAKE_COMMAND} --build ${work} --config ${CONFIG})
     # The networked device sample is only compiled: it needs an approved client-side credential and writes
     # impressions. The offline server sample runs.
@@ -111,12 +106,6 @@ if(PROJECT_LICENSE)
         message(FATAL_ERROR "package-test: the installed project licence differs from LICENSE")
     endif()
 endif()
-if(OPENFEATURE)
-    split_expect(${all_prefix} include/split/openfeature.hpp)
-    split_expect(${all_prefix} include/openfeature/provider.h)
-elseif(EXISTS ${all_prefix}/include/split/openfeature.hpp)
-    message(FATAL_ERROR "package-test: openfeature.hpp is installed without the provider")
-endif()
 # A non-empty licence directory for every bundled dependency (NOTICES, comma-separated) listed in THIRD-PARTY.txt.
 if(NOTICE_DIR)
     split_expect(${all_prefix} ${NOTICE_DIR}/THIRD-PARTY.txt)
@@ -142,15 +131,12 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${all_prefix} ${ROOT_WORK}/all-${product} ${product})
 endforeach()
 
-# 2. Commons and one product (and the provider), matching the separate commons and product release archives.
-# The other product must be absent, and the product's sample builds against the two components.
+# 2. Commons and one product, matching the separate commons and product release archives. The other
+# product must be absent, and the product's sample builds against the two components.
 set(components_extra "")
-if(OPENFEATURE)
-    list(APPEND components_extra openfeature)
-endif()
 foreach(product IN LISTS PRODUCTS)
     set(prefix "${ROOT_PREFIX}/only-${product}")
-    split_install(${prefix} commons ${product} ${components_extra})
+    split_install(${prefix} commons ${product})
     split_expect(${prefix} include/split/${product}.hpp)
     foreach(other IN LISTS PRODUCTS)
         if(NOT other STREQUAL product)

@@ -181,6 +181,10 @@ jobs:
         if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' && matrix.openfeature == 'OFF' }}
         shell: bash
         run: tools/check-package-acceptance.sh archive
+      - name: Check the standalone commons release
+        if: ${{ runner.os == 'Linux' && matrix.shared == 'OFF' && matrix.openfeature == 'OFF' }}
+        shell: bash
+        run: tools/check-commons-release.sh "${{ runner.temp }}/commons-release"
 
   # The Redis consumer round trips against throwaway local fixtures: a single node, a sentinel, a
   # cluster, and TLS single/cluster/sentinel servers with certificates from a CA generated for this

@@ -23,6 +23,7 @@ else()
     set(_split_tests_default ON)
 endif()
 option(SPLIT_BUILD_TESTS "Build the unit tests and the conformance runner and register them with CTest" ${_split_tests_default})
+option(SPLIT_TEST_JUNIT_CASES "Have ctest's split_tests also write one JUnit <testcase> per test case to <build>/junit-cases.xml" OFF)
 option(SPLIT_CONFIGS "Build the Harness Configs and AI config client (include/split/configs.hpp; beta wire protocol)" ON)
 option(SPLIT_DEVICE_PROFILE "Lean build for devices: turns the Redis consumer (hiredis, OpenSSL) off" OFF)
 if(SPLIT_DEVICE_PROFILE)
@@ -66,8 +67,16 @@ endfunction()
 include(cmake/dependencies.cmake)
 
 add_library(split_sdk
-    src/version.cpp)
+    src/version.cpp
+    src/core/int128.cpp
+    src/core/pycompat.cpp
+    src/core/unicode.cpp
+    src/core/unicode_tables.cpp)
 add_library(split::sdk ALIAS split_sdk)
+# The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
+# "cpp_mt-<version>" from it (see include/split/version.hpp).
+set_source_files_properties(src/version.cpp PROPERTIES
+    COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
 set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
 
 target_include_directories(split_sdk
@@ -94,8 +103,15 @@ endif()
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
-    tests/version_test.cpp)
+    tests/main.cpp
+    tests/junit.cpp
+    tests/junit_test.cpp
+    tests/version_test.cpp
+    tests/core_pycompat_test.cpp)
 target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
+# version_test reads the project VERSION back out of this file to check the compiled-in one against it.
+set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS
+    "SPLIT_TEST_CMAKE_LISTS=\"${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt\";SPLIT_TEST_PROJECT_VERSION=\"${PROJECT_VERSION}\"")
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)
     target_link_libraries(split_tests PRIVATE ws2_32)
@@ -121,6 +137,11 @@ if(APPLE AND SPLIT_SANITIZER STREQUAL "address")
     set_target_properties(split_asan_dyld_shim PROPERTIES OUTPUT_NAME asan-dyld-shim)
     set_tests_properties(${SPLIT_TESTS} PROPERTIES ENVIRONMENT
         "ASAN_OPTIONS=detect_leaks=0;DYLD_INSERT_LIBRARIES=$<TARGET_FILE:split_asan_dyld_shim>")
+endif()
+# `split_tests` is one ctest entry holding every case. Its own runner can write a JUnit file with one entry per
+# case (`split_tests --junit=<path>`); this option does so under ctest, next to ctest's own --output-junit file.
+if(SPLIT_TEST_JUNIT_CASES)
+    set_property(TEST split_tests APPEND PROPERTY ENVIRONMENT "SPLIT_TEST_JUNIT=${CMAKE_CURRENT_BINARY_DIR}/junit-cases.xml")
 endif()
 endif()  # SPLIT_BUILD_TESTS
 

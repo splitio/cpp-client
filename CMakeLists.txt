@@ -176,6 +176,7 @@ add_executable(split_tests
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
     tests/mock_server.cpp
+    tests/runtime_consumer_test.cpp
     tests/runtime_delivery_test.cpp
     tests/runtime_http_test.cpp
     tests/client_side_api_test.cpp
@@ -205,6 +206,9 @@ set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITION
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)
     target_link_libraries(split_tests PRIVATE ws2_32)
+endif()
+if(SPLIT_HIREDIS_TARGET)
+    target_sources(split_tests PRIVATE tests/runtime_redis_test.cpp)
 endif()
 target_include_directories(split_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(split_tests PRIVATE split_sdk)

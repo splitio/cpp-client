@@ -13,9 +13,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(SPLIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 set(SPLIT_SANITIZER "" CACHE STRING "Sanitizer for the build: address, undefined, thread, or empty")
-set(SPLIT_CONFORMANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rust-client/conformance"
-    CACHE PATH "The shared conformance suite (cases/ and vectors/)")
 option(SPLIT_REQUIRE_CONFORMANCE "Fail configuration when the conformance suite is missing" OFF)
+# SPLIT_CONFORMANCE_DIR, the location of the shared conformance suite, is declared and searched for in
+# cmake/conformance.cmake.
 # Tests run on the build host, so a cross build skips them unless asked.
 if(CMAKE_CROSSCOMPILING)
     set(_split_tests_default OFF)
@@ -147,12 +147,20 @@ target_include_directories(split_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src $
 target_link_libraries(split_tests PRIVATE split_sdk)
 split_configure_target(split_tests)
 
+add_executable(split_conformance conformance/runner.cpp conformance/evaluation.cpp conformance/impressions.cpp conformance/validation.cpp conformance/localhost.cpp conformance/sse.cpp)
+target_include_directories(split_conformance PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(split_conformance PRIVATE split_sdk)
+split_configure_target(split_conformance)
 endif()  # SPLIT_BUILD_TESTS
 
 if(SPLIT_BUILD_TESTS)
 enable_testing()
 add_test(NAME split_tests COMMAND split_tests)
 set(SPLIT_TESTS split_tests)
+if(IS_DIRECTORY "${SPLIT_CONFORMANCE_DIR}/cases")
+    add_test(NAME split_conformance COMMAND split_conformance "${SPLIT_CONFORMANCE_DIR}")
+    list(APPEND SPLIT_TESTS split_conformance)
+endif()
 # Apple's ASan rejects detect_leaks and aborts before main. Linux keeps the
 # default, so the Linux CI run is the leak check.
 if(APPLE AND SPLIT_SANITIZER STREQUAL "address")

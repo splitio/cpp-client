@@ -64,8 +64,8 @@ inline constexpr std::array<std::int64_t, kLatencyBuckets> kBuckets = {
 inline constexpr std::size_t kMaxStreamingEvents = 20;
 inline constexpr std::size_t kMaxTags = 10;
 
-// `get_latency_bucket_index`: first bucket whose bound is at least `latency_ms`.
-std::size_t LatencyBucket(std::int64_t latency_ms);
+// `get_latency_bucket_index`: first bucket whose bound is at least `latency_us`.
+std::size_t LatencyBucket(std::int64_t latency_us);
 
 // Backend resource of an HTTP call (`HTTPExceptionsAndLatencies`).
 enum class HttpResource { kSplit, kSegment, kImpression, kImpressionCount, kEvent, kTelemetry, kToken };

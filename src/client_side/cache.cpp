@@ -1,11 +1,20 @@
 #include "client_side/cache.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <system_error>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace split::runtime {
 
@@ -61,6 +70,44 @@ NameSet JsonToNames(const core::Json& value) {
 
 core::Json OptionalNumber(const std::optional<std::int64_t>& value) {
     return value ? core::Json(*value) : core::Json(nullptr);
+}
+
+void WriteNewFile(const fs::path& path, const std::string& contents) {
+#ifndef _WIN32
+    int fd;
+    do {
+        fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) throw std::runtime_error("cannot open " + path.string() + ": " + std::strerror(errno));
+    try {
+        std::size_t offset = 0;
+        while (offset < contents.size()) {
+            const auto written = ::write(fd, contents.data() + offset, contents.size() - offset);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) throw std::runtime_error("cannot write " + path.string() + ": " + std::strerror(errno));
+            offset += static_cast<std::size_t>(written);
+        }
+        if (::close(fd) != 0) {
+            fd = -1;
+            throw std::runtime_error("cannot close " + path.string() + ": " + std::strerror(errno));
+        }
+        fd = -1;
+    } catch (...) {
+        if (fd >= 0) ::close(fd);
+        throw;
+    }
+#else
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        if (!out) throw std::runtime_error("cannot open " + path.string());
+        out << contents;
+        out.flush();
+        if (!out) throw std::runtime_error("cannot write " + path.string());
+    }
+    std::error_code ec;
+    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+    if (ec) throw std::runtime_error("cannot restrict permissions on " + path.string() + ": " + ec.message());
+#endif
 }
 
 std::optional<std::int64_t> NumberOrNone(const core::Json& value) {
@@ -233,15 +280,15 @@ bool DeviceCache::WriteLocked(std::int64_t now_ms) {
         fs::path target(path_);
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
-        const fs::path tmp = target.string() + ".tmp";
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out) throw std::runtime_error("cannot open " + tmp.string());
-            out << doc.dump();
-            out.flush();
-            if (!out) throw std::runtime_error("cannot write " + tmp.string());
+        static std::atomic<std::uint64_t> sequence{0};
+        const fs::path tmp =
+            target.string() + ".tmp." + std::to_string(std::random_device{}()) + "." + std::to_string(sequence++);
+        try {
+            WriteNewFile(tmp, doc.dump());
+        } catch (...) {
+            fs::remove(tmp, ec);
+            throw;
         }
-        fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
         fs::rename(tmp, target, ec);
         if (ec) {
             // Platforms where rename cannot replace an existing file.

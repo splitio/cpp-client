@@ -6,7 +6,7 @@ The native client, factory and manager support server evaluation, impression and
 
 **Choose the mode explicitly.** The default uses a server-side SDK key on trusted servers. Creating a `split::client_side::SplitFactory` with a key selects local evaluation for that identity (and any others you ask the factory for) and requires a **client-side SDK key**. Never embed a server-side key on a device. The SDK cannot determine credential scope from the key string; choosing the correct credential is the application's responsibility.
 
-Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers and the conformance suite; it has **not** been verified against the live service or on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
+Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
 
 **Two entry points, one engine.** Like the Dart SDK, each flavor has its own namespace and header, and both call their factory `SplitFactory`:
 

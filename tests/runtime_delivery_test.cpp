@@ -336,6 +336,34 @@ SPLIT_TEST(delivery_full_queue_with_a_failing_backend_does_not_post_once_per_rec
     Stop(*rt);
 }
 
+SPLIT_TEST(delivery_consent_discard_clears_scheduled_retries_before_fresh_data) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100);
+    h.Fail("/api/events/bulk", 503, 100);
+    RuntimeConfig config = h.config();
+    auto telemetry = std::make_shared<TelemetryStorage>();
+    auto recorder = std::make_shared<Recorder>(config, telemetry);
+    const HttpClient http(config);
+    DataSync data(recorder, Senders(http, *telemetry, config, SdkMetadata::FromConfig(config)),
+                  std::make_shared<InMemoryStorage>(), config, Clock::now());
+    recorder->RecordTreatment(kTreatment, 1, {MakeImpression("old")});
+    CHECK(recorder->RecordEvent(MakeEvent("old"), 1));
+    CHECK(!data.SyncImpressions(true));
+    CHECK(!data.SyncEvents(true));
+    recorder->set_consent(Consent::kDeclined);
+    recorder->set_consent(Consent::kGranted);
+    CHECK(data.SyncImpressions(true) == std::optional<std::size_t>(0));
+    CHECK(data.SyncEvents(true) == std::optional<std::size_t>(0));
+
+    recorder->RecordTreatment(kTreatment, 1, {MakeImpression("fresh")});
+    CHECK(recorder->RecordEvent(MakeEvent("fresh"), 1));
+    CHECK(!data.SyncImpressions(true));
+    CHECK(!data.SyncEvents(true));
+    CHECK(recorder->Pending() == std::make_pair(std::size_t{1}, std::size_t{1}));
+    CHECK_EQ(telemetry->counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+}
+
 // A failed bulk is retried once on the next scheduled run and then dropped, with a warning.
 SPLIT_TEST(delivery_a_bulk_failing_on_its_scheduled_retry_is_dropped) {
     Harness h;

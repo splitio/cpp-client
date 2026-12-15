@@ -6,7 +6,7 @@
   "license": "Apache-2.0",
   "supports": "!uwp",
   "dependencies": [
-    "split-commons",
+    { "name": "split-commons", "version>=": "0.1.0" },
     { "name": "vcpkg-cmake", "host": true },
     { "name": "vcpkg-cmake-config", "host": true }
   ]

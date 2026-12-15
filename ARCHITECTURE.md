@@ -162,8 +162,9 @@ used by the Elixir, PHP and Rust thin clients is a different mechanism and is no
 - The headers in `include/split` are the API. Everything under `src/` is internal and may change.
 - Evaluation and tracking never throw. Constructors throw `SdkError` for an invalid key or configuration; `TryCreate` on each factory returns the same error as a value.
 - Every public method is safe to call from any thread.
-- Changing a public signature, a default, or the meaning of a config field needs an explicit review. The
-  CMake package is versioned `SameMajorVersion`.
+- Changing a public signature, a default, or the meaning of a config field needs an explicit review. Each product's
+  CMake package records its built-against commons version as the minimum and uses `SameMinorVersion` before commons
+  `1.0.0`, then `SameMajorVersion` from `1.0.0` onward (`versions/README.md`).
 
 ## Tests
 

@@ -7,9 +7,25 @@ all three libraries have the initial development version `0.1.0`.
 ## What is released
 
 Three libraries, each versioned on its own in `versions/` (see `versions/README.md`): `split_commons`,
-`split_server_side` and `split_client_side`. A product release is the archive that `tools/package-release.sh` makes:
-the commons plus that product, named after the product's version and recording the commons version it carries. The
-service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>` (server side).
+`split_server_side` and `split_client_side`. `tools/package-release.sh` creates one archive per component, named
+after that component's version. Product archives do not include commons; their manifests record the separately
+installed commons version they require. The service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>`
+(server side).
+
+### Commons-only releases
+
+Commons has a release process independent of both product versions. Edit `versions/commons`,
+`changelogs/commons.md`, and `packaging/vcpkg/ports/split-commons/vcpkg.json`; the manifest's `version` must match
+`versions/commons`. Then run `tools/check-commons-release.sh OUT_DIR`. The check validates that metadata, configures
+a build with both products off, creates the archive and checksum, verifies that no product files are present, and
+builds and runs a consumer against only the extracted commons prefix. A tag passed as the optional second argument
+must be `split-commons-v<version>`, matching `versions/commons`.
+
+Tag the verified release commit `split-commons-v<version>` and push that tag. The `Commons release checks` workflow
+checks the tag, changelog, and vcpkg manifest versions and repeats the standalone archive check without building
+either product. It deliberately passes `LIBRARIES=commons` to the shared packaging-version validator; the normal
+`split_packaging_versions` test still checks all three ports. The tag workflow does not upload artifacts, create a
+GitHub or Harness release, or publish to a package registry.
 
 ## Versioning and compatibility
 
@@ -44,15 +60,18 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 
 1. Create a release branch from the commit that passed the `nightly` profile of `cpp_client_ci` (arm64 and macOS
    inputs on). That run, not a local one, is the evidence.
-2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Update its vcpkg manifest
-   to match; `split_packaging_versions` checks this. Compiled-in and installed package versions come from `versions/`.
+2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Keep the matching
+   `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync; `split_packaging_versions` checks all three ports.
+   Compiled-in and installed package versions come from `versions/`.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
-4. For each product, build and run `tools/package-release.sh PRODUCT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its
-   `.sha256`.
-5. Install the archive on a clean machine and build `examples/device` (client side) or `examples/offline` (server
-   side) against it.
-6. Tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
+4. For each component being released, including `commons` when it changed, build and run
+   `tools/package-release.sh COMPONENT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its `.sha256`. Product archives
+   require the matching separately packaged commons.
+5. Install the commons archive, then install each required product archive on top, and build `examples/device`
+   (client side) or `examples/offline` (server side) against the resulting prefix.
+6. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
+   tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
    changes, behaviour changes and known gaps from `docs/risk-strategy.md`.
 
 ## Rollback and support: decisions the owner has to make

@@ -9,7 +9,8 @@
 # tools/soak/analyze.py. Linux only (needs /proc). Exits non-zero when the soak or a limit fails.
 #
 # Limits are environment variables, read by analyze.py:
-#   WARMUP_SECONDS          samples before this are ignored for trends (default: 10% of the run, at least 600)
+#   WARMUP_SECONDS          samples before this are ignored for trends (default: 10% of the run, at least 600,
+#                           capped at half the run)
 #   RSS_SLOPE_MB_PER_HOUR   fail above this memory growth; 0 reports it without failing (default 0)
 #   THREADS_GROWTH          fail when threads grow by more than this after warm-up (default 8)
 #   FDS_GROWTH              fail when open files grow by more than this after warm-up (default 8)
@@ -40,6 +41,13 @@ echo "soak: pid $pid, ${duration}s, $live_keys keys, $churn, samples every ${sam
 # run.sh builds first and then execs the soak, so the pid is the soak only once /proc/PID/exe says so.
 while kill -0 "$pid" 2>/dev/null; do
     case $(readlink "/proc/$pid/exe" 2>/dev/null || true) in *live_check) break ;; esac
+    now=$(date +%s)
+    if [ "$wall_limit" -gt 0 ] && [ $((now - script_start)) -ge "$wall_limit" ]; then
+        echo "soak: wall limit of ${wall_limit}s reached during build, stopping live_check and analyzing what was sampled"
+        truncated=1
+        kill -TERM "$pid" 2>/dev/null || true
+        break
+    fi
     sleep 2
 done
 start=$(date +%s)

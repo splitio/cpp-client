@@ -47,7 +47,7 @@ SPLIT_TEST(telemetry_usage_stats_pop_and_keep_counters) {
     Json s = t.PopUsageStats({4, 2, 10});
     CHECK(s["spC"] == 4);
     CHECK(s["iQ"] == 3);
-    CHECK(s["mL"]["tr"][2] == 1);
+    CHECK(s["mL"]["tr"][19] == 1);  // 2,000 ms = 2,000,000 us
     CHECK(s["mE"]["ts"] == 1);
     CHECK(s["hE"]["sp"] == Json::parse(R"({"500":2})"));
     CHECK(s["hE"]["se"] == Json::object());
@@ -63,7 +63,7 @@ SPLIT_TEST(telemetry_usage_stats_pop_and_keep_counters) {
     s = t.PopUsageStats({});
     CHECK(s["iQ"] == 3);         // counters are cumulative
     CHECK(s["lS"]["se"] == 77);  // last synchronization is kept
-    CHECK(s["mL"]["tr"][2] == 0);
+    CHECK(s["mL"]["tr"][19] == 0);
     CHECK(s["hE"]["sp"] == Json::object());
     CHECK(s["aR"] == 0);
     CHECK(s["sE"] == Json::array());
@@ -113,5 +113,5 @@ SPLIT_TEST(telemetry_observer_records_latency_success_and_errors) {
     const Json s = t.PopUsageStats({});
     CHECK(s["lS"]["ev"] == 1234);
     CHECK(s["hE"]["ev"] == Json::parse(R"({"503":1})"));
-    CHECK(s["hL"]["ev"][0] == 2);
+    CHECK(s["hL"]["ev"][4] == 2);  // two 5 ms calls = 5,000 us
 }

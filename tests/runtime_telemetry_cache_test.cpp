@@ -30,8 +30,8 @@ SPLIT_TEST(telemetry_millisecond_latencies_use_microsecond_bucket_bounds) {
 }
 
 SPLIT_TEST(device_cache_concurrent_writers_use_unique_private_temp_files) {
-    const auto directory = std::filesystem::temp_directory_path() /
-                           ("split-cache-test-" + std::to_string(std::random_device{}()));
+    const auto directory =
+        std::filesystem::temp_directory_path() / ("split-cache-test-" + std::to_string(std::random_device{}()));
     std::filesystem::create_directories(directory);
     CacheConfig config;
     config.directory = directory.string();
@@ -61,7 +61,7 @@ SPLIT_TEST(device_cache_concurrent_writers_use_unique_private_temp_files) {
         CHECK(entry.path().filename().string().find(".tmp.") == std::string::npos);
     }
 #ifndef _WIN32
-    struct stat info {};
+    struct stat info{};
     CHECK_EQ(::stat(reader.path().c_str(), &info), 0);
     CHECK_EQ(static_cast<unsigned int>(info.st_mode & 0777), 0600u);
 #endif

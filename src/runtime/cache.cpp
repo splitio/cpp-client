@@ -281,8 +281,8 @@ bool DeviceCache::WriteLocked(std::int64_t now_ms) {
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
         static std::atomic<std::uint64_t> sequence{0};
-        const fs::path tmp = target.string() + ".tmp." + std::to_string(std::random_device{}()) + "." +
-                             std::to_string(sequence++);
+        const fs::path tmp =
+            target.string() + ".tmp." + std::to_string(std::random_device{}()) + "." + std::to_string(sequence++);
         try {
             WriteNewFile(tmp, doc.dump());
         } catch (...) {

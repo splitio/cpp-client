@@ -1,75 +1,128 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.24)
 
 project(split-cpp-sdk
     VERSION 0.0.0
     DESCRIPTION "Harness FME C++ SDK"
     LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+if(NOT DEFINED CMAKE_CXX_STANDARD)
+    set(CMAKE_CXX_STANDARD 17)
+endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(SPLIT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
-option(SPLIT_SANITIZER "Sanitizer for the test build: address, undefined, thread, or empty" "")
-
-add_library(split_sdk
-    src/version.cpp)
-add_library(split::sdk ALIAS split_sdk)
-
-target_include_directories(split_sdk
-    PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>)
-
-target_compile_features(split_sdk PUBLIC cxx_std_17)
-
-if(MSVC)
-    target_compile_options(split_sdk PRIVATE /W4)
-    if(SPLIT_WARNINGS_AS_ERRORS)
-        target_compile_options(split_sdk PRIVATE /WX)
-    endif()
+set(SPLIT_SANITIZER "" CACHE STRING "Sanitizer for the build: address, undefined, thread, or empty")
+set(SPLIT_CONFORMANCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rust-client/conformance"
+    CACHE PATH "The shared conformance suite (cases/ and vectors/)")
+option(SPLIT_REQUIRE_CONFORMANCE "Fail configuration when the conformance suite is missing" OFF)
+# Tests run on the build host, so a cross build skips them unless asked.
+if(CMAKE_CROSSCOMPILING)
+    set(_split_tests_default OFF)
 else()
-    target_compile_options(split_sdk PRIVATE -Wall -Wextra -Wpedantic)
-    if(SPLIT_WARNINGS_AS_ERRORS)
-        target_compile_options(split_sdk PRIVATE -Werror)
-    endif()
+    set(_split_tests_default ON)
+endif()
+option(SPLIT_BUILD_TESTS "Build the unit tests and the conformance runner and register them with CTest" ${_split_tests_default})
+option(SPLIT_CONFIGS "Build the Harness Configs and AI config client (include/split/configs.hpp; beta wire protocol)" ON)
+option(SPLIT_DEVICE_PROFILE "Lean build for devices: turns the Redis consumer (hiredis, OpenSSL) off" OFF)
+if(SPLIT_DEVICE_PROFILE)
+    set(SPLIT_REDIS OFF CACHE BOOL "Build the Redis consumer mode (hiredis)" FORCE)
 endif()
 
-add_executable(split_tests tests/version_test.cpp)
-target_link_libraries(split_tests PRIVATE split_sdk)
-if(NOT MSVC)
-    target_compile_options(split_tests PRIVATE -Wall -Wextra -Wpedantic)
-    if(SPLIT_WARNINGS_AS_ERRORS)
-        target_compile_options(split_tests PRIVATE -Werror)
-    endif()
-endif()
-
+set(SPLIT_SANITIZER_FLAGS "")
 if(SPLIT_SANITIZER)
     if(MSVC)
         message(FATAL_ERROR "SPLIT_SANITIZER is not supported with MSVC")
     endif()
     if(SPLIT_SANITIZER STREQUAL "address")
-        set(SPLIT_SANITIZER_FLAGS "-fsanitize=address,undefined" "-fno-omit-frame-pointer")
+        set(SPLIT_SANITIZER_FLAGS "-fsanitize=address,undefined" "-fno-sanitize-recover=undefined" "-fno-omit-frame-pointer")
     elseif(SPLIT_SANITIZER STREQUAL "undefined")
-        set(SPLIT_SANITIZER_FLAGS "-fsanitize=undefined" "-fno-omit-frame-pointer")
+        set(SPLIT_SANITIZER_FLAGS "-fsanitize=undefined" "-fno-sanitize-recover=undefined" "-fno-omit-frame-pointer")
     elseif(SPLIT_SANITIZER STREQUAL "thread")
         set(SPLIT_SANITIZER_FLAGS "-fsanitize=thread" "-fno-omit-frame-pointer")
     else()
         message(FATAL_ERROR "Unknown SPLIT_SANITIZER '${SPLIT_SANITIZER}'. Use address, undefined, or thread.")
     endif()
-    target_compile_options(split_sdk PRIVATE ${SPLIT_SANITIZER_FLAGS})
-    target_link_options(split_sdk PUBLIC ${SPLIT_SANITIZER_FLAGS})
-    target_compile_options(split_tests PRIVATE ${SPLIT_SANITIZER_FLAGS})
-    target_link_options(split_tests PRIVATE ${SPLIT_SANITIZER_FLAGS})
 endif()
 
+function(split_configure_target target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /utf-8)
+        if(SPLIT_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(SPLIT_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+    if(SPLIT_SANITIZER_FLAGS)
+        target_compile_options(${target} PRIVATE ${SPLIT_SANITIZER_FLAGS})
+        target_link_options(${target} PRIVATE ${SPLIT_SANITIZER_FLAGS})
+    endif()
+endfunction()
+
+include(cmake/dependencies.cmake)
+
+add_library(split_sdk
+    src/version.cpp)
+add_library(split::sdk ALIAS split_sdk)
+set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
+
+target_include_directories(split_sdk
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# The internal headers include nlohmann/json, so in-tree targets that include them (tests, the
+# conformance runner) need it too. Installed consumers only see include/split, which does not.
+target_link_libraries(split_sdk
+    PUBLIC $<BUILD_INTERFACE:${SPLIT_JSON_TARGET}>
+    PRIVATE ${SPLIT_PCRE2_TARGET} CURL::libcurl ZLIB::ZLIB Threads::Threads)
+if(WIN32)
+    target_link_libraries(split_sdk PRIVATE ws2_32)
+endif()
+
+target_compile_features(split_sdk PUBLIC cxx_std_17)
+split_configure_target(split_sdk)
+if(SPLIT_SANITIZER_FLAGS)
+    target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
+endif()
+
+if(SPLIT_BUILD_TESTS)
+add_executable(split_tests
+    tests/version_test.cpp)
+target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
+# The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
+if(WIN32)
+    target_link_libraries(split_tests PRIVATE ws2_32)
+endif()
+target_include_directories(split_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(split_tests PRIVATE split_sdk)
+split_configure_target(split_tests)
+
+endif()  # SPLIT_BUILD_TESTS
+
+if(SPLIT_BUILD_TESTS)
 enable_testing()
 add_test(NAME split_tests COMMAND split_tests)
+set(SPLIT_TESTS split_tests)
 # Apple's ASan rejects detect_leaks and aborts before main. Linux keeps the
 # default, so the Linux CI run is the leak check.
 if(APPLE AND SPLIT_SANITIZER STREQUAL "address")
-    set_tests_properties(split_tests PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+    # macOS 26.4 deadlocks every ASan binary at startup (llvm/llvm-project#182943):
+    # dyld_shared_cache_iterate_text allocates before ASan's allocator is ready.
+    # The shim redirects that call. Remove it once the toolchain ships the fix.
+    add_library(split_asan_dyld_shim SHARED cmake/asan-dyld-shim.c)
+    target_link_libraries(split_asan_dyld_shim PRIVATE dl)
+    set_target_properties(split_asan_dyld_shim PROPERTIES OUTPUT_NAME asan-dyld-shim)
+    set_tests_properties(${SPLIT_TESTS} PROPERTIES ENVIRONMENT
+        "ASAN_OPTIONS=detect_leaks=0;DYLD_INSERT_LIBRARIES=$<TARGET_FILE:split_asan_dyld_shim>")
 endif()
+endif()  # SPLIT_BUILD_TESTS
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

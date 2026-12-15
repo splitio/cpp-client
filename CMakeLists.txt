@@ -93,6 +93,7 @@ add_library(split_sdk
     src/runtime/delivery.cpp
     src/runtime/flavor.cpp
     src/runtime/http.cpp
+    src/runtime/key_registry.cpp
     src/runtime/net.cpp
     src/runtime/recorder.cpp
     src/runtime/segment_feed.cpp
@@ -146,6 +147,13 @@ add_executable(split_tests
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
+    tests/mock_server.cpp
+    tests/runtime_http_test.cpp
+    tests/runtime_flavor_test.cpp
+    tests/runtime_recorder_test.cpp
+    tests/runtime_storage_test.cpp
+    tests/runtime_sync_test.cpp
+    tests/runtime_telemetry_test.cpp
     tests/runtime_telemetry_cache_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").

@@ -1,0 +1,323 @@
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+#include "check.hpp"
+#include "mock_server.hpp"
+#include "runtime/api.hpp"
+#include "runtime/flavor.hpp"
+#include "runtime/http.hpp"
+
+using namespace split::runtime;
+using split_test::MockServer;
+
+namespace {
+
+const char* kKey = "sdk-key-for-tests-1234";
+
+RuntimeConfig MakeConfig() {
+    RuntimeConfig c(kKey);
+    c.machine_ip = "10.1.2.3";
+    c.machine_name = "test-host";
+    return c;
+}
+
+}  // namespace
+
+SPLIT_TEST(http_mask_key_keeps_last_four) {
+    CHECK_EQ(MaskKey("abcdefgh1234"), std::string("****1234"));
+    CHECK_EQ(MaskKey("abc"), std::string("****"));
+}
+
+SPLIT_TEST(http_url_keeps_query_order_and_encodes) {
+    const Query q{{"s", "1.3"}, {"since", "-1"}, {"rbSince", "-1"}, {"sets", "a,b"}};
+    CHECK_EQ(BuildUrl("https://sdk.split.io/api/", "splitChanges", q),
+             std::string("https://sdk.split.io/api/splitChanges?s=1.3&since=-1&rbSince=-1&sets=a%2Cb"));
+    CHECK_EQ(BuildUrl("http://localhost:1/api", "segmentChanges/a b", {}),
+             std::string("http://localhost:1/api/segmentChanges/a%20b"));
+    bool threw = false;
+    try {
+        BuildUrl("ftp://x", "p", {});
+    } catch (const HttpError& e) {
+        threw = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(threw);
+}
+
+SPLIT_TEST(http_scrub_hides_key_and_query) {
+    CHECK_EQ(ScrubQuery("error for url (http://h/event-stream?accessToken=abc)"),
+             std::string("error for url (http://h/event-stream?<redacted>)"));
+    CHECK(ScrubKey(std::string("with ") + kKey, kKey).find(kKey) == std::string::npos);
+}
+
+SPLIT_TEST(http_device_path_keeps_special_and_dot_keys_in_one_component) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
+    const HttpClient http(MakeConfig());
+    const std::vector<std::pair<std::string, std::string>> targets{
+        {"a/b %?#", "a%2Fb%20%25%3F%23"}, {".", "%2E"}, {"..", "%2E%2E"}, {"caf\xC3\xA9", "caf%C3%A9"}};
+    for (const auto& target : targets) {
+        CHECK_EQ(http.GetPath(server.Url() + "/api", {"memberships", target.first}, {}, {}).status, 200L);
+    }
+    const auto requests = server.requests();
+    CHECK_EQ(requests.size(), targets.size());
+    for (std::size_t i = 0; i < requests.size() && i < targets.size(); ++i) {
+        CHECK_EQ(requests[i].raw_path, "/api/memberships/" + targets[i].second);
+        CHECK_EQ(requests[i].path, "/api/memberships/" + targets[i].first);
+    }
+}
+
+SPLIT_TEST(http_metadata_skips_machine_when_ip_unknown) {
+    RuntimeConfig c(kKey);
+    c.ip_addresses_enabled = false;
+    const auto meta = SdkMetadata::FromConfig(c);
+    CHECK_EQ(meta.machine_name, std::string("NA"));
+    CHECK_EQ(meta.headers().size(), static_cast<std::size_t>(1));
+    c.ip_addresses_enabled = true;
+    c.machine_ip = "10.0.0.8";
+    CHECK_EQ(SdkMetadata::FromConfig(c).machine_name, std::string("ip-10-0-0-8"));
+    c.machine_name = "host";
+    CHECK_EQ(SdkMetadata::FromConfig(c).machine_name, std::string("host"));
+    c.machine_name.reset();
+    c.machine_ip = "unknown";
+    CHECK_EQ(SdkMetadata::FromConfig(c).machine_name, std::string("unknown"));
+    CHECK_EQ(SdkMetadata::FromConfig(c).headers().size(), static_cast<std::size_t>(1));
+}
+
+SPLIT_TEST(http_sends_sdk_headers_and_keeps_reserved_ones) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
+    RuntimeConfig c = MakeConfig();
+    c.header_hook = [] { return std::map<std::string, std::string>{{"X-Custom", "yes"}, {"Authorization", "evil"}}; };
+    const HttpClient http(c);
+    const auto meta = SdkMetadata::FromConfig(c);
+    const auto res = http.Get(server.Url() + "/api", "splitChanges", {{"since", "-1"}}, meta.headers());
+    CHECK_EQ(res.status, 200L);
+    const auto reqs = server.requests();
+    CHECK_EQ(reqs.size(), static_cast<std::size_t>(1));
+    if (reqs.empty()) return;
+    const auto& r = reqs[0];
+    CHECK_EQ(r.path, std::string("/api/splitChanges"));
+    CHECK_EQ(r.header("authorization"), std::string("Bearer ") + kKey);
+    CHECK_EQ(r.header("x-custom"), std::string("yes"));
+    CHECK_EQ(r.header("splitsdkversion"), c.sdk_version);
+    CHECK_EQ(r.header("splitsdkmachineip"), std::string("10.1.2.3"));
+    CHECK_EQ(r.header("splitsdkmachinename"), std::string("test-host"));
+    CHECK(r.header("accept-encoding").find("gzip") != std::string::npos);
+    CHECK(r.header("expect").empty());
+}
+
+SPLIT_TEST(http_post_sends_the_json_body) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{202, ""}; });
+    const HttpClient http(MakeConfig());
+    const auto res = http.Post(server.Url(), "testImpressions/bulk", "[{\"f\":\"x\"}]", {});
+    CHECK_EQ(res.status, 202L);
+    const auto reqs = server.requests();
+    CHECK(!reqs.empty() && reqs[0].method == "POST" && reqs[0].body == "[{\"f\":\"x\"}]");
+    CHECK(!reqs.empty() && reqs[0].header("content-type") == "application/json");
+}
+
+SPLIT_TEST(http_device_response_limit_accepts_boundary_and_rejects_oversized_response) {
+    MockServer server([](const split_test::Request& request) {
+        return split_test::Response{200, std::string(request.path == "/exact" ? 16 : 17, 'x')};
+    });
+    auto c = MakeConfig();
+    c.max_response_bytes = 16;
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "exact", {}, {}).body.size(), static_cast<std::size_t>(16));
+    bool rejected = false;
+    try {
+        HttpClient(c).Get(server.Url(), "oversized", {}, {});
+    } catch (const HttpError& e) {
+        rejected = e.kind() == HttpError::Kind::kTransport;
+        CHECK(std::string(e.what()).find("response limit") != std::string::npos);
+    }
+    CHECK(rejected);
+    c.max_response_bytes.reset();
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "oversized", {}, {}).body.size(), static_cast<std::size_t>(17));
+}
+
+SPLIT_TEST(http_device_response_limit_applies_after_gzip_decompression) {
+    // A 26-byte gzip body expands to 512 bytes. The wire size must not bypass the cap.
+    static constexpr char kGzip[] =
+        "\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff\xab\xa8\x18"
+        "\x05\x23\x19\x00\x00\x5d\x6d\x0b\x3b\x00\x02\x00\x00";
+    MockServer server([](const split_test::Request&) {
+        split_test::Response response{200, std::string(kGzip, sizeof(kGzip) - 1)};
+        response.headers.emplace("Content-Encoding", "gzip");
+        return response;
+    });
+    auto c = MakeConfig();
+    c.max_response_bytes = 512;
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "compressed", {}, {}).body, std::string(512, 'x'));
+    c.max_response_bytes = 511;
+    bool rejected = false;
+    try {
+        HttpClient(c).Get(server.Url(), "compressed", {}, {});
+    } catch (const HttpError& e) {
+        rejected = e.kind() == HttpError::Kind::kTransport;
+        CHECK(std::string(e.what()).find("response limit") != std::string::npos);
+    }
+    CHECK(rejected);
+}
+
+SPLIT_TEST(http_device_rejects_zero_response_limit_and_never_sends_machine_identifiers) {
+    auto c = MakeConfig();
+    c.flavor = split::runtime::MakeClientSideFlavor("device-1");
+    const auto metadata = SdkMetadata::FromConfig(c);
+    CHECK_EQ(metadata.machine_name, std::string("NA"));
+    CHECK_EQ(metadata.machine_ip, std::string("NA"));
+    CHECK_EQ(metadata.headers().size(), static_cast<std::size_t>(1));
+    c.max_response_bytes = 0;
+    bool rejected = false;
+    try {
+        const HttpClient http(c);
+    } catch (const HttpError& e) {
+        rejected = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(rejected);
+}
+
+SPLIT_TEST(http_transport_error_names_cause_and_scrubs_key) {
+    RuntimeConfig c = MakeConfig();
+    c.connect_timeout = Millis(500);
+    const HttpClient http(c);
+    std::string message;
+    try {
+        http.Post("http://127.0.0.1:" + std::to_string(split_test::ClosedPort()), "api", "{}", {});
+    } catch (const HttpError& e) {
+        CHECK(e.kind() == HttpError::Kind::kTransport);
+        message = e.what();
+    }
+    CHECK(!message.empty());
+    CHECK(message.find(kKey) == std::string::npos);
+}
+
+SPLIT_TEST(http_read_timeout_fails_a_stalled_response) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}", 2500}; });
+    RuntimeConfig c = MakeConfig();
+    c.read_timeout = Millis(500);
+    bool timed_out = false;
+    try {
+        HttpClient(c).Get(server.Url(), "slow", {}, {});
+    } catch (const HttpError& e) {
+        timed_out = e.kind() == HttpError::Kind::kTransport;
+    }
+    CHECK(timed_out);
+}
+
+SPLIT_TEST(http_observer_sees_status_and_latency) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{500, "x"}; });
+    long seen = 0;
+    const HttpClient http = HttpClient(MakeConfig()).Observed([&](long status, std::int64_t latency, std::int64_t) {
+        seen = latency >= 0 ? status : -1;
+    });
+    CHECK_EQ(http.Get(server.Url(), "x", {}, {}).status, 500L);
+    CHECK_EQ(seen, 500L);
+}
+
+SPLIT_TEST(http_rejects_unsafe_urls_without_echoing_them) {
+    for (const auto& url : {"https://user:fixture@example.com", "https://example.com?fixture=value",
+                            "https://example.com/#fixture", "https://example.com/\nfixture", "https:///"}) {
+        bool rejected = false;
+        try {
+            BuildUrl(url, "test", {});
+        } catch (const HttpError& e) {
+            rejected = e.kind() == HttpError::Kind::kConfig;
+            CHECK(std::string(e.what()).find("fixture") == std::string::npos);
+        }
+        CHECK(rejected);
+    }
+}
+
+SPLIT_TEST(http_rejects_header_injection_and_invalid_names) {
+    for (const auto& suffix : {std::string("\r\nInjected: yes"), std::string("\0hidden", 7)}) {
+        auto c = MakeConfig();
+        c.sdk_key += suffix;
+        bool rejected = false;
+        try {
+            HttpClient http(c);
+        } catch (const HttpError& e) {
+            rejected = e.kind() == HttpError::Kind::kConfig;
+            CHECK(std::string(e.what()).find(kKey) == std::string::npos);
+        }
+        CHECK(rejected);
+    }
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
+    auto c = MakeConfig();
+    c.header_hook = [] {
+        return std::map<std::string, std::string>{{"Authorization ", "wrong"},
+                                                  {"X-Bad: fake", "wrong"},
+                                                  {"X-Null", std::string("yes\0no", 6)},
+                                                  {"X-Good", "yes"}};
+    };
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "test", {}, {}).status, 200L);
+    const auto requests = server.requests();
+    CHECK_EQ(requests.size(), std::size_t(1));
+    if (requests.empty()) return;
+    CHECK_EQ(requests[0].header("authorization"), std::string("Bearer ") + kKey);
+    CHECK(requests[0].header("x-bad").empty());
+    CHECK(requests[0].header("x-null").empty());
+    CHECK_EQ(requests[0].header("x-good"), std::string("yes"));
+}
+
+SPLIT_TEST(http_stream_contains_throwing_callbacks) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "data: test\n\n"}; });
+    const HttpClient http(MakeConfig());
+    const auto result = http.Stream(server.Url(), "stream", {}, {}, Millis(1000),
+                                    [](std::string_view) -> bool { throw std::runtime_error("fixture"); }, {});
+    CHECK(result.reason == StreamEnd::Reason::kCaller);
+    CHECK_EQ(result.status, 200L);
+}
+
+SPLIT_TEST(http_client_supports_concurrent_requests) {
+    MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
+    const HttpClient http(MakeConfig());
+    std::atomic<int> passed{0};
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 6; ++i) {
+        workers.emplace_back([&] {
+            for (int j = 0; j < 5; ++j) {
+                try {
+                    if (http.Get(server.Url(), "test", {}, {}).status == 200L) ++passed;
+                } catch (...) {
+                }
+            }
+        });
+    }
+    for (auto& worker : workers) worker.join();
+    CHECK_EQ(passed.load(), 30);
+}
+
+SPLIT_TEST(http_callback_errors_are_safe_transport_failures) {
+    auto c = MakeConfig();
+    c.header_hook = []() -> std::map<std::string, std::string> { throw std::runtime_error("fixture-private-data"); };
+    try {
+        HttpClient(c).Get("http://127.0.0.1:1", "test", {}, {});
+        CHECK(false);
+    } catch (const HttpError& e) {
+        CHECK(e.kind() == HttpError::Kind::kTransport);
+        CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
+    }
+    c.header_hook = {};
+    c.proxy = ProxyConfig{"http://127.0.0.1:1", std::nullopt,
+                          []() -> std::string { throw std::runtime_error("fixture-private-data"); }};
+    try {
+        HttpClient(c).Get("http://127.0.0.1:1", "test", {}, {});
+        CHECK(false);
+    } catch (const HttpError& e) {
+        CHECK(e.kind() == HttpError::Kind::kTransport);
+        CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
+    }
+}
+
+SPLIT_TEST(auth_errors_never_echo_response_bodies) {
+    for (const int status : {200, 401}) {
+        MockServer server(
+            [status](const split_test::Request&) { return split_test::Response{status, "fixture-private-data"}; });
+        auto c = MakeConfig();
+        try {
+            AuthApi(HttpClient(c), server.Url(), SdkMetadata::FromConfig(c)).Authenticate();
+            CHECK(false);
+        } catch (const ApiError& e) {
+            CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
+        }
+    }
+}

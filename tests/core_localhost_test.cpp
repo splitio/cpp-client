@@ -1,0 +1,104 @@
+#include <string>
+#include <vector>
+
+#include "check.hpp"
+#include "core/error.hpp"
+#include "core/localhost.hpp"
+
+using split::core::FlagFormat;
+using split::core::LocalhostStore;
+using split::core::ParseError;
+
+namespace {
+
+template <typename F>
+bool ThrowsParseError(F&& f) {
+    try {
+        f();
+    } catch (const ParseError&) {
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+SPLIT_TEST(localhost_format_from_extension) {
+    CHECK(split::core::FormatFromPath("a/b/flags.json") == FlagFormat::kJson);
+    CHECK(split::core::FormatFromPath("flags.yaml") == FlagFormat::kYaml);
+    CHECK(split::core::FormatFromPath("flags.yml") == FlagFormat::kYaml);
+    CHECK(split::core::FormatFromPath(".split") == FlagFormat::kLegacy);
+    CHECK(split::core::FormatFromPath("flags") == FlagFormat::kLegacy);
+}
+
+SPLIT_TEST(localhost_legacy_drops_comments_and_invalid_lines) {
+    const auto flags = split::core::ParseLegacyDefinitions(
+        "# comment\n"
+        "b_flag on\n"
+        "a_flag off\r\n"
+        "not valid line here\n"
+        "bad$name on\n"
+        "\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(2));
+    if (flags.size() == 2) {
+        CHECK_EQ(flags[0].value("name", std::string()), std::string("a_flag"));
+        CHECK_EQ(flags[1].value("name", std::string()), std::string("b_flag"));
+    }
+}
+
+SPLIT_TEST(localhost_legacy_later_line_wins) {
+    const auto flags = split::core::ParseLegacyDefinitions("f on\nf off\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+}
+
+SPLIT_TEST(localhost_segment_file_requires_a_name) {
+    CHECK(ThrowsParseError([] { split::core::ParseSegmentFile("{\"added\":[\"k\"]}"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseSegmentFile("{\"name\":\"  \",\"added\":[]}"); }));
+    CHECK(ThrowsParseError([] { split::core::ParseSegmentFile("not json"); }));
+    const auto s =
+        split::core::ParseSegmentFile("{\"name\":\"beta\",\"added\":[\"a\",\"b\"],\"removed\":[\"c\"],\"till\":5}");
+    CHECK_EQ(s.name, std::string("beta"));
+    CHECK_EQ(s.added.size(), static_cast<std::size_t>(2));
+    CHECK_EQ(s.removed.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(s.till, static_cast<std::int64_t>(5));
+}
+
+SPLIT_TEST(localhost_malformed_files_raise_parse_error) {
+    CHECK(ThrowsParseError([] { split::core::ParseJsonDefinitions("{", 0); }));
+    CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("- f: [unterminated\n"); }));
+}
+
+SPLIT_TEST(localhost_yaml_flow_mapping_unquotes_keys) {
+    const auto flags = split::core::ParseYamlDefinitions(
+        "- f:\n    treatment: on\n    config: {\"color\": \"blue\", 'mode': \"on\", plain: 1}\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    if (flags.size() != 1) return;
+    const auto config = split::core::Json::parse(flags[0]["configurations"]["on"].get<std::string>());
+    CHECK_EQ(config["color"], "blue");
+    CHECK_EQ(config["mode"], "on");
+    CHECK_EQ(config["plain"], 1);
+    CHECK(!config.contains("\"color\""));
+}
+
+SPLIT_TEST(localhost_store_segment_updates) {
+    LocalhostStore store;
+    CHECK(!store.SegmentChangeNumber("beta"));
+    store.PutSegment("beta", {"a", "b"}, 10);
+    CHECK(store.SegmentContains("beta", "a"));
+    CHECK(store.SegmentChangeNumber("beta") == 10);
+    store.UpdateSegment("beta", {"c"}, {"a"}, 11);
+    CHECK(!store.SegmentContains("beta", "a"));
+    CHECK(store.SegmentContains("beta", "c"));
+    CHECK(store.SegmentChangeNumber("beta") == 11);
+    CHECK(!store.SegmentContains("missing", "a"));
+}
+
+SPLIT_TEST(localhost_static_files_replace_every_flag) {
+    LocalhostStore store;
+    split::core::ApplyStatic(store, split::core::ParseLegacyDefinitions("a on\nb on\n"));
+    CHECK(store.flag("a") != nullptr);
+    CHECK(store.flag("b") != nullptr);
+    split::core::ApplyStatic(store, split::core::ParseLegacyDefinitions("b off\n"));
+    CHECK(store.flag("a") == nullptr);
+    CHECK(store.flag("b") != nullptr);
+}

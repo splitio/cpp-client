@@ -159,7 +159,6 @@ split_configure_target(split_sdk)
 if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
-include(cmake/shared-isolation.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
@@ -204,6 +203,7 @@ add_executable(split_tests
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
     tests/sdk_test.cpp
+    tests/runtime_telemetry_cache_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)
@@ -244,6 +244,7 @@ endif()
 
 if(SPLIT_BUILD_TESTS)
 enable_testing()
+include(cmake/shared-isolation.cmake)
 add_test(NAME split_tests COMMAND split_tests)
 add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
     -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

@@ -633,8 +633,7 @@ R Inner::Evaluate(core::Method method, const std::string& key, const Attributes*
     } catch (const std::exception& e) {
         logger_.Error(std::string(core::MethodName(method)) + ": an exception occurred while evaluating: " + e.what());
     } catch (...) {
-        logger_.Error(std::string(core::MethodName(method)) +
-                      ": an unknown exception occurred while evaluating");
+        logger_.Error(std::string(core::MethodName(method)) + ": an unknown exception occurred while evaluating");
     }
     RecordException(op);
     return fallback();

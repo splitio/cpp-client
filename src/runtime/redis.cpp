@@ -189,7 +189,7 @@ RedisUrl ParseRedisUrl(const std::string& url) {
         if (!path.empty()) {
             char* end = nullptr;
             const long db = std::strtol(path.c_str(), &end, 10);
-            if (end != path.c_str() + path.size() || db < 0) throw StoreError("invalid Redis database " + path);
+            if (end != path.c_str() + path.size() || db < 0) throw StoreError("invalid Redis database");
             out.db = static_cast<int>(db);
         }
     }
@@ -625,6 +625,10 @@ std::int64_t RedisBackend::TrafficTypeCount(const std::string& traffic_type) {
 
 std::vector<std::string> RedisBackend::FlagNames() {
     const std::string prefix = key("SPLITIO.split.");
+    if (config_.topology == RedisConfig::Topology::kCluster) {
+        // All keys share the cluster hash tag. Resolve its owner before KEYS, which is not redirected itself.
+        Pipeline({{"EXISTS", prefix}}, true);
+    }
     std::vector<std::string> out;
     for (const auto& r : AsArray(Pipeline({{"KEYS", prefix + "*"}}, true).at(0))) {
         if (r.str.rfind(prefix, 0) == 0) out.push_back(r.str.substr(prefix.size()));
@@ -638,12 +642,9 @@ void RedisBackend::Ping() {
 }
 
 void RedisBackend::write(const std::vector<Write>& writes) {
-    enum class Expire { kListLen, kTtlBefore };
     struct Check {
         std::size_t index;
         std::string key;
-        Expire kind;
-        std::int64_t pushed;
     };
     std::vector<RedisCommand> cmds{{"MULTI"}};
     std::vector<Check> checks;
@@ -674,7 +675,8 @@ void RedisBackend::write(const std::vector<Write>& writes) {
                 cmds.push_back(std::move(push));
                 ++n;
             }
-            checks.push_back({n - 1, k, Expire::kListLen, static_cast<std::int64_t>(w.items.size())});
+            cmds.push_back({"EXPIRE", k, std::to_string(kKeyTtlSeconds), "NX"});
+            ++n;
             continue;
         }
         std::vector<std::pair<std::string, std::int64_t>> fields = w.counts;
@@ -682,7 +684,7 @@ void RedisBackend::write(const std::vector<Write>& writes) {
         if (fields.empty()) continue;
         const std::string k = key(hash);
         cmds.push_back({"TTL", k});
-        checks.push_back({n, k, Expire::kTtlBefore, 0});
+        checks.push_back({n, k});
         ++n;
         for (const auto& [field, by] : fields) {
             cmds.push_back({"HINCRBY", k, field, std::to_string(by)});
@@ -708,7 +710,7 @@ void RedisBackend::write(const std::vector<Write>& writes) {
     for (const auto& c : checks) {
         const RedisReply& r = exec.elements[c.index];
         if (r.type != RedisReply::Type::kInteger) continue;
-        const bool created = c.kind == Expire::kListLen ? r.integer == c.pushed : r.integer < 0;
+        const bool created = r.integer < 0;
         if (created && std::find(keys.begin(), keys.end(), c.key) == keys.end()) {
             keys.push_back(c.key);
             expire.push_back({"EXPIRE", c.key, std::to_string(kKeyTtlSeconds)});
@@ -716,7 +718,7 @@ void RedisBackend::write(const std::vector<Write>& writes) {
     }
     if (expire.empty()) return;
     try {
-        Pipeline(expire, false);
+        Pipeline(expire, true);
     } catch (const StoreError& e) {
         std::string list;
         for (const auto& k : keys) list += (list.empty() ? "" : ", ") + k;

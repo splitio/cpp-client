@@ -3,6 +3,10 @@
 
 option(SPLIT_REDIS "Build the Redis consumer mode (hiredis)" ON)
 set(SPLIT_REDIS_TLS "AUTO" CACHE STRING "Redis TLS through hiredis_ssl and OpenSSL: ON, OFF or AUTO")
+string(TOUPPER "${SPLIT_REDIS_TLS}" SPLIT_REDIS_TLS)
+if(NOT SPLIT_REDIS_TLS MATCHES "^(ON|OFF|AUTO)$")
+    message(FATAL_ERROR "SPLIT_REDIS_TLS must be ON, OFF or AUTO (case-insensitive)")
+endif()
 
 set(SPLIT_HIREDIS_TARGET "")
 set(SPLIT_HIREDIS_SSL_TARGET "")

@@ -6,6 +6,8 @@ Redis and storage-wrapper consumer modes, segment definitions, the Configs clien
 
 ## 0.0.0 (unreleased)
 
+- Evaluation calls take `const Attributes&` and `const EvaluationOptions&`, both optional, after the key and flag. `Track` takes `const Properties&` and `ConfigsClient::GetConfig`/`GetAiConfig` take the same two references, all optional. There are no pointer forms.
+- Wire change in `Track`: an explicit empty properties map (`{}`) is now the same as passing none, so the event carries `"properties": null` where it used to carry `"properties": {}`. Likewise an empty attributes map reaches the impression listener as no attributes. Events with at least one property are unchanged.
 - `split::server_side::SplitFactory`, `SplitClient` (key per call), `Config`.
 - Headers in `split/server_side.hpp` and `split/server_side/` (`config.hpp`, `client.hpp`, `storage.hpp`,
   `configs.hpp`).

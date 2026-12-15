@@ -25,6 +25,17 @@ using split::core::Json;
 
 namespace {
 
+// The evaluation calls take attributes and options by reference. These loops also feed the "none" case, so a null
+// pointer becomes an empty value, which the SDK treats as none. The private details call keeps its pointers.
+const split::Attributes& Ref(const split::Attributes* attributes) {
+    static const split::Attributes none;
+    return attributes ? *attributes : none;
+}
+const split::EvaluationOptions& Ref(const split::EvaluationOptions* options) {
+    static const split::EvaluationOptions none;
+    return options ? *options : none;
+}
+
 Json MakeFlag(const std::string& name, const std::string& treatment, const std::vector<std::string>& sets) {
     return Json{
         {"trafficTypeName", "user"},
@@ -176,16 +187,17 @@ SPLIT_TEST(host_hostile_input_never_throws_from_evaluation) {
             for (const split::EvaluationOptions* opts : option_choices) {
                 const split::Key as_key(text);
                 const split::Key with_bucket(text, text);
-                thrown += Throws([&] { client.GetTreatment(as_key, "f1", attrs, opts); });
-                thrown += Throws([&] { client.GetTreatment(with_bucket, text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", text, attrs, opts); });
+                thrown += Throws([&] { client.GetTreatment(as_key, "f1", Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatment(with_bucket, text, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", text, Ref(attrs), Ref(opts)); });
                 thrown += Throws([&] { split::detail::DetailsAccess::Get(client, as_key, text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatments(as_key, {text, "f1", "f1"}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfig(as_key, {text}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsByFlagSet(as_key, text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsByFlagSets(as_key, {text, "s1"}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet(as_key, text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets(as_key, {text}, attrs, opts); });
+                thrown += Throws([&] { client.GetTreatments(as_key, {text, "f1", "f1"}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsWithConfig(as_key, {text}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsByFlagSet(as_key, text, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsByFlagSets(as_key, {text, "s1"}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet(as_key, text, Ref(attrs), Ref(opts)); });
+                thrown +=
+                    Throws([&] { client.GetTreatmentsWithConfigByFlagSets(as_key, {text}, Ref(attrs), Ref(opts)); });
             }
         }
         thrown += Throws([&] { client.Track(text, text, text, 1.0); });
@@ -336,20 +348,20 @@ SPLIT_TEST(host_client_hostile_input_never_throws) {
         for (const split::Attributes* attrs : attribute_choices) {
             const split::EvaluationOptions* const option_choices[] = {nullptr, &options};
             for (const split::EvaluationOptions* opts : option_choices) {
-                thrown += Throws([&] { client.GetTreatment(text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentWithConfig(text, attrs, opts); });
+                thrown += Throws([&] { client.GetTreatment(text, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentWithConfig(text, Ref(attrs), Ref(opts)); });
                 thrown += Throws([&] { split::detail::DetailsAccess::Get(client, text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatments({text, "f1", "f1"}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfig({text}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsByFlagSet(text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsByFlagSets({text, "s1"}, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet(text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets({text}, attrs, opts); });
+                thrown += Throws([&] { client.GetTreatments({text, "f1", "f1"}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsWithConfig({text}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsByFlagSet(text, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsByFlagSets({text, "s1"}, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSet(text, Ref(attrs), Ref(opts)); });
+                thrown += Throws([&] { client.GetTreatmentsWithConfigByFlagSets({text}, Ref(attrs), Ref(opts)); });
             }
         }
         thrown += Throws([&] { client.Track(text, text, 1.0); });
         thrown += Throws([&] { client.Track("user", "checkout", std::nan("")); });
-        thrown += Throws([&] { client.Track("user", text, std::nullopt, nullptr); });
+        thrown += Throws([&] { client.Track("user", text, std::nullopt); });
         thrown += Throws([&] { factory.client(split::Key(text)); });
     }
     CHECK_EQ(thrown, 0);
@@ -414,7 +426,7 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
     CHECK(!Throws([&] { factory.BlockUntilReady(10s); }));
     for (int i = 0; i < 50; ++i) {
         const split::Attributes a{{"n", std::int64_t(i)}};
-        CHECK_EQ(client.GetTreatment("f1", &a), "on");
+        CHECK_EQ(client.GetTreatment("f1", a), "on");
     }
     for (int i = 0; i < 200 && (listener_calls.load() < 50 || handler_calls.load() < 1); ++i) {
         std::this_thread::sleep_for(10ms);
@@ -439,7 +451,7 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate) {
             while (!stop.load()) {
                 try {
                     const split::Attributes a{{"n", std::int64_t(i++)}};
-                    client.GetTreatment("f1", &a);
+                    client.GetTreatment("f1", a);
                     client.GetTreatments({"f1", "f2"});
                     client.Track("user", "event", 1.0);
                     (void)factory.status();

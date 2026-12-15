@@ -169,7 +169,7 @@ Done: `TryCreate` and `CreateResult` were added without breaking the throwing co
 that internal symbols do not leak.
 
 Reviewed on 18 November 2026 for the client-side headers: `docs/public-api-review.md` lists 5 changes to make before
-the headers are frozen (`[[nodiscard]]`, an extensible `SdkError::Kind`, the 27 overloads, one misnamed `Status` field,
+the headers are frozen (`[[nodiscard]]`, an extensible `SdkError::Kind`, the 27 overloads (now one function per call), one misnamed `Status` field,
 a table of clamped, rejected and logged fields) and 5 comment fixes; none is applied yet. The server-side headers and
 `openfeature.hpp` have not been reviewed.
 

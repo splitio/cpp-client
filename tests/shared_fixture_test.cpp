@@ -336,13 +336,12 @@ void RunSuite(const std::string& suite) {
             Differ(suite, i, name, "client for key " + key.matching_key + " did not become ready");
             continue;
         }
-        const split::Attributes* attrs = attributes.empty() ? nullptr : &attributes;
         const std::string want = tc.at("expectedTreatment");
         std::string got;
         if (method == "getTreatment") {
-            got = client.GetTreatment(flag, attrs);
+            got = client.GetTreatment(flag, attributes);
         } else if (method == "getTreatmentWithConfig") {
-            const auto result = client.GetTreatmentWithConfig(flag, attrs);
+            const auto result = client.GetTreatmentWithConfig(flag, attributes);
             got = result.treatment;
             const Json want_config = tc.at("expectedConfig");
             const Json got_config = result.config ? Json(*result.config) : Json(nullptr);

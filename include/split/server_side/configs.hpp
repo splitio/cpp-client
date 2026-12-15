@@ -9,7 +9,7 @@
 //     split::AiConfigResult ai = configs.GetAiConfig("support-bot", "user-1");
 //     if (ai.llm_call) call_model(ai.llm_call->provider, ai.llm_call->model, ai.llm_call->user_prompt);
 //
-//     split::ConfigResult plain = configs.GetConfig("checkout-limits", "user-1", &attributes);
+//     split::ConfigResult plain = configs.GetConfig("checkout-limits", "user-1", attributes);
 //     // plain.variant is the variant name, plain.value its JSON object ("{}" when it has none).
 //
 //     for (const split::ConfigView& view : configs.Configs()) { /* every variant and its value */ }
@@ -140,14 +140,14 @@ public:
     // The default variant of `name`, with no targeting and no impression recorded.
     ConfigResult GetConfig(const std::string& name) const;
     // The variant `key` gets. Records an impression, except for a config that does not exist.
-    ConfigResult GetConfig(const std::string& name, const Key& key, const Attributes* attributes = nullptr,
-                           const EvaluationOptions* options = nullptr) const;
+    ConfigResult GetConfig(const std::string& name, const Key& key, const Attributes& attributes = {},
+                           const EvaluationOptions& options = {}) const;
 
     // The same for an AI config, with the `llm_call` parsed. A config that is not an `llm_call`
     // AI config returns control and records an impression labeled `exception`.
     AiConfigResult GetAiConfig(const std::string& name) const;
-    AiConfigResult GetAiConfig(const std::string& name, const Key& key, const Attributes* attributes = nullptr,
-                               const EvaluationOptions* options = nullptr) const;
+    AiConfigResult GetAiConfig(const std::string& name, const Key& key, const Attributes& attributes = {},
+                               const EvaluationOptions& options = {}) const;
 
     // What is stored; empty before readiness and after destroy.
     std::vector<std::string> ConfigNames() const;

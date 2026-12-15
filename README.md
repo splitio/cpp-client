@@ -29,12 +29,14 @@ factory.WaitUntilReady(std::chrono::seconds(10));                          // fa
 auto client = factory.client();
 
 split::Attributes attributes{{"plan", std::string("premium")}};
-if (client.GetTreatment("user-1", "new_checkout", &attributes) == "on") {
+if (client.GetTreatment("user-1", "new_checkout", attributes) == "on") {
     // new checkout
 }
 client.Track("user-1", "user", "checkout", 42.0);
 factory.Destroy();  // flushes impressions, events and telemetry
 ```
+
+**Attributes, options and properties.** Every evaluation call (and `GetConfig`/`GetAiConfig`) takes `const Attributes&` and `const EvaluationOptions&`, and `Track` takes `const Properties&`, all optional: pass a variable or an inline `{{"plan", "pro"}}`, or omit the argument (`{}` says the same). There is no pointer form, so `nullptr` and `&attributes` do not compile.
 
 **Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `WaitUntilReady` returns false on timeout; `BlockUntilReady` throws `split::SdkError(kTimeout)`. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
 
@@ -73,7 +75,7 @@ auto client = factory.client();
 client.On(split::SdkEvent::kSdkReadyFromCache, [](auto, auto) { /* serve flags from the last session */ });
 client.WaitUntilReady(std::chrono::seconds(10));
 split::Attributes attributes{{"firmware", std::string("2.4.1")}};
-auto treatment = client.GetTreatment("new_checkout", &attributes);   // attributes are passed per call
+auto treatment = client.GetTreatment("new_checkout", attributes);   // attributes are passed per call
 client.Track("user", "checkout", 42.0);
 client.Flush();                                               // push impressions/events now
 factory.Destroy();

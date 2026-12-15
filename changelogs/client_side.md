@@ -6,6 +6,8 @@ service. Requires `split-commons`.
 
 ## 0.0.0 (unreleased)
 
+- Evaluation calls (`GetTreatment`, `GetTreatments`, the `WithConfig` and flag-set variants) take `const Attributes&` and `const EvaluationOptions&`, both optional. `Track` takes `const Properties&`, also optional. There are no pointer forms: pass attributes inline, as a variable, or leave them out.
+- Wire change in `Track`: an explicit empty properties map (`{}`) is now the same as passing none, so the event carries `"properties": null` where it used to carry `"properties": {}`. Likewise an empty attributes map reaches the impression listener as no attributes. Events with at least one property are unchanged.
 - `split::client_side::SplitFactory` (`client()`, `client(key)`), `SplitClient` (bound to its key), `Config`.
 - Headers in `split/client_side.hpp` and `split/client_side/config.hpp`.
 - `Create` never throws; an invalid key gives a client that does nothing.

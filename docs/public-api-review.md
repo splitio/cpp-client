@@ -31,7 +31,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 2. **`SdkError::Kind` can grow, and a `switch` over it will then break.** `kStart` already stands for several
    causes. Say in the header that the list may be extended and that callers need a `default:`, or add a
    `kUnknown` now. Changing the enum later is a behaviour change for every caller with `-Wswitch -Werror`.
-3. **Three overloads on each of the nine evaluation calls.** Each `GetTreatment*` takes `const Attributes*`
+3. **Three overloads on each of the nine evaluation calls.** *(Done 19 November 2026, see the decision log: now one function per call; `GetTreatmentDetails` is private, so eight calls.)* Each `GetTreatment*` takes `const Attributes*`
    (nullable), and also `const Attributes&` with `options` as a pointer or as a reference: 27 overloads to freeze and
    document. Calls such as `GetTreatment("f", {})`, `GetTreatment("f", {{"plan", "pro"}})` and
    `GetTreatment("f", nullptr)` all compile (checked with GCC syntax-only), but which overload a bare `{}` picks is a
@@ -79,7 +79,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 |---|---|---|---|
 | 1 | Add `[[nodiscard]]` | maintainer | open |
 | 2 | `SdkError::Kind` is extensible; add `default:` note | maintainer | open |
-| 3 | Keep or drop the pointer overloads | maintainer, with Comcast | open |
+| 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`) and to `GetConfig`/`GetAiConfig` on the configs client. The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on Comcast's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
 | 4 | Rename `last_segments_sync_ms` | maintainer | open |
 | 5 | Clamp / reject / log table for config fields | maintainer | open |
 | 6-9 | Comment fixes (also the same stale "redis / storage_wrapper" wording in `client_side.hpp`) | anyone | done, 18 Nov 2026 |

@@ -43,20 +43,20 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     const split::Attributes attributes{{"plan", kAttribute}, {"groups", std::vector<std::string>{kAttribute}}};
     const split::Properties properties{{"note", kProperty}};
     const split::EvaluationOptions options{properties};
-    first.GetTreatment("vip", &attributes, &options);
+    first.GetTreatment("vip", attributes, options);
     split::detail::DetailsAccess::Get(first, "vip", &attributes);
-    first.GetTreatments({"vip", "missing"}, &attributes);
-    first.GetTreatmentsByFlagSet("set", &attributes);
-    second.GetTreatment("vip", &attributes);
-    first.Track("user", "checkout", 3.0, &properties);
-    second.Track("user", "checkout", std::nullopt, &properties);
+    first.GetTreatments({"vip", "missing"}, attributes);
+    first.GetTreatmentsByFlagSet("set", attributes);
+    second.GetTreatment("vip", attributes);
+    first.Track("user", "checkout", 3.0, properties);
+    second.Track("user", "checkout", std::nullopt, properties);
     first.Track("", "checkout");
-    first.GetTreatment("", &attributes);
+    first.GetTreatment("", attributes);
 
     // An invalid key, and a client destroyed on its own.
     factory.client("");
     auto third = factory.client(kThird);
-    third.GetTreatment("vip", &attributes);  // probably not ready: an evaluation before readiness is logged
+    third.GetTreatment("vip", attributes);  // probably not ready: an evaluation before readiness is logged
     third.Destroy();
 
     // Both keys hear an update, and the first key's memberships change.

@@ -33,7 +33,7 @@ SPLIT_TEST(debug_mode_sends_every_impression_attributed_to_its_own_key) {
     CHECK(bob.WaitUntilReady(10s));
 
     const split::Attributes attributes{{"plan", std::string("gold")}};
-    for (int i = 0; i < 3; ++i) CHECK_EQ(alice.GetTreatment("vip", &attributes), "on");
+    for (int i = 0; i < 3; ++i) CHECK_EQ(alice.GetTreatment("vip", attributes), "on");
     for (int i = 0; i < 2; ++i) CHECK_EQ(bob.GetTreatment("vip"), "off");
 
     CHECK(WaitUntil([&] { return listened.Count() == 5; }));

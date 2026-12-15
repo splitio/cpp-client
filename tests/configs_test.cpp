@@ -270,6 +270,12 @@ SPLIT_TEST(configs_client_serves_variants_and_values) {
     CHECK_EQ(client.GetConfig("missing", "vip").value, std::string("{}"));
     // A segment rule is not supported: control, not a guess.
     CHECK_EQ(client.GetConfig("seg", "u1").variant, std::string("control"));
+
+    // Attributes and options are optional: pass them inline, or leave them out (an empty value is "none").
+    CHECK_EQ(client.GetConfig("plain", "vip", {{"plan", std::string("pro")}}).variant, std::string("gold"));
+    CHECK_EQ(client.GetConfig("plain", "vip", {}).variant, client.GetConfig("plain", "vip").variant);
+    CHECK_EQ(client.GetConfig("plain", "vip", {}, {}).variant, std::string("gold"));
+    CHECK_EQ(client.GetAiConfig("plain", "vip", {{"plan", std::string("pro")}}).variant, std::string("control"));
     client.Destroy();
 }
 

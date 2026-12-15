@@ -1,6 +1,7 @@
 #include "split/client_side.hpp"
 
 #include "client_side/product_config.hpp"
+#include "sdk/evaluation_args.hpp"
 #include "sdk/inner.hpp"
 #include "sdk/try_create.hpp"
 
@@ -9,6 +10,7 @@ namespace split::client_side {
 namespace {
 
 using core::Method;
+using detail::Optional;
 
 TreatmentWithConfig Single(core::EvaluationResult r) {
     return TreatmentWithConfig{std::move(r.treatment), std::move(r.config)};
@@ -41,14 +43,14 @@ TreatmentsWithConfig ConfigMap(core::Treatments results) {
 
 }  // namespace
 
-std::string SplitClient::GetTreatment(const std::string& flag, const Attributes* attributes,
-                                      const EvaluationOptions* options) const {
-    return inner_->Treatment(Method::kTreatment, key_, flag, attributes, options).treatment;
+std::string SplitClient::GetTreatment(const std::string& flag, const Attributes& attributes,
+                                      const EvaluationOptions& options) const {
+    return inner_->Treatment(Method::kTreatment, key_, flag, Optional(attributes), Optional(options)).treatment;
 }
 
-TreatmentWithConfig SplitClient::GetTreatmentWithConfig(const std::string& flag, const Attributes* attributes,
-                                                        const EvaluationOptions* options) const {
-    return Single(inner_->Treatment(Method::kTreatmentWithConfig, key_, flag, attributes, options));
+TreatmentWithConfig SplitClient::GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
+                                                        const EvaluationOptions& options) const {
+    return Single(inner_->Treatment(Method::kTreatmentWithConfig, key_, flag, Optional(attributes), Optional(options)));
 }
 
 TreatmentDetails SplitClient::GetTreatmentDetails(const std::string& flag, const Attributes* attributes,
@@ -58,44 +60,48 @@ TreatmentDetails SplitClient::GetTreatmentDetails(const std::string& flag, const
                             ToPublic(r.error)};
 }
 
-Treatments SplitClient::GetTreatments(const std::vector<std::string>& flags, const Attributes* attributes,
-                                      const EvaluationOptions* options) const {
-    return TreatmentMap(inner_->treatments(Method::kTreatments, key_, flags, false, attributes, options));
+Treatments SplitClient::GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
+                                      const EvaluationOptions& options) const {
+    return TreatmentMap(
+        inner_->treatments(Method::kTreatments, key_, flags, false, Optional(attributes), Optional(options)));
 }
 
 TreatmentsWithConfig SplitClient::GetTreatmentsWithConfig(const std::vector<std::string>& flags,
-                                                          const Attributes* attributes,
-                                                          const EvaluationOptions* options) const {
-    return ConfigMap(inner_->treatments(Method::kTreatmentsWithConfig, key_, flags, false, attributes, options));
+                                                          const Attributes& attributes,
+                                                          const EvaluationOptions& options) const {
+    return ConfigMap(
+        inner_->treatments(Method::kTreatmentsWithConfig, key_, flags, false, Optional(attributes), Optional(options)));
 }
 
-Treatments SplitClient::GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes* attributes,
-                                               const EvaluationOptions* options) const {
-    return TreatmentMap(inner_->treatments(Method::kTreatmentsByFlagSet, key_, {flag_set}, true, attributes, options));
+Treatments SplitClient::GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                               const EvaluationOptions& options) const {
+    return TreatmentMap(inner_->treatments(Method::kTreatmentsByFlagSet, key_, {flag_set}, true, Optional(attributes),
+                                           Optional(options)));
 }
 
-Treatments SplitClient::GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes* attributes,
-                                                const EvaluationOptions* options) const {
-    return TreatmentMap(inner_->treatments(Method::kTreatmentsByFlagSets, key_, flag_sets, true, attributes, options));
+Treatments SplitClient::GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes,
+                                                const EvaluationOptions& options) const {
+    return TreatmentMap(inner_->treatments(Method::kTreatmentsByFlagSets, key_, flag_sets, true, Optional(attributes),
+                                           Optional(options)));
 }
 
 TreatmentsWithConfig SplitClient::GetTreatmentsWithConfigByFlagSet(const std::string& flag_set,
-                                                                   const Attributes* attributes,
-                                                                   const EvaluationOptions* options) const {
-    return ConfigMap(
-        inner_->treatments(Method::kTreatmentsWithConfigByFlagSet, key_, {flag_set}, true, attributes, options));
+                                                                   const Attributes& attributes,
+                                                                   const EvaluationOptions& options) const {
+    return ConfigMap(inner_->treatments(Method::kTreatmentsWithConfigByFlagSet, key_, {flag_set}, true,
+                                        Optional(attributes), Optional(options)));
 }
 
 TreatmentsWithConfig SplitClient::GetTreatmentsWithConfigByFlagSets(const std::vector<std::string>& flag_sets,
-                                                                    const Attributes* attributes,
-                                                                    const EvaluationOptions* options) const {
-    return ConfigMap(
-        inner_->treatments(Method::kTreatmentsWithConfigByFlagSets, key_, flag_sets, true, attributes, options));
+                                                                    const Attributes& attributes,
+                                                                    const EvaluationOptions& options) const {
+    return ConfigMap(inner_->treatments(Method::kTreatmentsWithConfigByFlagSets, key_, flag_sets, true,
+                                        Optional(attributes), Optional(options)));
 }
 
 bool SplitClient::Track(const std::string& traffic_type, const std::string& event_type, std::optional<double> value,
-                        const Properties* properties) const {
-    return inner_->Track(key_.matching_key, traffic_type, event_type, value, properties);
+                        const Properties& properties) const {
+    return inner_->Track(key_.matching_key, traffic_type, event_type, value, Optional(properties));
 }
 
 bool SplitClient::Flush(std::chrono::milliseconds timeout) const { return inner_->Flush(timeout); }

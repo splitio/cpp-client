@@ -507,7 +507,16 @@ private:
                 ++pos_;
                 return out;
             }
-            const std::string key = Plain(true);
+            std::string key;
+            if (pos_ < text_.size() && (text_[pos_] == '"' || text_[pos_] == '\'')) {
+                key = Quoted().get<std::string>();
+                SkipFlowSpace();
+                if (pos_ == text_.size() || text_[pos_] != ':') Fail("a mapping key has no value");
+                ++pos_;
+            } else {
+                key = Plain(true);
+                while (!key.empty() && std::isspace(static_cast<unsigned char>(key.back())) != 0) key.pop_back();
+            }
             SkipFlowSpace();
             out[key] = FlowValue();
             SkipFlowSpace();

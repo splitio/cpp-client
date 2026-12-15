@@ -232,7 +232,7 @@ SPLIT_TEST(a_flapping_service_converges_on_the_latest_version) {
         service.version = round;
         service.behaviour = round % 2 == 0 ? Behaviour::kServerError : Behaviour::kHealthy;
         std::this_thread::sleep_for(60ms);  // the outage flips faster than some polls complete
-        CHECK(!client.GetTreatment("device", "f").empty());
+        CHECK(client.GetTreatment("device", "f") != "control");
     }
 
     service.version = 9;

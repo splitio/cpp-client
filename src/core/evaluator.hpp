@@ -97,7 +97,8 @@ private:
     struct Ctx;
 
     EvaluationResult Eval(const EvaluationData& data, std::string_view key, std::optional<std::string_view> bucketing,
-                          std::string_view name, const Json* attrs, std::uint32_t depth) const;
+                          std::string_view name, const Json* attrs, std::uint32_t depth,
+                          bool apply_fallback = true) const;
     std::pair<const std::string*, std::optional<std::string>> TreatmentForFlag(
         const EvaluationData& data, const Flag& flag, std::string_view key, std::optional<std::string_view> bucketing,
         const Json* attrs, std::uint32_t depth) const;

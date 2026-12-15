@@ -1,5 +1,9 @@
 # Dart parity audit — client-side flavor
 
+> **Historical pre-fix snapshot.** The statuses and developer-local paths below describe the branch at the original
+> audit time, not the current SDK. Later fixes are recorded in `client-side-docs-conformance.md`; do not treat a GAP
+> below as current without checking that document and the code.
+
 Scope: externally visible behaviour that the Dart client-side SDK guarantees, compared with the C++ client-side flavor
 (`include/split/client_side.hpp`, `src/sdk/`, `src/runtime/`, `src/core/`).
 
@@ -156,7 +160,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 |---|---|---|---|---|---|---|
 | I1 | Service endpoint overrides, and proxy mode. | §14 | `ServiceUrls`, `FromSplitProxy` | the `runtime_*` tests use them throughout; `runtime_sync_test` (1.1 proxy fallback) | COVERED | none |
 | I2 | Headers: Bearer auth, `SplitSDKVersion`, `SplitSDKImpressionsMode`. Client-side never sends the machine IP or name. | §10, §13; `client_side_commons_wiring` | `http.cpp`, `senders.cpp` | `runtime_http_test: http_sends_sdk_headers_and_keeps_reserved_ones`, `http_metadata_skips_machine_when_ip_unknown`, `http_device_rejects_zero_response_limit_and_never_sends_machine_identifiers` | COVERED | none |
-| I3 | SDK version format is `dart_st-x.y.z` for client-side and `dart_mt-…` for server-side. | §19 | `sdk_version = "cpp-" + Version()`, and `Version()` is `0.0.0` for both flavors. | `version_test` asserts `0.0.0` | GAP | Decide on a per-flavor prefix and real version injection (CMake). Check what the backend and telemetry expect. P2 |
+| I3 | SDK version format is `dart_st-x.y.z` for client-side and `dart_mt-…` for server-side. | §19 | CMake injects the per-flavor versions from `versions/`; the service sees `cpp_st-0.1.0` and `cpp_mt-0.1.0`. | `version_test` and `sdk_version_test` check injection and wire headers | GAP | Check that the backend and telemetry accept the new language tags. P2 |
 | I4 | Log level (`logLevel`, default none). Messages follow JS levels. | §14, §16 | A `Logger` callback, default warn and error to stderr. No level setting. | `runtime_*` log captures | N/A | A C++ design choice (Python and Rust heritage). Level mismatches are listed in B12 and C9. |
 | I5 | The SDK key is validated: trimmed, non-empty. | §16 | `ValidateFactoryInstantiation` | `core_validation_test: validate_factory_and_flag_sets` | COVERED | none |
 | I6 | Telemetry. | Dart: reserved, not implemented | `runtime_telemetry` | `runtime_telemetry_test` | N/A | C++ extra. |
@@ -213,7 +217,7 @@ P1 items: B13, A4, E3, E4, E8, F8, X1, X2.
 5. **E8, non-positive rates.** Fall back to the default instead of a 1 ms busy loop. Check E9 (impressions rate clamp on client-side).
 6. **A4, key trimming, and A3, bucketing-key validation at `client(Key)`.** First decide the cross-SDK rule, because the conformance suite follows Python (untrimmed).
 7. **H2 and H4, lifecycle.** A concurrent destroy waits for the flush. Decide whether a non-first `client.Destroy()` flushes, and whether a destroyed handle stays destroyed (A6).
-8. **I3, SDK version.** A per-flavor prefix and real version injection.
+8. **I3, SDK version.** Check that the backend and telemetry accept the `cpp_st-0.1.0` and `cpp_mt-0.1.0` language tags.
 9. **X1, conformance wiring.** Fix the CMake default.
 10. Lower priority: B11 (`c` omitted for not-ready), B12 (WARN level), E2 (one fetch per cycle), E6 (4xx taxonomy), F11 (unpadded base64), F14 (auth 401 stops streaming), G8 and G9 (defaults, retry shape), C10 (`SplitView.treatments`), E13 (on-demand numbers).
 

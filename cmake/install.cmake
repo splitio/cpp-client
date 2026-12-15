@@ -8,11 +8,12 @@
 #   client_side /           split::client_side, split/client_side.hpp, split/client_side/    versions/client_side
 #     split-client-side     (find_dependency(split-commons))
 #
-# A product is installed with the commons: `cmake --install build --component commons` and then
-# `--component server_side` (tools/package-release.sh does this and makes the release archive).
+# Install commons and a product separately: `cmake --install build --component commons` and then
+# `--component server_side`. tools/package-release.sh creates one release archive for each component.
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+include(${CMAKE_CURRENT_LIST_DIR}/package-compatibility.cmake)
 
 set(SPLIT_PACKAGE_ROOT ${CMAKE_INSTALL_LIBDIR}/cmake)
 
@@ -72,9 +73,22 @@ if(SPLIT_CLIENT_SIDE)
     install(DIRECTORY include/split/client_side DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split COMPONENT client_side)
 endif()
 
-# --- licence and third-party notices (with the commons) --------------------------------------------------
-# The SDK's approved licence is separate from its third-party notices.
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk COMPONENT commons)
+# --- licence and third-party notices (with every distributed component) ---------------------------------
+# The SDK's approved licence is separate from its third-party notices. The standalone commons archive also
+# carries its changelog. Product archives are independent distributions, so they need the same licence and
+# notice metadata even though they do not contain the commons component.
+set(SPLIT_NOTICE_COMPONENTS commons)
+if(SPLIT_SERVER_SIDE)
+    list(APPEND SPLIT_NOTICE_COMPONENTS server_side)
+endif()
+if(SPLIT_CLIENT_SIDE)
+    list(APPEND SPLIT_NOTICE_COMPONENTS client_side)
+endif()
+foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+    install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk COMPONENT ${component})
+endforeach()
+install(FILES changelogs/commons.md DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/changelogs
+    COMPONENT commons)
 
 # Third-party notices, in share/doc/split-sdk/third-party. This is not the SDK's own licence.
 set(SPLIT_NOTICE_DIR ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/third-party)
@@ -87,18 +101,23 @@ foreach(name IN LISTS SPLIT_NOTICE_NAMES)
             message(FATAL_ERROR "split: licence file ${file} of ${name} not found")
         endif()
     endforeach()
-    install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name} COMPONENT commons)
+    foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+        install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name} COMPONENT ${component})
+    endforeach()
 endforeach()
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt
     "Third-party software in this build of the Harness FME C++ SDK.\n"
     "Bundled components ship their upstream licence files unchanged in the directory named after them.\n"
     "Components used from the system are listed only; their notices come with the copy you install.\n\n"
     "${_split_notice_lines}")
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR} COMPONENT commons)
+foreach(component IN LISTS SPLIT_NOTICE_COMPONENTS)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR} COMPONENT ${component})
+endforeach()
 
 # --- the package configs ---------------------------------------------------------------------------------------
 # One per library: cmake/<package>-config.cmake.in, versioned by the library's own version.
 function(split_install_package package component version)
+    split_package_version_compatibility(${version} _split_compatibility)
     set(_dir ${SPLIT_PACKAGE_ROOT}/${package})
     install(EXPORT ${package}-targets
         FILE ${package}-targets.cmake
@@ -112,7 +131,7 @@ function(split_install_package package component version)
     write_basic_package_version_file(
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake
         VERSION ${version}
-        COMPATIBILITY SameMajorVersion)
+        COMPATIBILITY ${_split_compatibility})
     install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake

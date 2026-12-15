@@ -6,7 +6,7 @@ The native client, factory and manager support server evaluation, impression and
 
 **Choose the mode explicitly.** The default uses a server-side SDK key on trusted servers. Creating a `split::client_side::SplitFactory` with a key selects local evaluation for that identity (and any others you ask the factory for) and requires a **client-side SDK key**. Never embed a server-side key on a device. The SDK cannot determine credential scope from the key string; choosing the correct credential is the application's responsibility.
 
-Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers and the conformance suite; it has **not** been verified against the live service or on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
+Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
 
 **Two entry points, one engine.** Like the Dart SDK, each flavor has its own namespace and header, and both call their factory `SplitFactory`:
 
@@ -180,7 +180,7 @@ Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. Like the Dart 
 
 Conan 2 recipes and vcpkg overlay ports for the three packages are in [`packaging/`](packaging/README.md).
 
-The install has one component per library (`commons`, `server_side`, and `client_side`), so a product can be installed without the other: `cmake --install build --component commons` followed by `--component server_side`. `tools/package-release.sh server_side build` (or `client_side`) does exactly that and writes the product's release archive, `split-server-side-<version>-<system>-<machine>.tar.gz` with a checksum and a `MANIFEST.txt` that records the commons version inside. The archive of one product contains nothing of the other.
+The install has one component per library (`commons`, `server_side`, and `client_side`), so a product can be installed without the other: `cmake --install build --component commons` followed by `--component server_side`. `tools/package-release.sh commons build` creates the commons archive, and `tools/package-release.sh server_side build` (or `client_side`) creates a separate product archive with a checksum and a `MANIFEST.txt` that records the required commons version. Install the commons and product archives separately and expose both prefixes through `CMAKE_PREFIX_PATH`. Each archive contains only its named component.
 
 - **Static** (the default). Consumers also link the SDK's dependencies; the package config finds libcurl, zlib and Threads (and OpenSSL with Redis TLS) on the consumer's machine. PCRE2 and hiredis, when the build downloaded them, are installed with the package in `lib/split-sdk/` so they cannot shadow a system copy; when the build used installed copies, the package config finds those again.
 - **Shared** (`-DBUILD_SHARED_LIBS=ON`). The dependencies are linked into the library, and consumers need nothing else at build time. Linux and macOS only: the public API has no Windows export annotations yet.
@@ -215,7 +215,7 @@ cmake --build build-sample
 ctest --test-dir build-sample --output-on-failure
 ```
 
-The `split_package` test does the whole round trip in fresh test-owned subdirectories under `SPLIT_PACKAGE_TEST_PREFIX` and the build directory. It installs the build three ways: everything at once, and then each product on its own (the commons and that product, as a release archive carries them), checking that the other product is absent. Each install is consumed by configuring, building and, for the offline sample, running it with `find_package`. It also compiles the C++20 device sample against the installed package, but never runs that networked sample or sends analytics. Successful runs remove only those fresh subdirectories; existing parent files are left untouched. Failed runs retain their artifacts for diagnosis.
+The `split_package` test does the whole round trip in fresh test-owned subdirectories under `SPLIT_PACKAGE_TEST_PREFIX` and the build directory. It installs the build three ways: everything at once, each product with a separate commons install (matching the separate commons and product release archives), and each product in its own prefix with commons in another. It checks that the other product is absent. Each install is consumed by configuring, building and, for the offline sample, running it with `find_package`. It also compiles the C++20 device sample against the installed package, but never runs that networked sample or sends analytics. Successful runs remove only those fresh subdirectories; existing parent files are left untouched. Failed runs retain their artifacts for diagnosis.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPLIT_PACKAGE_TEST_PREFIX=/tmp/split-prefix
@@ -237,7 +237,7 @@ The historical results below cover the server SDK before device support. They ar
 | Linux x86_64 (Harness Cloud CI, Ubuntu 22.04 and 24.04) | GCC 11 and 13, Clang 18 | Unit, conformance, OpenFeature, installed-package checks, ASan + UBSan and ThreadSanitizer pass (runs #10 and #11 of the Harness pipeline `cpp_client_ci`, 17 November 2026) |
 | Windows x86_64 | MSVC 2022 | Not built. `.github/workflows/ci.yml` describes a job, but it has never run and the Harness pipeline has no Windows stage |
 
-The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` is the CI that has run; it has no automatic trigger yet, so a person starts it. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
+The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` runs automatically on pull-request creation, updates and reopening through the `cpp_client_pr` trigger, and can also be started manually. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
 
 The current conformance corpus contains 354 behavior cases and 310,423 hash-vector lines. Their combined total is not a count of distinct SDK feature scenarios. Redis integration coverage requires actual fixtures, not just a successful unit-test process without them.
 

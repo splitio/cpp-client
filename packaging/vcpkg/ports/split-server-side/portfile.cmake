@@ -14,6 +14,9 @@ vcpkg_cmake_configure(
         -DSPLIT_WARNINGS_AS_ERRORS=OFF)
 vcpkg_cmake_build()
 split_install_component(server_side)
+# The split-commons port owns the shared licence and notice paths; vcpkg_install_copyright below
+# retains this product's licence without introducing a file-ownership conflict.
+file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/share/doc")
 vcpkg_cmake_config_fixup(PACKAGE_NAME split-server-side CONFIG_PATH lib/cmake/split-server-side)
 
 file(REMOVE_RECURSE "${CURRENT_PACKAGES_DIR}/debug/include" "${CURRENT_PACKAGES_DIR}/debug/share")

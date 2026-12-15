@@ -4,6 +4,8 @@ project(split-cpp-sdk
     DESCRIPTION "Harness FME C++ SDK"
     LANGUAGES CXX)
 
+include(GNUInstallDirs)
+
 # Each library has its own version, in a one-line file under versions/ (see versions/README.md), like each Dart
 # package has its own pubspec version. There is no single SDK version.
 foreach(_split_library IN ITEMS commons server_side client_side)
@@ -164,7 +166,7 @@ set_target_properties(split_commons PROPERTIES EXPORT_NAME commons)
 target_include_directories(split_commons
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-        $<INSTALL_INTERFACE:include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # The internal headers include nlohmann/json, so in-tree targets that include them (tests, the
@@ -187,7 +189,11 @@ function(split_add_product_library target export_name)
     add_library(${target} ${ARGN})
     add_library(split::${export_name} ALIAS ${target})
     set_target_properties(${target} PROPERTIES EXPORT_NAME ${export_name})
-    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(${target}
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
     target_link_libraries(${target} PUBLIC split_commons PRIVATE Threads::Threads)
     target_compile_features(${target} PUBLIC cxx_std_17)
     split_configure_target(${target})

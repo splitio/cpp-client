@@ -7,9 +7,10 @@ all three library versions are `0.0.0`.
 ## What is released
 
 Three libraries, each versioned on its own in `versions/` (see `versions/README.md`): `split_commons`,
-`split_server_side` and `split_client_side`. A product release is the archive that `tools/package-release.sh` makes:
-the commons plus that product, named after the product's version and recording the commons version it carries. The
-service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>` (server side).
+`split_server_side` and `split_client_side`. `tools/package-release.sh` creates one archive per component, named
+after that component's version. Product archives do not include commons; their manifests record the separately
+installed commons version they require. The service sees `cpp_st-<version>` (client side) or `cpp_mt-<version>`
+(server side).
 
 ## Versioning and compatibility
 
@@ -48,10 +49,11 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    number.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
-4. For each product, build and run `tools/package-release.sh PRODUCT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its
-   `.sha256`.
-5. Install the archive on a clean machine and build `examples/device` (client side) or `examples/offline` (server
-   side) against it.
+4. For each component being released, including `commons` when it changed, build and run
+   `tools/package-release.sh COMPONENT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its `.sha256`. Product archives
+   require the matching separately packaged commons.
+5. Install the commons archive, then install each required product archive on top, and build `examples/device`
+   (client side) or `examples/offline` (server side) against the resulting prefix.
 6. Tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
    changes, behaviour changes and known gaps from `docs/risk-strategy.md`.
 

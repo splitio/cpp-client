@@ -188,9 +188,9 @@ bool UniqueKeysTracker::Track(const std::string& key, const std::string& feature
     id.push_back('\0');
     id += key;
     if (filter_.Contains(id)) return false;
-    cache_[feature].insert(key);
+    const bool inserted = cache_[feature].insert(key).second;
     filter_.Add(id);
-    ++current_size_;
+    if (inserted) ++current_size_;
     return true;
 }
 

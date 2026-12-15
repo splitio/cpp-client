@@ -213,13 +213,40 @@ private:
     Key first_key_;
 };
 
-// How an adapter (the OpenFeature provider) evaluates through this product's factory: for its bound key only.
-inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
-    const SplitClient client = factory.client();
-    return EvaluationTarget{factory, client.key().matching_key,
+}  // namespace split::client_side
+
+namespace split::detail {
+
+inline EvaluationTarget MakeClientEvaluationTarget(const client_side::SplitFactory& factory,
+                                                   const client_side::SplitClient& client) {
+    EvaluationTarget target{factory,
+                            client.key().matching_key,
                             [client](const std::string&, const std::string& flag, const Attributes& attributes) {
-                                return detail::DetailsAccess::Get(client, flag, &attributes);
-                            }};
+                                return split::detail::DetailsAccess::Get(client, flag, &attributes);
+                            },
+                            {}};
+    target.rebind = [factory](const std::string& key, std::chrono::milliseconds timeout) {
+        const client_side::SplitClient next = factory.client(split::Key(key));
+        next.BlockUntilReady(timeout);
+        return MakeClientEvaluationTarget(factory, next);
+    };
+    return target;
+}
+
+}  // namespace split::detail
+
+namespace split::client_side {
+
+// How an adapter (the OpenFeature provider) evaluates through this product's factory for one key.
+// Passing a different key creates or reuses that key's client on the same factory and connection. Rebinding retains
+// each key's registration until factory shutdown, matching the Dart provider; a factory serves at most 100 keys.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory, const Key& key) {
+    return detail::MakeClientEvaluationTarget(factory, factory.client(key));
+}
+
+// The default target uses the original no-argument client call, preserving its lifecycle and post-fork behavior.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
+    return detail::MakeClientEvaluationTarget(factory, factory.client());
 }
 
 }  // namespace split::client_side

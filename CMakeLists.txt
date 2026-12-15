@@ -95,6 +95,7 @@ add_library(split_sdk
     src/runtime/http.cpp
     src/runtime/key_registry.cpp
     src/runtime/net.cpp
+    src/runtime/push.cpp
     src/runtime/recorder.cpp
     src/runtime/segment_feed.cpp
     src/runtime/senders.cpp

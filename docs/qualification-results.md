@@ -1,5 +1,11 @@
 # Qualification results
 
+> **Note on type names (12 November 2026).** This file is a historical log and is not rewritten. The runs below
+> were made before the Dart-style API and refer to `ClientSideFactory` (and, for the server side, to
+> `split::SplitFactory`). Those types were replaced by `split::client_side::SplitFactory` and
+> `split::server_side::SplitFactory`; the runs themselves were not repeated under the new names. See the README for
+> the current API.
+
 A running log of the runs that qualify the SDK for production. Each entry says what ran, on what, and
 what it does not show. See `docs/device-check-results.md` for the device-profile build and size runs.
 
@@ -91,20 +97,17 @@ same test passed 100 consecutive runs without a sanitizer. So the test is skippe
 test); the single-threaded fork test still runs under every sanitizer. TSan with this test was not run (GCC 11's
 TSan is unusable, see below).
 
-## Finding: the ASan fork test depends on test order
+## Finding: the ASan fork test hangs on GCC 11, not because of test order
 
 Found 6 November 2026 while adding the attribute-rules tests. With the new file `tests/core_attribute_rules_test.cpp`
-placed early in the `split_tests` list (eight pure tests with no threads, run before the fork tests), the Linux ASan
-build (GCC 11) hung 5 times out of 5 in `fork_inherited_factory_returns_control_and_child_factory_works`. The forked
-child spun in `__sanitizer::StaticSpinMutex::LockSlow` in the allocator, the same hazard as the finding above: the lock
-was held by a parent thread at the moment of `fork()`. The test passes alone (3 of 3). The build without the change
-passed the full suite, and so did the same code with the new file moved to the end of the list (302 tests, 0 failed).
-
-I did not find why eight thread-free tests change this. The likely reason is timing: whether another thread of the
-parent is inside the sanitizer's allocator at the moment of the fork depends on what ran before. Treat it as a
-fragility of the test under ASan, not as a defect of the new code. The new file is listed last, with a comment in
-`CMakeLists.txt`. A proper fix would be to make the single-threaded fork test skip under ASan as well, or to run it in
-its own process; that is not done.
+placed early in the `split_tests` list, the Linux ASan build (GCC 11) hung 5 times out of 5 in
+`fork_inherited_factory_returns_control_and_child_factory_works`; with the file last it passed. The test order only
+changed the odds. The real cause is the one in the finding above: GCC 11's libsanitizer does not make its allocator and
+stack-depot locks fork-safe, so when a parent thread (the SDK's sync thread) holds one at the moment of `fork()`, the
+child spins on it forever (`__sanitizer::StaticSpinMutex::LockSlow` in the atfork child handler, seen with gdb). It
+shows in about 0.5 to 1% of runs (Harness run XbOTlVbWTpikpeW51qGqew). The test is therefore skipped under ASan on GCC
+older than 12 (reported as `skip`); it still runs under ASan on GCC 13 and Clang, and everywhere without ASan. The
+file order in `CMakeLists.txt` no longer matters for this.
 
 ## Finding: GCC 11 leaks braced-list elements when a later element throws
 
@@ -240,7 +243,7 @@ identical to the JavaScript SDK, with no differences.
 | Flavor test and device end-to-end test (`runtime_flavor_test`, `runtime_device_test`) | Pass. The device test evaluates decimal and millisecond date attributes through a real `ClientSideFactory` against the mock service. |
 | macOS Debug, full suite | 288 tests, 0 failed. `split_conformance` passed (the server rules are unchanged). |
 | Linux Release (GCC 11.4), ctest | 3 of 3 passed, including conformance. |
-| Linux ASan + UBSan + LSan (GCC 11.4) | `split_tests` 302 tests, 0 failed, 6 skipped, with the new test file listed last. See the finding "the ASan fork test depends on test order". |
+| Linux ASan + UBSan + LSan (GCC 11.4) | `split_tests` 302 tests, 0 failed, 6 skipped, with the new test file listed last. See the finding "the ASan fork test hangs on GCC 11, not because of test order". |
 | Live `rules` against staging (macOS) | 28 cases and the whitelist check, all identical to the JavaScript SDK. |
 
 Not run after this change: TSan, the Linux live run, and the persistent-cache path against a real cache file (the
@@ -305,11 +308,11 @@ infinity, 20,000-name lists) never throw out of any evaluation or track call; ev
 `Destroy()`; a throwing impression listener, event handler and logger do not escape or stop the SDK; `Destroy()`
 returns within 5 s while eight threads evaluate, and when eight threads call it at once.
 
-The same checks run against `split::client::Client` (loopback mock service): hostile input to every treatment, track and
-attribute call (never throws, and the client still evaluates correctly afterwards), every method after `Destroy()`,
-throwing impression listener, event handler and logger, `Destroy()` within 5 s while eight threads evaluate, bind
-attributes, track and flush, and a service that refuses every connection (evaluation returns control, `IsReady()` stays
-false, only `BlockUntilReady` throws, `Destroy()` returns promptly).
+The same checks run against `client_side::SplitFactory` and its client (loopback mock service): hostile input to every treatment and
+track call (never throws, and the client still evaluates correctly afterwards), every method after `Destroy()`,
+throwing impression listener, event handler and logger, `Destroy()` within 5 s while eight threads evaluate, track and
+flush, and a service that refuses every connection (evaluation returns control, `IsReady()` stays false,
+`WaitUntilReady` returns false, only `BlockUntilReady` throws, `Destroy()` returns promptly).
 
 Not covered by these tests: a server that hangs mid-response (covered separately in `tests/runtime_outage_test.cpp`),
 `std::bad_alloc` (see the memory section: on Linux this is usually an OOM kill), and the constructors and

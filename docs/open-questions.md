@@ -7,18 +7,19 @@ entry when it is decided and record the decision where it belongs (header commen
 ## 1. Should creating a factory be able to fail without throwing?
 
 Raised 3 November 2026 during the host-protection audit. Status: **decided 5 November 2026: keep the throwing
-constructors and add `TryCreate`. Still open for Comcast: do they build with exceptions?**
+constructors and add `TryCreate`; extended with the Dart-style `Create` when the API was aligned with Dart (FME-21869).
+Still open for Comcast: do they build with exceptions? See [`docs/comcast-questions.md`](comcast-questions.md).**
 
 ### Decided and built
 
 The constructors still throw `SdkError`. Beside them there is a non-throwing path that returns the factory or the
 error and never throws:
 
-- `ServerSideFactory::TryCreate(sdk_key, config)`
-- `ClientSideFactory::TryCreate(sdk_key, device_key, config)`
-- `split::client::Client::TryCreate(sdk_key, matching_key, config, options)`
+- `server_side::SplitFactory::TryCreate(sdk_key, config)`
+- `client_side::SplitFactory::TryCreate(sdk_key, key, config)`
+- `server_side::SplitFactory::Create(sdk_key, config)` and `client_side::SplitFactory::Create(sdk_key, key, config)`: never throw; log the error and return a factory that does nothing, like the Dart SDK
 
-Each returns `CreateResult<T>` (`include/split/types.hpp`): `value` (an `std::optional<T>`) or `error` (an
+The `TryCreate` functions return `CreateResult<T>` (`include/split/types.hpp`): `value` (an `std::optional<T>`) or `error` (an
 `std::optional<SdkError>`), with `ok()` and `explicit operator bool`. Whatever the constructor throws comes back as the
 error with the same kind; anything that is not an `SdkError` (including `std::bad_alloc` and non-standard exceptions)
 becomes `kStart`. The conversion is one function, `detail::TryCreate` in `src/sdk/try_create.hpp`, so the constructor
@@ -27,10 +28,11 @@ and `TryCreate` cannot drift apart.
 What it does and does not give a host built with `-fno-exceptions`: the public headers compile with
 `-fno-exceptions`, and a program built that way links against the library and gets bad keys back as values (checked on
 5 November with GCC 11, C++17 and C++20). The library itself is still built with exceptions, because the internals use
-them, and `BlockUntilReady` still throws `SdkError(kTimeout)`. Such a host waits with `IsReady()` or `status()`. A
-non-throwing wait is not built; add one if Comcast needs it.
+them, and `BlockUntilReady` still throws `SdkError(kTimeout)`. Such a host waits with the non-throwing
+`WaitUntilReady(timeout)` (false on timeout), which exists on the factory and on `client_side::SplitClient`, or polls
+`IsReady()` or `status()`.
 
-**Still to ask Comcast:** is the application built with exceptions enabled, and do they compile the SDK themselves?
+**Still to ask Comcast:** is the application built with exceptions enabled, and do they compile the SDK themselves? The draft questions are in [`docs/comcast-questions.md`](comcast-questions.md).
 
 ### What the other SDKs do
 
@@ -45,20 +47,23 @@ Read from their source on 5 November 2026.
 | Dart | Returns a no-op factory and logs an error (spec section 8); never throws | `whenReady` never fires for it; `whenTimeout` fires after `readyTimeout` |
 
 Most SDKs make the failure visible to the caller: Go and Rust as a value, Java and Python by throwing. Only Dart
-makes creation succeed silently. That is why option 3 below was not taken.
+makes creation succeed silently. That is why option 3 below was first not taken as the only behavior; it was added
+later as `Create` (with the Dart alignment), next to the constructors and `TryCreate`, which still report the error.
 
 ### Options considered
 
 1. **Keep as is.** Throw `SdkError`. Taken, for the constructors.
 2. **Add a non-throwing creation path** next to the constructors. Taken (`TryCreate`). Additive, so existing code keeps
    compiling.
-3. **Return a no-op factory on failure,** as Dart does. Not taken: it hides the error on a device nobody watches, and
-   no server-side SDK does it.
+3. **Return a no-op factory on failure,** as Dart does. Not taken as the only behavior (5 November 2026): it hides the
+   error on a device nobody watches, and no server-side SDK does it. Taken later as the separate `Create` function
+   (it logs the error), so an application that must start whatever the SDK does can use it, and one that wants the
+   reason uses the constructor or `TryCreate`.
 
 ### What it blocks
 
-- The public API review before release now includes `TryCreate` and `CreateResult`.
-- The Comcast integration design, if their build disables exceptions.
+- The public API review before release now includes `Create`, `TryCreate` and `CreateResult`.
+- The Comcast integration design, if their build disables exceptions. Which creation path they use is asked in [`docs/comcast-questions.md`](comcast-questions.md).
 
 ## 2. Remote (thin) evaluation: build it, and how does a user switch to it?
 

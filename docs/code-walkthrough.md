@@ -1,6 +1,6 @@
 # C++ SDK: deep code walkthrough
 
-Repo: `cpp-client`, branch `comes-check`. Paths are relative to the repo root.
+Repo: `cpp-client`. Paths are relative to the repo root.
 
 ## 0. The big picture
 
@@ -9,7 +9,7 @@ One library serves two products: a server-side SDK and a client-side (device) SD
 Layers. Dependencies point downward only, and `tools/check-code-quality.sh` enforces this.
 
 ```
-include/split/*.hpp      public API (ServerSideFactory, ClientSideFactory, SplitClient, Config, Key ...)
+include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
 src/openfeature          optional OpenFeature provider
 src/sdk                  glue: Inner, Dispatcher, config sanitizing, public class bodies
 src/runtime              everything with I/O or threads: HTTP, sync, streaming, recorder, cache, Redis
@@ -18,21 +18,21 @@ src/core                 pure logic: parse flags, evaluate, hash, validate, impr
 
 `core` has no threads, files, network or runtime/sdk includes. That makes it deterministic and testable against the conformance corpus (310,777 cases).
 
-## 1. Creating the SDK (`ServerSideFactory` and `ClientSideFactory`)
+## 1. Creating the SDK (`server_side::SplitFactory` and `client_side::SplitFactory`)
 
 There are two entry points that share one handle type, `split::Factory` (`include/split/split.hpp`):
 
 ```cpp
-// server-side: any key, passed on every call
-split::ServerSideFactory factory("YOUR_SDK_KEY", config);        // also named split::SplitFactory
+// server-side (include <split/server_side.hpp>): any key, passed on every call
+auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY", config);
 
-// client-side: one device key, given at creation
-split::ClientSideFactory factory(client_side_sdk_key, "device-1", config);
+// client-side (include <split/client_side.hpp>): a first key at creation, more through factory.client(key)
+auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 ```
 
-Both constructors (`src/sdk/split.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes its device key; the server-side one passes `nullopt`. That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` holds the shared lifecycle methods (`client()`, `Manager()`, `BlockUntilReady`, `Destroy`, `status`, consent). Code that does not care which flavor it has, such as the OpenFeature provider, takes a `Factory`.
+Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` holds the shared lifecycle methods (`client()`, `Manager()`, `BlockUntilReady`, `Destroy`, `status`, consent). Code that does not care which flavor it has, such as the OpenFeature provider, takes a `Factory`.
 
-The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `BlockUntilReady(timeout)`.
+The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `WaitUntilReady(timeout)` (or `BlockUntilReady`, which throws on timeout).
 
 `Inner::create`, in order:
 1. `ChooseRolloutPlanSource`: one of three rollout plan sources (`kFmeCloud`, `kLocalFile`, `kSharedStore`; standalone, localhost and consumer mode in the other SDKs), picked once. All three evaluate locally.
@@ -42,7 +42,7 @@ The constructor does not wait for readiness. It validates, starts background thr
 2. `ValidateConfig`, then `sanitize` (`src/sdk/config.cpp`).
    - `ValidateConfig` throws `SdkError` for an invalid SDK key, for both Redis and a storage wrapper set together, and (client-side only) for the `localhost` key, Redis, a storage wrapper, an invalid device key, or a zero `device_max_response_bytes`.
    - `sanitize` turns the public `Config` into a `RuntimeConfig`: it clamps rates, copies network and recording settings, applies the flag-set filter, and picks the flavor.
-   - If `Inner::create` was given a device key (only `ClientSideFactory` does), the flavor is `ClientSideFlavor`. Otherwise it is `ServerSideFlavor`.
+   - If `Inner::create` was given a device key (only `client_side::SplitFactory` does), the flavor is `ClientSideFlavor`. Otherwise it is `ServerSideFlavor`.
 3. Builds the `core::Evaluator`, the `ClientOptions`, registers the factory, and builds the `Dispatcher` (the events thread).
 4. Starts the chosen source (`StartFromFmeCloud`, `StartFromLocalFile` or `StartFromSharedStore`). On any failure it calls `Destroy()` and rethrows as an `SdkError`.
 
@@ -54,7 +54,7 @@ The constructor does not wait for readiness. It validates, starts background thr
 2. Build the `InMemoryStorage`, the `SplitsApi` and the `SyncContext` (`src/runtime/sync.cpp`).
 3. Ask the flavor for a segment feed: `flavor->MakeSegmentFeed(...)`.
    - Server side: `SegmentDefinitions`. It downloads the members of each referenced segment.
-   - Client side: `DeviceMemberships`. It fetches only this device's memberships.
+   - Client side: `ClientMemberships`. It fetches the memberships of each served key (the first key with the initial sync; keys added with `factory.client(key)` on their own threads), never segment definitions.
 4. Build `Recorder`, `Senders` and `DataSync`.
 5. Optional disk cache: `DeviceCache` is created only if the flavor gives a non-empty `CacheIdentity()` and the cache is configured. `LoadCache()` then seeds the storage from disk and fires "ready from cache".
 6. Start two threads:
@@ -84,14 +84,14 @@ Storage (`src/runtime/storage.hpp/.cpp`):
 - Readers hold an immutable `shared_ptr<const Snapshot>`. A reader never blocks on a writer and never sees a half-applied update.
 - Change numbers never move backward (`Stale()`), except `till == -1` and `clear`, which are always applied.
 - `Snapshot` implements `core::ClientData`, which is how `core` reads flags without knowing about storage.
-- In client-side mode, `SegmentContains` answers from the device memberships, and throws if asked about any other key. The evaluator turns that throw into the `exception` label.
+- In client-side mode, `SegmentContains` answers from the device memberships, and throws if asked about a key with no memberships stored. `Inner` only evaluates keys that are served and ready, so the throw is a safety net: the evaluator would turn it into the `exception` label.
 
 ## 4. The two flavors, side by side
 
 | Concern | Server side | Client side |
 |---|---|---|
-| Entry point | `ServerSideFactory` | `ClientSideFactory` (or the bound `split::client::Client`) |
-| Who it serves | any key | one device key only |
+| Entry point | `server_side::SplitFactory` | `client_side::SplitFactory` |
+| Who it serves | any key | the keys it was asked for (`factory.client(key)`), each ready on its own |
 | Segments | `/segmentChanges` per segment, worker pool | `/memberships/{key}` |
 | Streaming auth | plain | adds the user key query |
 | Streaming channels | status, flags, segments | status, flags, memberships |
@@ -106,10 +106,10 @@ All of this lives in `src/runtime/flavor.hpp/.cpp`. The rule in `CONTRIBUTING.md
 
 Call: `SplitClient::GetTreatment(key, flag, attributes, options)`.
 
-1. `SplitClient` (`src/sdk/split.cpp`) calls `Inner::treatment`.
+1. `SplitClient` (`src/sdk/split.cpp`; for a client-side factory `client_side::SplitClient` in `src/sdk/client_side.cpp`, which supplies its bound key) calls `Inner::treatment`.
 2. `Inner::evaluate<>` (`src/sdk/inner.cpp`):
-   - checks `AcceptsKey`. In device mode a key other than the device key is rejected.
-   - gets the current state (not ready, ready, destroyed) and a storage snapshot.
+   - checks `AcceptsKey`. A client-side factory rejects (logs, returns control, records nothing) a key it does not serve: a `client_side::SplitClient` is bound to a served key, so this only happens through the key-per-call handle of `split::Factory::client()`.
+   - gets the state of that key (not ready, ready, destroyed; `Inner::StateFor`, per key on a client-side factory) and a storage snapshot.
    - builds a short-lived `core::Client` over that snapshot.
    - calls `core::Client::GetTreatmentDetails`.
    - on any exception returns the fallback treatment (`control`).
@@ -151,8 +151,8 @@ Parsing happens once, when flags arrive (`CompileMatcher`), so evaluation only w
 
 After evaluation `Inner::evaluate<>` calls `Recorder::RecordTreatment` (`src/runtime/recorder.cpp`):
 1. Records latency in telemetry.
-2. Drops impressions the flavor does not serve (client side: keys other than the device key).
-3. If consent is `Declined`: queue nothing, count nothing. Only the listener sees them.
+2. Drops impressions the flavor does not serve (client side: keys the factory is not serving).
+3. If consent is `Declined`: queue nothing, count nothing, and return nothing for the impression listener.
 4. Runs `ImpressionsManager::process` (`src/core/impressions.cpp`). The mode decides what happens:
    - `DEBUG`: log every impression.
    - `OPTIMIZED`: an observer remembers the last time each impression was seen. An impression already seen this hour is not logged, but it is counted. First-time or older ones are logged.
@@ -213,21 +213,14 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 A thin adapter. The OpenFeature evaluation context maps to a `Key` and `Attributes`, and the typed methods (bool, string, number, object) call `GetTreatmentWithConfig`. It maps treatments to typed values, and maps SDK errors to OpenFeature error codes.
 
-## 12. The device-only wrapper (`include/split/client.hpp`, `src/sdk/client.cpp`)
+## 12. Cache (`src/runtime/cache.cpp`)
 
-`split::client::Client` is a convenience class for the client-side SDK. It binds a matching key (and optional bucketing key) once, so calls become `client.GetTreatment("flag")`.
-- It can hold bound attributes. They are merged with per-call attributes, and the per-call ones win.
-- With `persistent_attributes`, it saves the bound attributes to a file next to the cache. The file name is a hash of the SDK key and matching key. It is written to a temp file, then renamed, with owner-only permissions.
-- It builds a `ClientSideFactory` with the matching key.
-
-## 13. Cache (`src/runtime/cache.cpp`)
-
-Client-side only. File name: `<prefix>-split-cache-<fnv1a fingerprint>.json`. The fingerprint comes from the flavor's identity (SDK key, device key, flag-set filter), so a cache never loads under another identity.
+Client-side only. File name: `<prefix>-split-cache-<fnv1a fingerprint>.json`. The fingerprint comes from the flavor's identity (SDK key, first key, flag-set filter; only the first key is persisted), so a cache never loads under another identity.
 - Load checks, in order: file size limit, format version, fingerprint, `clear_on_init` (once per day), expiry (minimum 24 hours), and that all sections are present. Any failure means "ignore the cache".
 - Save is throttled (`kMinSaveInterval`), written to `.tmp`, set to owner-only permissions, then renamed over the target. A write failure is logged once and never affects evaluation.
 - A cache hit fires `kSdkReadyFromCache`, so a device can evaluate from the last known flags before the network answers.
 
-## 14. Concurrency model, in one place
+## 13. Concurrency model, in one place
 
 - Evaluation threads: lock-free reads of an immutable snapshot, plus short mutexes in the recorder.
 - `sync_thread_`: all flag, segment and membership fetching, and streaming supervision.
@@ -236,33 +229,33 @@ Client-side only. File name: `<prefix>-split-cache-<fnv1a fingerprint>.json`. Th
 - Dispatcher thread: all user callbacks.
 - Shared state goes through: the `InMemoryStorage` pointer swap, the `FlagLock`, the recorder's per-queue mutexes, and the `FlushSignals` wakeups.
 
-## 15. How initialisation compares with the Dart SDK
+## 14. How initialisation compares with the Dart SDK
 
 The Dart SDK was read from `split_factory.dart`, `dependency_container.dart`, `sync_manager.dart` and `client_readiness.dart`.
 
 | Aspect | Dart | C++ |
 |---|---|---|
-| Entry point | `SplitFactory.Create(...)` in one of two packages | `ServerSideFactory` or `ClientSideFactory` in one library |
+| Entry point | `SplitFactory.Create(...)` in one of two packages | `server_side::SplitFactory` or `client_side::SplitFactory` in one library |
 | Flavor chosen by | which package you import | which factory class you construct |
 | Rollout plan source chosen by | nothing: there is one source | the SDK key and config (`"localhost"`, Redis, storage wrapper); no source argument |
-| Bad SDK key or key | logs an error, returns a NoOp factory, never throws | the constructor throws `SdkError`; `TryCreate` returns it as a value instead |
+| Bad SDK key or key | logs an error, returns a NoOp factory, never throws | `Create` does the same (`Inner::CreateNoOp`); the constructor throws `SdkError`, `TryCreate` returns it as a value |
 | Constructor work | builds the object graph; startup runs in a fire-and-forget `Future` | builds the graph and starts two real threads |
 | First sync | `initialSync()`, then streaming (unawaited), then recorders | `SyncAll` with backoff, then streaming or polling; delivery thread starts alongside |
-| Waiting for ready | `whenReady()` Future | blocking `BlockUntilReady(timeout)` |
-| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | only inside `BlockUntilReady`; fires `kSdkReadyTimedOut` and throws |
-| Readiness | per client (`ClientReadiness`) | one state per factory |
+| Waiting for ready | `whenReady()` Future | blocking `WaitUntilReady(timeout)` (false on timeout) or `BlockUntilReady(timeout)` (throws); per key on `client_side::SplitClient` |
+| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | only inside `WaitUntilReady` / `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and, for `BlockUntilReady`, throws |
+| Readiness | per client (`ClientReadiness`) | per key on a client-side factory (flags plus that key's memberships); one state per server-side factory |
 
-Not checked: whether Dart's `syncAll` retries internally, and whether C++ has any timer armed at creation beyond `BlockUntilReady`.
+Not checked: whether Dart's `syncAll` retries internally, and whether C++ has any timer armed at creation beyond the wait calls.
 
 Localhost and consumer modes, and the Redis and storage-wrapper code, have no counterpart in Dart.
 
-## 16. What I read and what I only skimmed
+## 15. What I read and what I only skimmed
 
-Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/client.cpp`, `sdk/split.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
+Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/split.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
 
 Described from structure and earlier work, not re-read line by line this time: the localhost, consumer, Redis, pluggable and OpenFeature sources, `core/validation.cpp`, `core/model.cpp`, the HTTP/curl layer, and the supervisor and SSE session internals.
 
-## 17. Harness Configs and AI config (optional, `SPLIT_CONFIGS`)
+## 16. Harness Configs and AI config (optional, `SPLIT_CONFIGS`)
 
 A separate client, `split::ConfigsClient` (`include/split/configs.hpp`), that reuses the evaluator but not the factory or the runtime above. The protocol is in beta, so it is isolated behind a CMake option and its own classes.
 

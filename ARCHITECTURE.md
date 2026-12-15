@@ -22,7 +22,7 @@ src/core/             Pure logic. No threads, files or network. Same input, same
 | `src/runtime` | `Runtime` (standalone sync and delivery threads), `Consumer` (reads what an external synchronizer wrote to Redis or a custom store), `Localhost` (flags from a file), HTTP over libcurl, streaming, device cache, recorder, telemetry, Redis | `core`, libcurl, hiredis |
 | `src/sdk` | `Inner` (state shared by the factory, clients and manager), `Dispatcher` (events thread), configuration sanitizing, the public classes | `core`, `runtime` |
 | `src/openfeature` | `SplitProvider` | public API only |
-| `include/split` | `ServerSideFactory`, `ClientSideFactory`, `SplitClient`, `split::client::Client`, `Config`, types | standard library |
+| `include/split` | `server_side::SplitFactory`, `client_side::SplitFactory`, `SplitClient`, `Config`, types | standard library |
 
 Why `core` is kept pure: the evaluator is the part that must agree with every other Harness SDK.
 Keeping it free of I/O lets the shared conformance suite run it directly, and lets it be tested without
@@ -63,20 +63,39 @@ The `kFmeCloud` source serves two products from one implementation:
 
 | | Server-side | Client-side (device) |
 | --- | --- | --- |
-| Entry point | `split::ServerSideFactory`, `SplitClient` (key per call) | `split::ClientSideFactory`, or `split::client::Client` (key bound once) |
+| Entry point | `split::server_side::SplitFactory`, `SplitClient` (key per call) | `split::client_side::SplitFactory` (a client bound to each served key) |
 | Selected by | the entry point you construct | the entry point you construct (it takes the device key) |
 | Rules | `/splitChanges` | `/splitChanges` |
-| Segments | `/segmentChanges` (all members) | `/memberships/{key}` (this key only) |
+| Segments | `/segmentChanges` (all members) | `/memberships/{key}` (each served key) |
+| Keys | any, per call | the first key plus up to 99 more (`KeyRegistry`); readiness and events are per key |
 | Persistence | none | optional device cache on disk |
 | Streaming | optional | on by default |
 
 Everything in `core`, the HTTP layer, the recorder and the evaluator is shared by both.
 
+### Several keys in a client-side factory
+
+A `client_side::SplitFactory` serves a set of matching keys, like the Dart, JavaScript and Java client SDKs. The pieces:
+
+| Piece | Where | Role |
+| --- | --- | --- |
+| `KeyRegistry` | `runtime/key_registry.hpp` | The served keys: the first one, given at creation, and up to 99 added later. Shared by the flavor (`Serves`, auth query) and the feed. Its version changes with every add or remove. |
+| `ClientMemberships` | `runtime/segment_feed.cpp` | One `KeyMemberships` per key. The first is fetched by the initial sync and is what readiness waits for; every other key is fetched on its own thread with retry and backoff, so a slow key never holds the others back. |
+| `Snapshot` memberships | `runtime/storage.hpp` | Copy-on-write map key to memberships. A key with none stored is not loaded, and evaluating it throws, which `Inner` never allows to happen (see below). |
+| Streaming | `runtime/push.cpp` | The token covers every key's membership channel. A change of the registry version makes the connection renew its token. Notifications are matched to keys by `MembershipKeyHash`. |
+| Readiness | `Inner::StateFor`, `OnFlagsReady`, `OnMembershipsLoaded` | A key is ready when the flags are ready and its memberships are loaded; the first key is also ready from the device cache. Not ready means control and a `not ready` impression. |
+| Events | `Dispatcher` scopes | One scope (events state machine and handlers) per key. Flag and rule-based-segment updates go to every scope; a membership update goes to the scope of its key; `kSdkReady` and `kSdkReadyTimedOut` go to one scope. |
+| NoOp | `Inner::CreateNoOp` | What `Create` returns for a failed factory and `client(key)` for an invalid or refused key. Every method answers control, false or nothing. |
+
+Only the first key is persisted in the device cache (its identity is part of the cache fingerprint), and
+`SplitClient::Destroy()` on it does nothing; the others are unregistered, which stops their fetches, drops their
+memberships and scope, and renews the streaming token.
+
 ### The flavour seam
 
 The two products differ in a fixed set of places, and `runtime/flavor.hpp` names all of them. `Flavor`
 is chosen once, in `sdk/config.cpp` (`MakeClientSideFlavor` when `Inner::create` is given a device key, which
-only `ClientSideFactory` does, otherwise `MakeServerSideFlavor`), and travels in `RuntimeConfig`. The shared runtime asks it instead of
+only `client_side::SplitFactory` does, otherwise `MakeServerSideFlavor`), and travels in `RuntimeConfig`. The shared runtime asks it instead of
 testing `device_key`:
 
 | Question | `Flavor` member |

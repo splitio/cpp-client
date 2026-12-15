@@ -94,6 +94,7 @@ add_library(split_sdk
     src/runtime/consumer.cpp
     src/runtime/delivery.cpp
     src/runtime/flavor.cpp
+    src/runtime/fork.cpp
     src/runtime/http.cpp
     src/runtime/key_registry.cpp
     src/runtime/localhost.cpp
@@ -107,7 +108,8 @@ add_library(split_sdk
     src/runtime/status.cpp
     src/runtime/storage.cpp
     src/runtime/sync.cpp
-    src/runtime/telemetry.cpp)
+    src/runtime/telemetry.cpp
+    src/sdk/dispatcher.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
 # "cpp_mt-<version>" from it (see include/split/version.hpp).

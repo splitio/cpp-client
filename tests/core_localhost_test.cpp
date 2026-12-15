@@ -91,6 +91,18 @@ SPLIT_TEST(localhost_yaml_stray_closer_in_flow_sequence_is_rejected) {
     CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("[a, b }]\n"); }));
 }
 
+SPLIT_TEST(localhost_yaml_flow_mapping_unquotes_keys) {
+    const auto flags = split::core::ParseYamlDefinitions(
+        "- f:\n    treatment: on\n    config: {\"color\": \"blue\", 'mode': \"on\", plain: 1}\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    if (flags.size() != 1) return;
+    const auto config = split::core::Json::parse(flags[0]["configurations"]["on"].get<std::string>());
+    CHECK_EQ(config["color"], "blue");
+    CHECK_EQ(config["mode"], "on");
+    CHECK_EQ(config["plain"], 1);
+    CHECK(!config.contains("\"color\""));
+}
+
 SPLIT_TEST(localhost_store_segment_updates) {
     LocalhostStore store;
     CHECK(!store.SegmentChangeNumber("beta"));

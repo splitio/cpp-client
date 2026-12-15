@@ -86,7 +86,11 @@ add_library(split_sdk
     src/core/semver.cpp
     src/core/unicode.cpp
     src/core/unicode_tables.cpp
-    src/core/validation.cpp)
+    src/core/validation.cpp
+    src/runtime/cache.cpp
+    src/runtime/net.cpp
+    src/runtime/storage.cpp
+    src/runtime/telemetry.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
 # "cpp_mt-<version>" from it (see include/split/version.hpp).
@@ -132,6 +136,7 @@ add_executable(split_tests
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
+    tests/runtime_telemetry_cache_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").
     tests/core_attribute_rules_test.cpp)

@@ -288,17 +288,17 @@ int main(int argc, char** argv) {
         for (auto& r : results) {
             const std::string reference = rel + "::" + r.id;
             const auto k = known.find(reference);
-            if (k != known.end()) {
-                if (r.actual == k->second && !SameOutcome(r.expected, r.actual)) {
+            if (SameOutcome(r.expected, r.actual)) {
+                ++passed;
+                if (verbose) std::cout << "PASS " << reference << "\n";
+            } else if (k != known.end()) {
+                if (r.actual == k->second) {
                     ++differences;
                     if (verbose) std::cout << "DIFF " << reference << " (documented)\n";
                 } else {
                     ++failed;
                     failures.push_back({reference + " [stale known difference]", k->second, r.actual});
                 }
-            } else if (SameOutcome(r.expected, r.actual)) {
-                ++passed;
-                if (verbose) std::cout << "PASS " << reference << "\n";
             } else {
                 ++failed;
                 failures.push_back({reference, r.expected, r.actual});

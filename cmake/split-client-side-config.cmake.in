@@ -2,7 +2,7 @@
 
 include(CMakeFindDependencyMacro)
 
-# The shared library this product was built against.
+# The minimum compatible commons. Its version file enforces the same 0.x minor or post-1.0 major.
 find_dependency(split-commons @SPLIT_COMMONS_VERSION@ CONFIG)
 
 include("${CMAKE_CURRENT_LIST_DIR}/split-client-side-targets.cmake")

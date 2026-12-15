@@ -81,10 +81,11 @@ std::optional<int> CmpIntFloat(const Int128& i, double f) noexcept {
     if (std::isnan(f)) {
         return std::nullopt;
     }
-    if (f >= 1.7e38) {
+    constexpr double kInt128Limit = 170141183460469231731687303715884105728.0;  // 2^127
+    if (f >= kInt128Limit) {
         return -1;
     }
-    if (f <= -1.7e38) {
+    if (f <= -kInt128Limit) {
         return 1;
     }
     const double floor = std::floor(f);

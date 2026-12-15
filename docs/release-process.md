@@ -23,7 +23,9 @@ must be `split-commons-v<version>`, matching `versions/commons`.
 
 Tag the verified release commit `split-commons-v<version>` and push that tag. The `Commons release checks` workflow
 checks the tag, changelog, and vcpkg manifest versions and repeats the standalone archive check without building
-either product. It does not upload artifacts, create a GitHub or Harness release, or publish to a package registry.
+either product. It deliberately passes `LIBRARIES=commons` to the shared packaging-version validator; the normal
+`split_packaging_versions` test still checks all three ports. The tag workflow does not upload artifacts, create a
+GitHub or Harness release, or publish to a package registry.
 
 ## Versioning and compatibility
 

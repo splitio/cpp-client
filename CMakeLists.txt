@@ -159,7 +159,6 @@ split_configure_target(split_sdk)
 if(SPLIT_SANITIZER_FLAGS)
     target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
-include(cmake/shared-isolation.cmake)
 
 if(SPLIT_BUILD_TESTS)
 add_executable(split_tests
@@ -244,6 +243,7 @@ endif()
 
 if(SPLIT_BUILD_TESTS)
 enable_testing()
+include(cmake/shared-isolation.cmake)
 add_test(NAME split_tests COMMAND split_tests)
 add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
     -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

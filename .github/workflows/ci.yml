@@ -108,9 +108,9 @@ jobs:
         run: ctest --test-dir build -R "^split_openfeature_tests$" --output-on-failure --no-tests=error
 
   # Installs a Release build into a prefix outside the checkout and builds examples/offline against
-  # it with find_package(split-sdk CONFIG REQUIRED) alone (the split_package test). The openfeature
+  # it with find_package(split-server-side CONFIG REQUIRED) alone (the split_package test, which also installs each product on its own). The openfeature
   # rows install the provider against an installed Abseil and also build and run the OpenFeature
-  # sample through find_package(split-sdk CONFIG REQUIRED COMPONENTS openfeature).
+  # sample through find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature).
   package:
     name: package (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -155,7 +155,7 @@ jobs:
           -DSPLIT_REQUIRE_OPENFEATURE_INSTALL=${{ matrix.openfeature }}
           -DSPLIT_PACKAGE_TEST_PREFIX=${{ runner.temp }}/split-prefix
       - name: Build
-        run: cmake --build build --target ${{ matrix.openfeature == 'ON' && 'split_sdk split_openfeature' || 'split_sdk' }}
+        run: cmake --build build --target ${{ matrix.openfeature == 'ON' && 'split_commons split_server_side split_client_side split_openfeature' || 'split_commons split_server_side split_client_side' }}
       - name: Build shared dependency isolation checks
         if: ${{ matrix.shared == 'ON' }}
         run: cmake --build build --target split_shared_isolation_preloaded split_shared_isolation_application
@@ -164,6 +164,15 @@ jobs:
         run: ctest --test-dir build -R "^split_shared_isolation_" --output-on-failure --no-tests=error
       - name: Install and build the sample
         run: ctest --test-dir build -R "^split_package$" --output-on-failure --no-tests=error
+      - name: Make the per-product release archives
+        if: ${{ runner.os != 'Windows' }}
+        shell: bash
+        run: |
+          extra=""
+          if [ "${{ matrix.openfeature }}" = "ON" ]; then extra="--with-openfeature"; fi
+          tools/package-release.sh server_side build "${{ runner.temp }}/dist" $extra
+          tools/package-release.sh client_side build "${{ runner.temp }}/dist" $extra
+          ls -l "${{ runner.temp }}/dist"
 
   # The Redis consumer round trips against throwaway local fixtures: a single node, a sentinel, a
   # cluster, and TLS single/cluster/sentinel servers with certificates from a CA generated for this

@@ -4,7 +4,6 @@
 #include <iostream>
 #include <string>
 
-#include <split/split.hpp>
 #include "split/client_side.hpp"
 
 #ifdef SPLIT_SAMPLE_OPENFEATURE
@@ -38,7 +37,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     try {
-        split::Config config;
+        split::client_side::Config config;
         config.streaming_enabled = false;
         // Never print messages that could contain request details or credentials.
         config.logger = [](split::LogLevel, const std::string&) {};
@@ -53,8 +52,7 @@ int main(int argc, char** argv) {
             api.Shutdown();
 #else
             factory.BlockUntilReady(std::chrono::seconds(10));
-            const auto result = factory.client().GetTreatmentDetails(argv[1]);
-            const bool succeeded = !result.error.has_value();
+            const bool succeeded = factory.client().GetTreatment(argv[1]) != "control";
 #endif
             std::cout << (succeeded ? "Evaluation succeeded.\n" : "Evaluation used a safe fallback.\n");
             factory.Destroy();

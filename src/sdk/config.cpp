@@ -57,10 +57,6 @@ void InstallForkHandlers() {
 #endif
 }
 
-// `connectionTimeout` default, and the timeout used while it is left at that default.
-constexpr std::chrono::milliseconds kDefaultConnectionTimeout{1500};
-constexpr std::chrono::milliseconds kDefaultRequestTimeout{5000};
-
 core::ImpressionsMode ToCore(ImpressionsMode mode) {
     switch (mode) {
         case ImpressionsMode::kDebug: return core::ImpressionsMode::kDebug;
@@ -177,7 +173,7 @@ std::string HomeDirectory() {
 
 namespace {
 
-void CopyRecording(const Config& config, runtime::RuntimeConfig& rc, core::Logs& logs) {
+void CopyRecording(const CommonConfig& config, runtime::RuntimeConfig& rc, core::Logs& logs) {
     rc.metrics_refresh_rate = config.metrics_refresh_rate;
     if (config.metrics_refresh_rate < std::chrono::seconds(60)) {
         core::AddWarning(logs, "metricRefreshRate parameter minimum value is 60 seconds, defaulting to 3600 seconds.");
@@ -188,8 +184,8 @@ void CopyRecording(const Config& config, runtime::RuntimeConfig& rc, core::Logs&
     rc.impressions_queue_size = config.impressions_queue_size;
     if (config.impressions_queue_size == 0) {
         core::AddWarning(logs, "impressionsQueueSize must be greater than 0, defaulting to " +
-                                   std::to_string(Config{}.impressions_queue_size) + ".");
-        rc.impressions_queue_size = Config{}.impressions_queue_size;
+                                   std::to_string(CommonConfig{}.impressions_queue_size) + ".");
+        rc.impressions_queue_size = CommonConfig{}.impressions_queue_size;
     }
     rc.events_push_rate = config.events_push_rate;
     rc.events_first_push_window = config.events_first_push_window;
@@ -197,21 +193,19 @@ void CopyRecording(const Config& config, runtime::RuntimeConfig& rc, core::Logs&
     rc.events_queue_size = config.events_queue_size;
     if (config.events_queue_size == 0) {
         core::AddWarning(logs, "eventsQueueSize must be greater than 0, defaulting to " +
-                                   std::to_string(Config{}.events_queue_size) + ".");
-        rc.events_queue_size = Config{}.events_queue_size;
+                                   std::to_string(CommonConfig{}.events_queue_size) + ".");
+        rc.events_queue_size = CommonConfig{}.events_queue_size;
     }
 }
 
-void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
+void CopyNetwork(const CommonConfig& config, runtime::RuntimeConfig& rc) {
     rc.urls.sdk = config.urls.sdk;
     rc.urls.events = config.urls.events;
     rc.urls.auth = config.urls.auth;
     rc.urls.telemetry = config.urls.telemetry;
     rc.urls.streaming = config.urls.streaming;
-    const auto timeout =
-        config.connection_timeout == kDefaultConnectionTimeout ? kDefaultRequestTimeout : config.connection_timeout;
-    rc.connect_timeout = timeout;
-    rc.read_timeout = timeout;
+    rc.connect_timeout = config.connection_timeout;
+    rc.read_timeout = config.read_timeout.value_or(config.connection_timeout);
     if (config.proxy) {
         rc.proxy = runtime::ProxyConfig{config.proxy->url, config.proxy->basic_auth, config.proxy->bearer_token};
     }
@@ -221,29 +215,10 @@ void CopyNetwork(const Config& config, runtime::RuntimeConfig& rc) {
     rc.header_hook = config.header_hook;
 }
 
-// Client-side SDKs serve one key, keep an optional cache on disk, and never report the host.
-void ApplyClientSide(const Config& config, const std::string& device_key, runtime::RuntimeConfig& rc,
-                     core::Logs& logs) {
-    rc.flavor = runtime::MakeClientSideFlavor(device_key);
-    rc.sdk_version = ClientSideSdkVersion();
-    rc.max_response_bytes = config.device_max_response_bytes;
-    if (config.device_cache) {
-        if (config.device_cache->directory.empty()) {
-            core::AddWarning(logs, "config: device_cache.directory is empty; the persistent cache is off.");
-        } else {
-            rc.cache = runtime::CacheConfig{config.device_cache->directory, config.device_cache->expiration,
-                                            config.device_cache->clear_on_init, config.device_cache->prefix};
-        }
-    }
-    rc.ip_addresses_enabled = false;
-    rc.machine_name.reset();
-    rc.machine_ip.reset();
-}
-
-void ApplyFlagSets(const Config& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
-    if (!config.flag_sets_filter) return;
+void ApplyFlagSets(const CommonConfig& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
+    if (!config.flag_filter) return;
     auto& init = rc.telemetry_init;
-    const auto& sets = *config.flag_sets_filter;
+    const auto& sets = config.flag_filter->sets();
     std::vector<core::Input> items;
     for (const auto& s : sets) items.push_back(core::Input::string(s));
     auto valid = core::ValidateFlagSets(logs, core::Input::List(std::move(items)), "SDK Config");
@@ -259,7 +234,7 @@ void ApplyFlagSets(const Config& config, runtime::RuntimeConfig& rc, core::Logs&
 }
 
 // What the telemetry init report says about the configuration.
-void DescribeForTelemetry(const Config& config, runtime::RuntimeConfig& rc) {
+void DescribeForTelemetry(const CommonConfig& config, runtime::RuntimeConfig& rc) {
     auto& init = rc.telemetry_init;
     const ServiceUrls defaults;
     init.sdk_url_overridden = config.urls.sdk != defaults.sdk;
@@ -270,7 +245,7 @@ void DescribeForTelemetry(const Config& config, runtime::RuntimeConfig& rc) {
     init.impression_listener = static_cast<bool>(config.impression_listener);
 }
 
-core::FallbackTreatmentsConfig SanitizedFallbacks(const Config& config, core::Logs& logs) {
+core::FallbackTreatmentsConfig SanitizedFallbacks(const CommonConfig& config, core::Logs& logs) {
     core::FallbackTreatmentsConfig fallback;
     if (config.fallback_treatments.global) {
         fallback.global = core::FallbackTreatment{config.fallback_treatments.global->treatment,
@@ -286,23 +261,21 @@ core::FallbackTreatmentsConfig SanitizedFallbacks(const Config& config, core::Lo
 
 }  // namespace
 
-Sanitized Sanitize(const Config& config, const std::string& sdk_key, core::Logs& logs, bool consumer,
+Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+                   const std::string& sdk_key, core::Logs& logs, bool consumer,
                    const std::optional<std::string>& device_key) {
-    runtime::RuntimeConfig rc(sdk_key);
+    runtime::RuntimeConfig rc(sdk_key, edition.MakeFlavor(device_key), edition.sdk_version());
     CopyNetwork(config, rc);
     CopyRecording(config, rc, logs);
     rc.streaming_enabled = config.streaming_enabled;
     rc.labels_enabled = config.labels_enabled;
-    rc.ip_addresses_enabled = config.ip_addresses_enabled;
-    rc.machine_name = config.machine_name;
-    rc.machine_ip = config.machine_ip;
     rc.consent = config.user_consent == UserConsent::kGranted    ? runtime::Consent::kGranted
                  : config.user_consent == UserConsent::kDeclined ? runtime::Consent::kDeclined
                                                                  : runtime::Consent::kUnknown;
     rc.sync_enabled = config.sync_enabled;
     rc.retry_enabled = config.retry_enabled;
     rc.flush_timeout = config.flush_timeout;
-    if (device_key) ApplyClientSide(config, *device_key, rc, logs);
+    edition.Configure(config, product, rc, logs);
     // After the flavor is known: the client-side flavor keeps any positive impressions period.
     rc.impressions_refresh_rate = runtime::RuntimeConfig::SanitizeImpressionsRefreshRate(
         rc.impressions_mode, config.impressions_refresh_rate, *rc.flavor);

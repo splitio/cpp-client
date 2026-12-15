@@ -2,11 +2,15 @@
 #include <string>
 #include <thread>
 
+#include <curl/curl.h>
+
 #include "check.hpp"
+#include "client_side/flavor.hpp"
 #include "mock_server.hpp"
 #include "runtime/api.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/http.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split_test::MockServer;
@@ -16,7 +20,7 @@ namespace {
 const char* kKey = "sdk-key-for-tests-1234";
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c(kKey);
+    RuntimeConfig c = ServerRuntimeConfig(kKey);
     c.machine_ip = "10.1.2.3";
     c.machine_name = "test-host";
     return c;
@@ -67,7 +71,7 @@ SPLIT_TEST(http_device_path_keeps_special_and_dot_keys_in_one_component) {
 }
 
 SPLIT_TEST(http_metadata_skips_machine_when_ip_unknown) {
-    RuntimeConfig c(kKey);
+    RuntimeConfig c = ServerRuntimeConfig(kKey);
     c.ip_addresses_enabled = false;
     const auto meta = SdkMetadata::FromConfig(c);
     CHECK_EQ(meta.machine_name, std::string("NA"));
@@ -320,4 +324,23 @@ SPLIT_TEST(auth_errors_never_echo_response_bodies) {
             CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
         }
     }
+}
+
+// A custom CA bundle is either enforced or refused, never silently ignored: the Secure Transport backend
+// would trust the system store instead, so it answers with a configuration error.
+SPLIT_TEST(http_custom_ca_is_refused_where_the_backend_would_ignore_it) {
+    const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+    if (info == nullptr || info->ssl_version == nullptr ||
+        std::string(info->ssl_version).find("SecureTransport") == std::string::npos) {
+        return;
+    }
+    auto c = MakeConfig();
+    c.tls.ca_pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    bool refused = false;
+    try {
+        HttpClient(c).Get("https://127.0.0.1:9/api", "x", {}, {});
+    } catch (const HttpError& e) {
+        refused = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(refused);
 }

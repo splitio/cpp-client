@@ -54,7 +54,7 @@ Json MakeFlag(const std::string& name, const std::string& treatment, const std::
 }
 
 // Flags named "t0", "t1", ... with these treatments, after the fixed flags.
-split::Config MakeLocalhostConfig(const std::vector<std::string>& treatments = {}) {
+split::server_side::Config MakeLocalhostConfig(const std::vector<std::string>& treatments = {}) {
     static int n = 0;
     const auto dir = std::filesystem::temp_directory_path() /
                      ("split-of-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
@@ -74,7 +74,7 @@ split::Config MakeLocalhostConfig(const std::vector<std::string>& treatments = {
         defs.push_back(MakeFlag("t" + std::to_string(i), treatments[i]));
     const Json flags{{"ff", {{"d", defs}, {"s", -1}, {"t", 1}}}, {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.split_file = (dir / "flags.json").string();
     cfg.segment_directory = dir.string();
     cfg.logger = [](split::LogLevel, const std::string&) {};
@@ -87,7 +87,7 @@ split::server_side::SplitFactory MakeFactory() {
 
 // A networked SDK that cannot reach its service, so it never becomes ready.
 split::server_side::SplitFactory UnreachableFactory() {
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:9");
     cfg.streaming_enabled = false;
     cfg.flush_timeout = std::chrono::milliseconds(100);
@@ -129,7 +129,7 @@ struct DeviceImpressions {
 };
 
 split::client_side::SplitFactory DeviceFactory(const split_test::MockServer& server, DeviceImpressions& impressions) {
-    split::Config cfg;
+    split::client_side::Config cfg;
     cfg.urls = split::ServiceUrls::FromSplitProxy(server.Url());
     cfg.streaming_enabled = false;
     cfg.flush_timeout = std::chrono::milliseconds(100);
@@ -200,7 +200,7 @@ SPLIT_TEST(openfeature_provider_reasons_follow_the_matched_rule) {
 }
 
 SPLIT_TEST(openfeature_provider_uses_configured_fallback_treatments) {
-    split::Config cfg = MakeLocalhostConfig();
+    split::server_side::Config cfg = MakeLocalhostConfig();
     cfg.fallback_treatments.by_flag.emplace("nope", split::FallbackTreatment{"on", std::string("{\"f\":1}")});
     split::server_side::SplitFactory f("localhost", cfg);
     split::SplitProvider provider(f);
@@ -214,7 +214,7 @@ SPLIT_TEST(openfeature_provider_uses_configured_fallback_treatments) {
 }
 
 SPLIT_TEST(openfeature_provider_fallback_for_an_existing_flag_has_reason_default) {
-    split::Config cfg = MakeLocalhostConfig();
+    split::server_side::Config cfg = MakeLocalhostConfig();
     cfg.fallback_treatments.global = split::FallbackTreatment{"on", std::nullopt};
     split::server_side::SplitFactory f("localhost", cfg);
     split::SplitProvider provider(f);
@@ -278,7 +278,7 @@ SPLIT_TEST(openfeature_provider_not_ready_through_the_api) {
 SPLIT_TEST(openfeature_attributes_reach_targeting_rules_through_the_api) {
     std::mutex mutex;
     std::vector<split::ImpressionData> impressions;
-    split::Config cfg = MakeLocalhostConfig();
+    split::server_side::Config cfg = MakeLocalhostConfig();
     cfg.impression_listener = [&](const split::ImpressionData& d) {
         std::lock_guard<std::mutex> lock(mutex);
         impressions.push_back(d);
@@ -318,7 +318,7 @@ SPLIT_TEST(openfeature_device_provider_evaluates_the_configured_target) {
     split_test::MockServer server(MakeDeviceBackend);
     DeviceImpressions impressions;
     auto f = DeviceFactory(server, impressions);
-    CHECK(f.DeviceKey() == std::optional<std::string>(kDevice));
+    CHECK_EQ(f.client().key().matching_key, kDevice);
     auto& api = openfeature::OpenFeatureAPI::GetInstance();
     api.SetProviderAndWait("device", std::make_shared<split::SplitProvider>(f));
     auto client = api.GetClient("device");

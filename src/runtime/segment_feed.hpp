@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "runtime/api.hpp"
-#include "runtime/key_registry.hpp"
 #include "runtime/storage.hpp"
 
 namespace split::runtime {
@@ -45,7 +44,7 @@ public:
 // Keeps current the data that answers "is this key in that segment". It is the one part of
 // synchronization that differs between the server-side SDK (downloads the members of every
 // referenced segment) and the client-side SDK (downloads the memberships of its own key).
-// Implementations live in `segment_feed.cpp`; `Flavor::MakeSegmentFeed` picks one.
+// The implementations are in src/server_side and src/client_side; `Flavor::MakeSegmentFeed` picks one.
 class SegmentFeed {
 public:
     virtual ~SegmentFeed() = default;
@@ -86,13 +85,6 @@ public:
     // Ends the background fetches and waits for them. Call after the stop signal.
     virtual void Stop() {}
 };
-
-// Server-side: the members of every referenced segment, from `/segmentChanges`.
-std::unique_ptr<SegmentFeed> MakeSegmentDefinitions(SyncContext& sync, SegmentsApi api);
-
-// Client-side: the segments each served key belongs to, from `/memberships/{key}`.
-std::unique_ptr<SegmentFeed> MakeClientMemberships(SyncContext& sync, std::shared_ptr<MembershipsApi> api,
-                                                   std::shared_ptr<KeyRegistry> keys);
 
 }  // namespace split::runtime
 

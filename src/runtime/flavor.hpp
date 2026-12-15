@@ -10,16 +10,24 @@
 #include "core/json.hpp"
 #include "core/matcher.hpp"
 #include "runtime/http.hpp"
+#include "runtime/logger.hpp"
 #include "runtime/segment_feed.hpp"
+#include "runtime/snapshot_cache.hpp"
 #include "runtime/storage.hpp"
 
 namespace split::runtime {
+
+struct CacheConfig;
+
+// Most matching keys one client-side factory serves. Each key costs a memberships fetch on every poll
+// and a share of the streaming token, so the number is bounded.
+inline constexpr std::size_t kMaxClientKeys = 100;
 
 // The standalone backend serves two products: the server-side SDK, which evaluates for any key,
 // and the client-side SDK, which evaluates for one key fixed at creation (a device). Everything
 // else in the runtime is shared. A Flavor is the one place that says how they differ, so the
 // shared code never asks which product it is in. It is built once from the configuration (see
-// `MakeServerSideFlavor` and `MakeClientSideFlavor`) and carried in `RuntimeConfig`.
+// `server_side/flavor.hpp` and `client_side/flavor.hpp`) and carried in `RuntimeConfig`.
 //
 // This follows the Dart SDK, where `splitio_server_side` and `splitio_client_side` are thin
 // composition roots over a shared `splitio_commons`.
@@ -102,15 +110,17 @@ public:
     virtual InitialSyncRetry InitialSyncRetryPolicy() const = 0;
 
     virtual std::shared_ptr<InMemoryStorage> MakeStorage(FlagSetsFilter filter) const = 0;
+    // Builds the persistent cache for `identity`, or null when this flavor keeps none.
+    virtual std::shared_ptr<SnapshotCache> MakeCache(const CacheConfig&, const std::vector<std::string>&,
+                                                     const Logger&) const {
+        return nullptr;
+    }
     // Builds the feed that keeps segment membership current. `http` and `base_url` reach the
     // service that serves it.
     virtual std::unique_ptr<SegmentFeed> MakeSegmentFeed(SyncContext& sync, const HttpClient& http,
                                                          const std::string& base_url,
                                                          const SdkMetadata& metadata) const = 0;
 };
-
-std::shared_ptr<const Flavor> MakeServerSideFlavor();
-std::shared_ptr<const Flavor> MakeClientSideFlavor(std::string matching_key);
 
 }  // namespace split::runtime
 

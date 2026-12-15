@@ -11,13 +11,39 @@
 #include <utility>
 #include <vector>
 
-#include "split/storage.hpp"
 #include "split/types.hpp"
 
 namespace split {
 
-// Factory configuration. Defaults follow the Python SDK's `client/config.py`. Build one with
-// `Config{}` and change the fields you need.
+// The factory configuration both products share. A product adds its own options in `server_side::Config` and
+// `client_side::Config`, which derive from this; build one of those with `Config{}` and change the fields you need.
+//
+// Defaults. The field names and the server-side defaults come from the Python SDK's `client/config.py`; the
+// client-side defaults (60 s polling, `ready_timeout`, a client_side::SplitFactory's key handling) follow the
+// Dart SDK. Where this SDK deliberately differs from Dart or Java, the field's comment says so:
+//   - polling is 60 s for flags and for segments or memberships on both flavors, as in the SDK spec, Dart and
+//     Java (the Python SDK uses 30 s);
+//   - the bulk sizes are 2000 impressions and 2000 events per request, as in the SDK spec; Dart has no such
+//     setting;
+//   - events_push_rate (10 s) and events_queue_size (10,000) are tuned for short device sessions; Dart pushes
+//     every 60 s;
+//   - connection_timeout is 5 s, shorter than Java's 15 s; read_timeout, when unset, is the same value;
+//   - durations are std::chrono::milliseconds, where Dart takes whole seconds. Any std::chrono duration that
+//     converts without loss can be assigned (`60s`, `500ms`), and the type makes a unit mistake a compile
+//     error, so the field types are the same for every period.
+// docs/client-side-parity.md lists every difference.
+//
+// Two config types, one per product. `server_side::Config` adds the server-only options (redis, storage_wrapper,
+// the localhost file, the machine name and IP settings) and `client_side::Config` adds the device options
+// (device_cache, the response size limit). Each derives from the CommonConfig below, and a factory takes only
+// its own product's Config, so an option that belongs to the other product cannot be set: it does not compile.
+//
+// Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
+// the library is static unless BUILD_SHARED_LIBS is set. A field may be added in a minor release (it comes with a
+// default, so existing code keeps its behavior) but never removed or reordered within a major version. Adding a
+// field changes the size and layout of the struct, so a shared build of the library is only compatible with code
+// compiled against the same version of these headers; nothing is exported with a stable ABI, and the headers
+// carry no export annotations. Rebuild what links a shared build when the library's version changes.
 
 // How much of the impression stream is sent to Harness. kOptimized skips repeats of the same
 // key, flag and treatment within the current hour and sends their counts. kDebug sends every
@@ -59,7 +85,9 @@ struct ProxyConfig {
 
 // Custom TLS trust, client certificate and public-key pinning for every HTTPS request.
 struct TlsConfig {
-    // Trusted CA certificates (PEM). Replaces libcurl's default bundle. Needs libcurl 7.77.
+    // Trusted CA certificates (PEM). Replaces libcurl's default trust: nothing else is trusted. Needs
+    // libcurl 7.77 and a TLS backend that supports it (OpenSSL, GnuTLS, mbedTLS, wolfSSL, Schannel);
+    // Apple's Secure Transport is refused with a configuration error.
     std::optional<std::string> ca_pem;
     // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
     std::optional<std::string> client_identity_pem;
@@ -71,16 +99,40 @@ struct TlsConfig {
     std::map<std::string, std::vector<std::string>> pinned_public_keys;
 };
 
-struct Config {
+// Which flags the SDK synchronizes (`flagSetsFilter`). It is a class, not a plain list of sets, so that other
+// ways to select flags (by name, as the JavaScript SDKs allow) can be added later without changing `Config` or
+// the code that sets it. Only selection by set exists today, and it is the only filter sent to the service.
+//
+//     config.flag_filter = split::FlagFilter::BySets({"checkout", "search"});
+class FlagFilter {
+public:
+    // Flags that belong to at least one of `sets`. The names are checked when the factory is created:
+    // trimmed, lower-cased, deduplicated and sorted, and invalid ones are logged and dropped.
+    static FlagFilter BySets(std::vector<std::string> sets) {
+        FlagFilter filter;
+        filter.sets_ = std::move(sets);
+        return filter;
+    }
+
+    // The sets as given, before they are checked.
+    const std::vector<std::string>& sets() const noexcept { return sets_; }
+
+private:
+    std::vector<std::string> sets_;
+};
+
+struct CommonConfig {
     using Millis = std::chrono::milliseconds;
 
-    // HTTP connect and read timeout (`connectionTimeout`). Left at the default, requests get
-    // 5 s, as the Rust SDK does for cold connections.
-    Millis connection_timeout{1500};
+    // HTTP connect timeout (`connectionTimeout`), and the read timeout too unless read_timeout is set. The
+    // default is 5 s, as in the Rust SDK for cold connections. Any value you set is used as it is.
+    Millis connection_timeout{5000};
+    // Longest time a request may go without receiving a byte (`readTimeout`). Unset uses connection_timeout.
+    std::optional<Millis> read_timeout;
     // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
     bool streaming_enabled = true;
-    // Flag polling period (`featuresRefreshRate`). Also the localhost refresh period. Unset picks
-    // 30 s for a server_side::SplitFactory and for localhost, and 60 s for a client_side::SplitFactory.
+    // Flag polling period (`featuresRefreshRate`). In localhost mode it is the refresh period. Unset picks
+    // 60 s for a server_side::SplitFactory and for a client_side::SplitFactory (localhost: 30 s).
     std::optional<Millis> features_refresh_rate;
     // Segment polling period (`segmentsRefreshRate`); for a client_side::SplitFactory, the membership
     // polling period. Unset picks the same defaults as `features_refresh_rate`.
@@ -90,7 +142,7 @@ struct Config {
     // Impressions delivery period. Unset picks 60 s in Debug mode and 300 s otherwise; the
     // minimums are 1 s and 60 s.
     std::optional<Millis> impressions_refresh_rate;
-    std::size_t impressions_bulk_size = 5000;
+    std::size_t impressions_bulk_size = 2000;
     // Impressions kept for delivery, and for the impression listener, before new ones are
     // dropped. 0 is invalid: it is logged and replaced by the default. The default is 10,000, a bound for the
     // memory of a device or set-top box; the JavaScript and mobile SDKs default to 30,000.
@@ -103,22 +155,16 @@ struct Config {
     // (`eventsFirstPushWindow`; Harness client SDKs use 10 s). The default 0 turns it off: with a 10 s
     // period a separate first window would change nothing.
     Millis events_first_push_window{0};
-    std::size_t events_bulk_size = 5000;
+    std::size_t events_bulk_size = 2000;
     // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and
     // replaced by the default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
     std::size_t events_queue_size = 10000;
     bool labels_enabled = true;
-    // Server-side only (`IPAddressesEnabled`). When false, machine name and IP are neither sent (the
-    // SplitSDKMachineIP and SplitSDKMachineName headers, the consumer-mode metadata) nor put in impressions;
-    // both read "NA". A client_side::SplitFactory ignores this setting, and machine_name and machine_ip
-    // below: it never detects or sends a host name or IP address, whatever is configured.
-    bool ip_addresses_enabled = true;
     ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
     ImpressionListener impression_listener;
-    std::optional<std::string> machine_name;
-    std::optional<std::string> machine_ip;
-    // Only synchronize flags in these sets (`flagSetsFilter`).
-    std::optional<std::vector<std::string>> flag_sets_filter;
+    // Only synchronize the flags this selects (`flagSetsFilter`). Unset synchronizes every flag. Not used with
+    // the Redis and StorageWrapper consumer modes, where it is discarded with a warning.
+    std::optional<FlagFilter> flag_filter;
     FallbackTreatments fallback_treatments;
     ServiceUrls urls;
     std::optional<ProxyConfig> proxy;
@@ -129,7 +175,7 @@ struct Config {
     bool sync_enabled = true;
     // Retry the initial synchronization in the background until it succeeds.
     bool retry_enabled = true;
-    // How long `destroy` may spend flushing impressions, events and telemetry.
+    // How long `Destroy()` may spend flushing impressions, events and telemetry.
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the
@@ -141,47 +187,12 @@ struct Config {
     // value turns the timer off. WaitUntilReady and BlockUntilReady keep their own timeouts. Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
-    // Localhost definitions file (`splitFile`, `~/.split`) and segment directory
-    // (`segmentDirectory`, `~`). Empty means the defaults.
-    std::string split_file;
-    std::string segment_directory;
-    // Re-read localhost JSON definitions periodically (`localhostRefreshEnabled`).
-    bool localhost_refresh_enabled = false;
-    // Consumer mode over Redis, filled by the Split Synchronizer. Not used with the localhost key.
-    std::optional<RedisConfig> redis;
-    // Consumer mode over a user-supplied store (storageType: pluggable), with an optional key
-    // prefix (storagePrefix). Set either this or redis.
-    std::shared_ptr<StorageWrapper> storage_wrapper;
-    std::optional<std::string> storage_prefix;
-    // Cache Redis flag and traffic type reads (redisLocalCacheEnabled, redisLocalCacheTTL).
-    bool redis_local_cache_enabled = true;
-    Millis redis_local_cache_ttl{5000};
     // Receives the SDK's log lines. Unset writes warnings and errors to stderr.
     Logger logger;
-    // The options below apply to a client_side::SplitFactory only; a server_side::SplitFactory ignores them.
-    // Client-side mode: keep the synchronized definitions on disk so the next start can evaluate
-    // at once, from data that may be stale, while synchronization runs (the kSdkReadyFromCache
-    // event).
-    struct DeviceCacheConfig {
-        // Directory for the cache file. Created when missing. Must be private to the
-        // application: the file holds the targeting rules (never the SDK key, device key,
-        // impressions or events), and is written with owner-only permissions.
-        std::string directory;
-        // Cached data older than this is ignored. Default 10 days; values below 1 day count
-        // as 1 day (as in the Harness mobile SDKs).
-        std::chrono::hours expiration{240};
-        // Discard the cache at start, at most once per 24 hours.
-        bool clear_on_init = false;
-        // Prefix of the file name, to keep several factories in one directory apart.
-        std::string prefix;
-    };
-    std::optional<DeviceCacheConfig> device_cache;
     // Initial consent for sending impressions and events. Standalone and device modes only; it
     // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
     // later with Factory::SetUserConsent.
     UserConsent user_consent = UserConsent::kGranted;
-    // client_side::SplitFactory only: largest accepted HTTP response body, in bytes. 0 is invalid.
-    std::size_t device_max_response_bytes = 8 * 1024 * 1024;
 };
 
 }  // namespace split

@@ -15,10 +15,12 @@
 #endif
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
 #include "mock_server.hpp"
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/runtime.hpp"
+#include "server_config.hpp"
 
 using namespace split::runtime;
 using split::core::DecoratedImpression;
@@ -71,7 +73,7 @@ struct Harness {
     }
 
     RuntimeConfig config() {
-        RuntimeConfig c("sdk-key-for-tests-1234");
+        RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
         c.urls = ServiceUrls::FromSplitProxy(server.Url());
         c.streaming_enabled = false;
         c.impressions_mode = ImpressionsMode::kDebug;
@@ -429,7 +431,7 @@ SPLIT_TEST(delivery_sync_disabled_syncs_once_and_never_polls) {
 SPLIT_TEST(delivery_failed_initial_sync_does_not_report_ready) {
     for (const auto status : {401, 414, 500}) {
         MockServer server([status](const Request&) { return Response{status, ""}; });
-        RuntimeConfig c("sdk-key-for-tests-1234");
+        RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
         c.urls = ServiceUrls::FromSplitProxy(server.Url());
         c.retry_enabled = false;
         c.streaming_enabled = false;
@@ -455,7 +457,7 @@ SPLIT_TEST(delivery_failed_initial_sync_recovers_through_polling) {
         }
         return Response{200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
     });
-    RuntimeConfig c("sdk-key-for-tests-1234");
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
     c.urls = ServiceUrls::FromSplitProxy(server.Url());
     c.retry_enabled = false;
     c.streaming_enabled = false;
@@ -484,7 +486,7 @@ SPLIT_TEST(delivery_uri_too_long_stops_synchronization_with_an_error) {
     MockServer server([](const Request& r) { return Response{r.method == "GET" ? 414 : 200, ""}; });
     std::mutex mutex;
     std::vector<std::string> errors;
-    RuntimeConfig c("sdk-key-for-tests-1234");
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
     c.urls = ServiceUrls::FromSplitProxy(server.Url());
     c.urls.streaming = server.Url();
     c.features_refresh_rate = Millis(20);
@@ -601,7 +603,7 @@ SPLIT_TEST(delivery_destroy_during_streaming_authentication_logs_no_error) {
         if (r.path.find("/v2/auth") != std::string::npos) return {200, "{}", 10'000};
         return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
     });
-    RuntimeConfig c("sdk-key-for-tests-1234");
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
     c.urls = ServiceUrls::FromSplitProxy(server.Url());
     c.streaming_enabled = true;
     c.read_timeout = Millis(30'000);

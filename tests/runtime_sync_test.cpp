@@ -11,6 +11,8 @@
 #include "core/evaluator.hpp"
 #include "mock_server.hpp"
 #include "runtime/sync.hpp"
+#include "server_config.hpp"
+#include "server_side/segment_definitions.hpp"
 
 using namespace split::runtime;
 using split::core::Json;
@@ -73,7 +75,7 @@ struct Harness {
     std::unique_ptr<SyncContext> ctx;
 
     explicit Harness(const MockServer& server, std::vector<std::string> sets = {}, SplitsApi::WallClock clock = {}) {
-        RuntimeConfig c("sdk-key-for-tests-1234");
+        RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
         c.urls = ServiceUrls::FromSplitProxy(server.Url());
         c.machine_ip = "10.1.2.3";
         c.machine_name = "test-host";

@@ -11,9 +11,9 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/pluggable.hpp"
+#include "server_config.hpp"
+#include "server_side/pluggable.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 #include "split/version.hpp"
 #include "watchdog.hpp"
 
@@ -73,7 +73,7 @@ struct Memory : split::StorageWrapper {
         const auto it = sets.find(key);
         return it != sets.end() && it->second.count(item) > 0;
     }
-    void set(const std::string& key, const std::string& value) override {
+    void Set(const std::string& key, const std::string& value) override {
         std::lock_guard<std::mutex> lock(mutex);
         values[key] = value;
     }
@@ -89,7 +89,7 @@ struct Memory : split::StorageWrapper {
         std::lock_guard<std::mutex> lock(mutex);
         return counters[key] += delta;
     }
-    void expire(const std::string& key, std::int64_t ttl) override {
+    void Expire(const std::string& key, std::int64_t ttl) override {
         std::lock_guard<std::mutex> lock(mutex);
         ttls[key] = ttl;
     }
@@ -129,7 +129,7 @@ split::core::Event MakeEvent(const std::string& key) {
 }
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c("pluggable-sdk-key");
+    RuntimeConfig c = ServerRuntimeConfig("pluggable-sdk-key");
     c.machine_ip = "10.0.0.1";
     c.machine_name = "host-a";
     return c;
@@ -139,11 +139,11 @@ RuntimeConfig MakeConfig() {
 
 SPLIT_TEST(consumer_pluggable_reads_the_python_layout_with_the_prefix) {
     auto memory = std::make_shared<Memory>();
-    memory->set("pfx.SPLITIO.split.f1", MakeFlag("f1", "on").dump());
-    memory->set("SPLITIO.split.unprefixed", MakeFlag("unprefixed", "on").dump());
-    memory->set("pfx.SPLITIO.split.broken", "{not json");
-    memory->set("pfx.SPLITIO.flagSet.s1", "[\"f1\"]");
-    memory->set("pfx.SPLITIO.trafficType.user", "1");
+    memory->Set("pfx.SPLITIO.split.f1", MakeFlag("f1", "on").dump());
+    memory->Set("SPLITIO.split.unprefixed", MakeFlag("unprefixed", "on").dump());
+    memory->Set("pfx.SPLITIO.split.broken", "{not json");
+    memory->Set("pfx.SPLITIO.flagSet.s1", "[\"f1\"]");
+    memory->Set("pfx.SPLITIO.trafficType.user", "1");
     memory->sets["pfx.SPLITIO.segment.seg"] = {"k1"};
     PluggableBackend backend(memory, std::string("pfx"));
     auto names = backend.FlagNames();
@@ -266,25 +266,25 @@ SPLIT_TEST(consumer_a_batch_failing_part_way_is_neither_retried_nor_kept) {
 
 SPLIT_TEST(consumer_traffic_type_read_errors_are_not_cached_as_missing) {
     auto memory = std::make_shared<Memory>();
-    memory->set("SPLITIO.trafficType.user", "1");
+    memory->Set("SPLITIO.trafficType.user", "1");
     ConsumerStorage storage(std::make_shared<PluggableBackend>(memory, std::nullopt), Millis(60'000), {});
     memory->fail_reads = 1;
     CHECK(!storage.View()->TrafficTypeExists("user"));
     CHECK(storage.View()->TrafficTypeExists("user"));
     CHECK(!storage.View()->TrafficTypeExists("account"));
-    memory->set("SPLITIO.trafficType.account", "1");
+    memory->Set("SPLITIO.trafficType.account", "1");
     // A missing traffic type is cached for the TTL.
     CHECK(!storage.View()->TrafficTypeExists("account"));
 }
 
 SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     auto memory = std::make_shared<Memory>();
-    memory->set("SPLITIO.split.f1", MakeFlag("f1", "on", "seg", {"s1"}).dump());
-    memory->set("SPLITIO.split.f2", MakeFlag("f2", "v2").dump());
-    memory->set("SPLITIO.flagSet.s1", "[\"f1\"]");
-    memory->set("SPLITIO.trafficType.user", "1");
+    memory->Set("SPLITIO.split.f1", MakeFlag("f1", "on", "seg", {"s1"}).dump());
+    memory->Set("SPLITIO.split.f2", MakeFlag("f2", "v2").dump());
+    memory->Set("SPLITIO.flagSet.s1", "[\"f1\"]");
+    memory->Set("SPLITIO.trafficType.user", "1");
     memory->sets["SPLITIO.segment.seg"] = {"k1"};
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.storage_wrapper = memory;
     cfg.machine_ip = "10.0.0.1";
     cfg.machine_name = "host-a";
@@ -301,11 +301,11 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
         CHECK((client.GetTreatments("k9", {"f1", "f2", "nope"}) ==
                split::Treatments{{"f1", "off"}, {"f2", "v2"}, {"nope", "control"}}));
         CHECK(client.Track("k1", "user", "click", 3.5));
-        auto names = factory.Manager().SplitNames();
+        auto names = factory.manager().SplitNames();
         std::sort(names.begin(), names.end());
         CHECK((names == std::vector<std::string>{"f1", "f2"}));
-        CHECK_EQ(factory.Manager().Splits().size(), 2u);
-        CHECK(factory.Manager().Split("f2").has_value());
+        CHECK_EQ(factory.manager().Splits().size(), 2u);
+        CHECK(factory.manager().Split("f2").has_value());
         factory.Destroy();
     }
     std::lock_guard<std::mutex> lock(memory->mutex);
@@ -325,7 +325,7 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
 }
 
 SPLIT_TEST(consumer_sdk_rejects_redis_and_a_wrapper_together) {
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.storage_wrapper = std::make_shared<Memory>();
     cfg.redis = split::RedisConfig{};
     cfg.logger = [](split::LogLevel, const std::string&) {};

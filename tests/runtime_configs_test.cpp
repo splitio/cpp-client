@@ -11,7 +11,8 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
-#include "runtime/configs.hpp"
+#include "server_config.hpp"
+#include "server_side/configs_runtime.hpp"
 
 using namespace std::chrono_literals;
 using namespace split::runtime;
@@ -89,7 +90,7 @@ struct Logs {
 };
 
 RuntimeConfig MakeConfig(const std::shared_ptr<Logs>& logs) {
-    RuntimeConfig config("test-sdk-key-1234");
+    RuntimeConfig config = ServerRuntimeConfig("test-sdk-key-1234");
     config.machine_ip = "10.0.0.1";
     config.machine_name = "test-host";
     config.connect_timeout = 300ms;

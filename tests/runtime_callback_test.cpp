@@ -10,9 +10,12 @@
 #include <utility>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
 #include "mock_server.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/runtime.hpp"
+#include "server_config.hpp"
+#include "server_side/flavor.hpp"
 #include "watchdog.hpp"
 
 using namespace std::chrono_literals;
@@ -46,7 +49,7 @@ public:
           }) {}
 
     RuntimeConfig Config(std::shared_ptr<const Flavor> flavor) const {
-        RuntimeConfig c("sdk-key-for-tests-1234");
+        RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
         c.flavor = std::move(flavor);
         c.urls = ServiceUrls::FromSplitProxy(server_.Url());
         c.streaming_enabled = false;

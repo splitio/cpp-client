@@ -137,9 +137,9 @@ public:
 
     // A client-side configuration for this backend. Periodic delivery is far away, so only Flush(),
     // Destroy() and a consent change send; `mode` is how impressions are recorded.
-    split::Config Config(const std::shared_ptr<Logs>& logs,
-                         split::ImpressionsMode mode = split::ImpressionsMode::kDebug) const {
-        split::Config config;
+    split::client_side::Config Config(const std::shared_ptr<Logs>& logs,
+                                      split::ImpressionsMode mode = split::ImpressionsMode::kDebug) const {
+        split::client_side::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
         config.streaming_enabled = false;
         config.features_refresh_rate = std::chrono::milliseconds(50);

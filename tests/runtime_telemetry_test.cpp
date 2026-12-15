@@ -2,8 +2,11 @@
 #include <string>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/telemetry.hpp"
+#include "server_config.hpp"
+#include "server_side/flavor.hpp"
 
 using namespace split::runtime;
 using split::core::Json;
@@ -70,7 +73,7 @@ SPLIT_TEST(telemetry_config_stats_shape) {
     TelemetryStorage t;
     t.RecordBurTimeout();
     t.RecordReadyTime(120);
-    RuntimeConfig config("key");
+    RuntimeConfig config = ServerRuntimeConfig("key");
     config.impressions_mode = split::core::ImpressionsMode::kDebug;
     config.telemetry_init.flag_sets_total = 3;
     config.telemetry_init.active_factories = 1;
@@ -78,7 +81,7 @@ SPLIT_TEST(telemetry_config_stats_shape) {
     CHECK(c["bT"] == 1);
     CHECK(c["tR"] == 120);
     CHECK(c["iM"] == 1);
-    CHECK(c["rR"] == Json::parse(R"({"sp":30,"se":30,"im":300,"ev":10,"te":3600})"));
+    CHECK(c["rR"] == Json::parse(R"({"sp":60,"se":60,"im":300,"ev":10,"te":3600})"));
     CHECK(c["uO"]["st"] == false);
     CHECK(c["fsT"] == 3);
     CHECK(c["aF"] == 1);
@@ -88,7 +91,7 @@ SPLIT_TEST(telemetry_config_stats_shape) {
 
 SPLIT_TEST(telemetry_device_config_reports_membership_refresh_without_changing_server_shape) {
     TelemetryStorage telemetry;
-    RuntimeConfig config("test-key");
+    RuntimeConfig config = ServerRuntimeConfig("test-key");
     config.flavor = split::runtime::MakeClientSideFlavor("device-1");
     config.segments_refresh_rate = Millis(45'000);
     const Json device = telemetry.ConfigStats(config);

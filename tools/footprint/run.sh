@@ -4,9 +4,9 @@
 #
 #   tools/footprint/run.sh BUILD_DIR [FLAG_COUNT...]
 #
-# BUILD_DIR holds a built libsplit_sdk.a, ideally the device profile in MinSizeRel:
+# BUILD_DIR holds a built libsplit_client_side.a and libsplit_commons.a, ideally the device profile in MinSizeRel:
 #   cmake -S . -B build-device -G Ninja -DCMAKE_BUILD_TYPE=MinSizeRel -DSPLIT_DEVICE_PROFILE=ON \
-#         -DSPLIT_BUILD_TESTS=OFF && cmake --build build-device --target split_sdk
+#         -DSPLIT_BUILD_TESTS=OFF && cmake --build build-device --target split_client_side
 # FLAG_COUNT defaults to 100 1000 5000. To check a memory budget, run it under a limit, for example
 # `docker run --memory 64m ...` or a cgroup.
 #
@@ -23,7 +23,7 @@ counts=("$@")
 
 probe=$(mktemp -d)/probe
 pcre=$(find "$build" -name 'libpcre2-8.a' | head -1)
-${CXX:-g++} -std=c++20 -O2 -I"$repo/include" "$here/probe.cpp" "$build/libsplit_sdk.a" $pcre \
+${CXX:-g++} -std=c++20 -O2 -I"$repo/include" "$here/probe.cpp" "$build/libsplit_client_side.a" "$build/libsplit_commons.a" $pcre \
     -lcurl -lz -lpthread -o "$probe"
 
 port=$((20000 + RANDOM % 20000))

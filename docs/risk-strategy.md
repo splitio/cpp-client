@@ -15,12 +15,12 @@ measurement. Entries are ordered by likelihood times impact, highest first.
 | 2 | A flag evaluates to a different treatment than the other SDKs give | low | high | covered, known gaps |
 | 3 | Resource use on a small device (memory, threads, disk, battery) | medium | high | measured once, soak only one hour |
 | 4 | Network or service failure leaves the device in a bad state | medium | medium | covered against a mock |
-| 5 | Platform and toolchain differences (x86-64, Comcast's compiler) | medium | high | **not covered** |
-| 6 | Release and support: no hosted CI, no rollback or versioning plan | high | medium | **open** |
+| 5 | Platform and toolchain differences (Comcast's compiler and device; x86-64 now runs in CI) | medium | high | x86-64 covered in CI, device toolchain **not covered** |
+| 6 | Release and support: CI does not run on its own, no rollback or versioning plan | high | medium | **open** |
 | 7 | Public API changes after release | medium | medium | review needed |
 | 8 | Hostile or corrupt input (responses, cache file, local files) | low | high | fuzzed, hours not days |
 | 9 | Dependencies and supply chain | low | high | pinned, no audit |
-| 10 | Security weakness (TLS, key handling, logging) | low | high | **no review run** |
+| 10 | Security weakness (TLS, key handling, logging) | low | high | first pass done, 9 hardening items, no independent review |
 
 ## 1. The SDK crashes, hangs or slows down the host application
 
@@ -77,10 +77,27 @@ Done: memory measured at 13 MB (100 flags), 30 MB (1,000) and 104 MB (5,000), ab
 allocator slack; five threads while running, one after `Destroy()`; every queue is bounded by `Config`; a device
 profile build exists with size and polling defaults.
 
+Done on 18 November 2026: a heaptrack run of the live-check soak (staging, 50 keys, key churn, Linux arm64 container,
+25 minutes, 429,305 evaluations, 0 control) shows a peak live heap of 10 MB and 119 KB still allocated at exit, against
+110 KB for the same binary exiting right after start-up. So the heap does not retain memory across 58 million
+allocations and about 180 key churns. The earlier growth in resident memory (about 25 MB an hour with churn) is
+therefore not memory the SDK still holds; the likeliest cause is the C library's allocator keeping freed memory
+(per-thread arenas). Tested the same day with two identical 25-minute runs (staging, 50 keys, key churn, Linux arm64
+containers, one run after the other starting together): the default glibc settings grew at 33.0 MB an hour after the
+5-minute warm-up (32.2 MB to 43.8 MB), and `MALLOC_ARENA_MAX=2` at 6.6 MB an hour (27.6 MB to 31.2 MB). That is
+consistent with the allocator explanation and points to arena fragmentation, but it is one run of each, so it is not
+proof; the slope also still shows a small rise with the setting on. Threads and file descriptors were stable in both
+(no growth in threads, 0 to 2 in descriptors). One run recorded 1 slow evaluation in 545,338 (the other 0 in 544,559);
+the host was busy with builds at the time, which is the likely cause but was not checked. The fix for a host that
+cares is to set `MALLOC_ARENA_MAX` (or use another allocator); the SDK itself does not change.
+The Harness soak pipeline also completed a 30-minute run (#3, success, all trend checks passed); its numbers are in the
+run log and artifacts upload is not set up yet.
+
 Open:
 
 - The measurement is one run on arm64 Linux in a container. No measurement on the real device, and none after the
   latest changes.
+- No soak longer than 30 minutes has completed on Harness; the stage timeout there is still 1 hour.
 - Disk use of the persistent cache has not been measured over time.
 - CPU and battery cost of polling and streaming are not measured.
 
@@ -113,33 +130,50 @@ Mitigation: decide the stalled-sync signal and the log wording with Comcast befo
 Done: arm64 native on macOS, and arm64 Linux in containers with GCC 11, GCC 12, GCC 13 and Clang 18, C++17 and
 C++20, Debug and Release. The public headers compile with `-fno-exceptions`.
 
+Done on x86-64 (17 November 2026): the Harness pipeline `cpp_client_ci` runs on Harness Cloud Linux VMs declared
+`arch: Amd64` (x86-64 CPUs in virtual machines, not emulated). Runs #10 (default profile) and #11 (full nightly
+profile) both passed: GCC 11 and 13, Clang 18, C++17 and C++20, none and ASan + UBSan, ThreadSanitizer, the whole
+conformance suite, OpenFeature, and static and shared installed-package checks. The earlier Rosetta runs are kept in
+qualification results as history. The CPU model of the runner is not recorded in the logs.
+
 Open:
 
-- **x86-64 has never run natively.** Undefined behaviour that the hardware hides on arm64 shows up there (the float
-  cast above is an example).
-- Comcast's real toolchain, C library and kernel are unknown; their RDK build is not reproduced.
-- Windows and big-endian are not supported or tested; 32-bit is untested.
-- The Redis build and the OpenFeature variants are not covered by the runs above.
+- Comcast's real toolchain, C library and kernel are unknown; their RDK build is not reproduced. A cloud VM is not
+  their device.
+- Windows and big-endian are not supported or tested; 32-bit and musl are untested. `.github/workflows/ci.yml`
+  describes a Windows job, but that workflow has never run and the Harness pipeline has no Windows stage.
 
-Partly done: GCC 11 (C++20) and Clang 18 on x86-64 under Rosetta pass, including ASan and UBSan (see qualification results). Still open: ThreadSanitizer on x86-64 and real hardware.
+The Redis consumer is built and tested in CI by the `redis_consumer` stage (single node, sentinel, cluster and TLS
+fixtures from `tools/redis-fixtures.sh`; run #12 passed in 2 m 49 s). The other jobs still use `SPLIT_REDIS=OFF`, and
+Redis is a server-side feature that the client-side product does not use.
 
-Mitigation: a native x86-64 runner (`tools/x86-check.sh` runs the whole matrix on one, including TSan); ask Comcast for compiler, libc and a sample build; add a cross-compile check.
+Mitigation: ask Comcast for compiler, libc and a sample build; add a cross-compile check; record `uname -m` and the CPU
+model in the CI logs.
 
 ## 6. Release and support
 
-Open, and the highest likelihood on this list: there is no hosted CI (deferred), so the checks in this repository run
-only when someone runs them. There is no written release checklist, versioning or compatibility policy, no rollback
-plan for a bad release on devices, and no support process or owner named.
+Done: the Harness pipeline `cpp_client_ci` exists and has passed on both profiles (runs #10 and #11), and a soak
+pipeline `cpp_client_soak` exists.
 
-Mitigation: turn on hosted CI (the workflow is in PR 33, deferred by the owner); write a release checklist from the runs in
-`docs/qualification-results.md`; agree who answers a device problem report.
+Open, and the highest likelihood on this list: neither pipeline has a trigger, so the checks run only when someone
+starts them (no run on a pull request push, no nightly schedule). There is no written release checklist, versioning or
+compatibility policy, no rollback plan for a bad release on devices, and no support process or owner named.
+
+Mitigation: add a pull request trigger and a nightly schedule to `cpp_client_ci`; `docs/release-process.md` (draft)
+turns the README release gates into steps and lists the rollback, support, vulnerability-report and advisory decisions
+that belong to the owner; agree who answers a device problem report.
 
 ## 7. Public API changes after release
 
 Done: `TryCreate` and `CreateResult` were added without breaking the throwing constructors; shared-library tests check
 that internal symbols do not leak.
 
-Open: the public API review (`CONTRIBUTING.md`) has not been done for the whole surface; remote evaluation
+Reviewed on 18 November 2026 for the client-side headers: `docs/public-api-review.md` lists 5 changes to make before
+the headers are frozen (`[[nodiscard]]`, an extensible `SdkError::Kind`, the 27 overloads, one misnamed `Status` field,
+a table of clamped, rejected and logged fields) and 5 comment fixes; none is applied yet. The server-side headers and
+`openfeature.hpp` have not been reviewed.
+
+Open: remote evaluation
 (open question 2) may add an option; whether Comcast builds with exceptions is unanswered.
 
 Mitigation: freeze and review the public headers before the first customer release; record the decision on the open
@@ -170,13 +204,20 @@ Open: no security review has been run on the code (TLS verification, certificate
 scrubbing, the cache file permissions). Individual pieces have tests (the log scrubbers are fuzzed, pinning has
 tests) but nothing looks at the whole.
 
-Mitigation: run a security review of the diff before the first release.
+A first pass was done on 18 November 2026 (`docs/security-review.md`): a manual read of the HTTP layer, the device cache
+and the streaming size limits by the maintainer's AI assistant, not an independent review. It found nothing remotely
+exploitable but 9 hardening items; S1 (no minimum TLS version), S2 (redirects keep the SDK headers and skip pinning) and
+S3 (cache temporary file created before its permissions are set) should be fixed before a customer build. The evaluator,
+regex, JSON, threading, fork, Redis and OpenFeature code were not read.
+
+Mitigation: fix S1 to S3, then get a review of the rest by someone who did not write it.
 
 ## Decisions needed from the owner
 
 1. Whether to prepare the 24-hour soak now.
-2. Which of risks 5, 6 and 10 to take on before the first customer build (a native x86-64 runner, hosted CI and a
-   security review are the three cheapest large reductions).
+2. Which of risks 5, 6 and 10 to take on before the first customer build (CI triggers and the
+   fixes for security findings S1 to S3 are now the cheapest large reductions; x86-64, hosted CI and a Redis CI job
+   are done).
 3. Whether the `repr()` gap in risk 2 is worth fixing or only documenting.
 4. The stalled-sync signal and the destroy log wording (risk 4), and the "not ready" cap (open question 3), which need
    an answer from Comcast.

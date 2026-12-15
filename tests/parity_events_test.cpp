@@ -117,7 +117,7 @@ SPLIT_TEST(sdk_update_does_not_replay_to_a_late_handler_but_is_delivered_afterwa
     // An update happens (seen by an early handler on another event path: the flag itself changes).
     backend.ChangeFlag(20);
     CHECK(WaitUntil(
-        [&] { return factory.Manager().Split("vip") && factory.Manager().Split("vip")->change_number == 20; }));
+        [&] { return factory.manager().Split("vip") && factory.manager().Split("vip")->change_number == 20; }));
     Settle();
 
     Heard late;

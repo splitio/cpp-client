@@ -72,9 +72,10 @@ split_test::Response Serve(const split_test::Request& r) {
     return {200, ""};
 }
 
-split::Config ConfigFor(const split_test::MockServer& server, std::vector<split::ImpressionData>* seen,
-                        std::mutex* mutex) {
-    split::Config config;
+// The configuration of either product: `Config` is split::client_side::Config or split::server_side::Config.
+template <typename Config>
+Config ConfigFor(const split_test::MockServer& server, std::vector<split::ImpressionData>* seen, std::mutex* mutex) {
+    Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(server.Url());
     config.streaming_enabled = true;  // so that the auth request is made too
     config.features_refresh_rate = 50ms;
@@ -111,8 +112,8 @@ SPLIT_TEST(client_side_flavor_sends_cpp_st_version) {
     split_test::MockServer server(Serve);
     std::vector<split::ImpressionData> seen;
     std::mutex mutex;
-    auto factory =
-        split::client_side::SplitFactory::Create("client-sdk-key", "alice", ConfigFor(server, &seen, &mutex));
+    auto factory = split::client_side::SplitFactory::Create(
+        "client-sdk-key", "alice", ConfigFor<split::client_side::Config>(server, &seen, &mutex));
     CHECK(factory.WaitUntilReady(10s));
     CHECK_EQ(factory.client().GetTreatment("always_on"), "on");
     CHECK(WaitForRequest(server, "/v2/auth"));
@@ -129,7 +130,8 @@ SPLIT_TEST(server_side_flavor_sends_cpp_mt_version) {
     split_test::MockServer server(Serve);
     std::vector<split::ImpressionData> seen;
     std::mutex mutex;
-    auto factory = split::server_side::SplitFactory::Create("server-sdk-key", ConfigFor(server, &seen, &mutex));
+    auto factory = split::server_side::SplitFactory::Create(
+        "server-sdk-key", ConfigFor<split::server_side::Config>(server, &seen, &mutex));
     CHECK(factory.WaitUntilReady(10s));
     CHECK_EQ(factory.client().GetTreatment("alice", "always_on"), "on");
     CHECK(WaitForRequest(server, "/v2/auth"));
@@ -146,9 +148,10 @@ SPLIT_TEST(the_two_flavors_report_different_versions_on_the_wire) {
     split_test::MockServer server_server(Serve);
     std::vector<split::ImpressionData> seen;
     std::mutex mutex;
-    auto client =
-        split::client_side::SplitFactory::Create("client-sdk-key", "alice", ConfigFor(client_server, &seen, &mutex));
-    auto server = split::server_side::SplitFactory::Create("server-sdk-key", ConfigFor(server_server, &seen, &mutex));
+    auto client = split::client_side::SplitFactory::Create(
+        "client-sdk-key", "alice", ConfigFor<split::client_side::Config>(client_server, &seen, &mutex));
+    auto server = split::server_side::SplitFactory::Create(
+        "server-sdk-key", ConfigFor<split::server_side::Config>(server_server, &seen, &mutex));
     CHECK(client.WaitUntilReady(10s));
     CHECK(server.WaitUntilReady(10s));
     CHECK(WaitForRequest(client_server, "/v2/auth"));

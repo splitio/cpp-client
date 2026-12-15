@@ -13,8 +13,9 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/pluggable.hpp"
-#include "split/split.hpp"
+#include "server_config.hpp"
+#include "server_side/pluggable.hpp"
+#include "split/factory.hpp"
 
 using namespace split::runtime;
 using namespace std::chrono_literals;
@@ -70,7 +71,7 @@ struct TestStore : split::StorageWrapper {
         const auto it = sets.find(key);
         return it != sets.end() && it->second.count(item) > 0;
     }
-    void set(const std::string& key, const std::string& value) override {
+    void Set(const std::string& key, const std::string& value) override {
         if (fail_set) throw std::runtime_error("set failed");
         std::lock_guard<std::mutex> lock(mutex);
         values[key] = value;
@@ -87,7 +88,7 @@ struct TestStore : split::StorageWrapper {
         std::lock_guard<std::mutex> lock(mutex);
         return counters[key] += delta;
     }
-    void expire(const std::string&, std::int64_t) override {
+    void Expire(const std::string&, std::int64_t) override {
         if (fail_expire) throw std::runtime_error("expire failed");
     }
 };
@@ -147,7 +148,7 @@ Json MakeRbs(const std::string& name, const std::vector<Json>& matchers, const J
 }
 
 RuntimeConfig MakeConfig() {
-    RuntimeConfig c("consumer-edge-key");
+    RuntimeConfig c = ServerRuntimeConfig("consumer-edge-key");
     c.machine_ip = "10.0.0.1";
     c.machine_name = "host-a";
     return c;

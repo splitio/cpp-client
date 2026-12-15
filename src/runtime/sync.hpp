@@ -16,8 +16,8 @@
 
 #include "core/model.hpp"
 #include "runtime/api.hpp"
-#include "runtime/cache.hpp"
 #include "runtime/segment_feed.hpp"
+#include "runtime/snapshot_cache.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 
@@ -123,8 +123,8 @@ public:
 
     // Mirrors every applied flag page into the persistent cache and saves it, and every memberships
     // update when the feed keeps them. Set before any synchronization starts.
-    void set_cache(std::shared_ptr<DeviceCache> cache) { cache_ = std::move(cache); }
-    const std::shared_ptr<DeviceCache>& cache() const noexcept { return cache_; }
+    void set_cache(std::shared_ptr<SnapshotCache> cache) { cache_ = std::move(cache); }
+    const std::shared_ptr<SnapshotCache>& cache() const noexcept { return cache_; }
 
     // Called once, by the first successful `SyncAll`, on the thread that ran it. Set before
     // any synchronization starts.
@@ -221,7 +221,7 @@ private:
     Logger logger_;
     std::shared_ptr<StopSignal> stop_;
     std::unique_ptr<SegmentFeed> segment_feed_;
-    std::shared_ptr<DeviceCache> cache_;
+    std::shared_ptr<SnapshotCache> cache_;
     std::function<void()> on_synced_;
     std::atomic<bool> synced_{false};
     // Keep a fetch and its application together, including proxy spec resets.

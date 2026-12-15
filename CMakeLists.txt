@@ -1,9 +1,20 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(split-cpp-sdk
-    VERSION 0.0.0
     DESCRIPTION "Harness FME C++ SDK"
     LANGUAGES CXX)
+
+# Each library has its own version, in a one-line file under versions/ (see versions/README.md), like each Dart
+# package has its own pubspec version. There is no single SDK version.
+foreach(_split_library IN ITEMS commons server_side client_side)
+    file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library} _split_version LIMIT_COUNT 1)
+    if(NOT _split_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+        message(FATAL_ERROR "versions/${_split_library} must hold <major>.<minor>.<patch>, found '${_split_version}'")
+    endif()
+    string(TOUPPER ${_split_library} _split_upper)
+    set(SPLIT_${_split_upper}_VERSION ${_split_version})
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library})
+endforeach()
 
 if(NOT DEFINED CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 17)
@@ -74,10 +85,39 @@ function(split_configure_target target)
     endif()
 endfunction()
 
+option(SPLIT_SERVER_SIDE "Build the server-side SDK (split::server_side)" ON)
+option(SPLIT_CLIENT_SIDE "Build the client-side SDK (split::client_side)" ON)
 include(cmake/dependencies.cmake)
 include(cmake/redis.cmake)
 
-add_library(split_sdk
+# The library is split the way the Dart SDK is (splitio_commons, splitio_client_side, splitio_server_side):
+#
+#   split_commons       core, runtime and sdk: evaluation, synchronization, streaming, recording and the
+#                       factory machinery both products share. Knows neither product (see
+#                       tools/check-code-quality.sh for the include rules that keep it so).
+#   split_server_side   the server-side SDK: localhost mode, consumer mode (Redis and storage wrappers),
+#                       segment definitions, the Configs client. Links split_commons.
+#   split_client_side   the client-side SDK: per-key memberships, the persistent cache, several keys on one
+#                       factory. Links split_commons.
+#   split_sdk           both of the above, for programs and tools that want everything.
+#
+# A program that links one product does not carry the other's code. Both can be linked into one program.
+# With both off only split_commons is built: what the commons package of a package manager installs.
+if(NOT SPLIT_SERVER_SIDE AND NOT SPLIT_CLIENT_SIDE)
+    message(STATUS "split: no product selected, building split_commons only")
+endif()
+if(SPLIT_BUILD_TESTS AND NOT (SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE))
+    message(STATUS "split: the tests exercise both products, so they are not built when one is off")
+    set(SPLIT_BUILD_TESTS OFF)
+endif()
+if(NOT SPLIT_SERVER_SIDE)
+    # The Redis consumer and the Configs client belong to the server-side product.
+    set(SPLIT_CONFIGS OFF)
+    set(SPLIT_HIREDIS_TARGET "")
+    set(SPLIT_HIREDIS_SSL_TARGET "")
+endif()
+
+add_library(split_commons
     src/version.cpp
     src/core/client.cpp
     src/core/evaluator.cpp
@@ -88,7 +128,6 @@ add_library(split_sdk
     src/core/input.cpp
     src/core/int128.cpp
     src/core/json.cpp
-    src/core/localhost.cpp
     src/core/matcher.cpp
     src/core/model.cpp
     src/core/push.cpp
@@ -99,74 +138,126 @@ add_library(split_sdk
     src/core/unicode_tables.cpp
     src/core/validation.cpp
     src/runtime/api.cpp
-    src/runtime/cache.cpp
     src/runtime/config.cpp
-    src/runtime/consumer.cpp
     src/runtime/delivery.cpp
-    src/runtime/flavor.cpp
     src/runtime/fork.cpp
     src/runtime/http.cpp
-    src/runtime/key_registry.cpp
-    src/runtime/localhost.cpp
     src/runtime/net.cpp
-    src/runtime/pluggable.cpp
     src/runtime/push.cpp
     src/runtime/recorder.cpp
     src/runtime/runtime.cpp
-    src/runtime/segment_feed.cpp
     src/runtime/senders.cpp
     src/runtime/status.cpp
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
-    src/sdk/client_side.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
     src/sdk/inner.cpp
     src/sdk/ready_timer.cpp
-    src/sdk/server_side.cpp
-    src/sdk/split.cpp)
-add_library(split::sdk ALIAS split_sdk)
-# The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
-# "cpp_mt-<version>" from it (see include/split/version.hpp).
+    src/sdk/factory.cpp)
+add_library(split::commons ALIAS split_commons)
+# Each library's version has one source: its file in versions/. Each product's version.cpp builds its own
+# "cpp_st-<version>" or "cpp_mt-<version>" from it (see include/split/version.hpp).
 set_source_files_properties(src/version.cpp PROPERTIES
-    COMPILE_DEFINITIONS "SPLIT_VERSION_STRING=\"${PROJECT_VERSION}\"")
-set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
-if(SPLIT_CONFIGS)
-    target_sources(split_sdk PRIVATE src/core/configs.cpp src/runtime/configs.cpp src/sdk/configs.cpp)
-endif()
-if(SPLIT_HIREDIS_TARGET)
-    target_sources(split_sdk PRIVATE src/runtime/redis.cpp)
-    target_compile_definitions(split_sdk PRIVATE SPLIT_WITH_REDIS)
-    # hiredis_ssl first: in a static link it needs symbols from hiredis.
-    if(SPLIT_HIREDIS_SSL_TARGET)
-        target_compile_definitions(split_sdk PRIVATE SPLIT_REDIS_TLS)
-        target_link_libraries(split_sdk PRIVATE ${SPLIT_HIREDIS_SSL_TARGET})
-    endif()
-    target_link_libraries(split_sdk PRIVATE ${SPLIT_HIREDIS_TARGET})
-endif()
+    COMPILE_DEFINITIONS "SPLIT_COMMONS_VERSION_STRING=\"${SPLIT_COMMONS_VERSION}\"")
+set_target_properties(split_commons PROPERTIES EXPORT_NAME commons)
 
-target_include_directories(split_sdk
+target_include_directories(split_commons
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
-
 # The internal headers include nlohmann/json, so in-tree targets that include them (tests, the
 # conformance runner) need it too. Installed consumers only see include/split, which does not.
-target_link_libraries(split_sdk
+target_link_libraries(split_commons
     PUBLIC $<BUILD_INTERFACE:${SPLIT_JSON_TARGET}>
     PRIVATE ${SPLIT_PCRE2_TARGET} CURL::libcurl ZLIB::ZLIB Threads::Threads)
 if(WIN32)
-    target_link_libraries(split_sdk PRIVATE ws2_32)
+    target_link_libraries(split_commons PRIVATE ws2_32)
+endif()
+target_compile_features(split_commons PUBLIC cxx_std_17)
+split_configure_target(split_commons)
+if(SPLIT_SANITIZER_FLAGS)
+    target_link_options(split_commons INTERFACE ${SPLIT_SANITIZER_FLAGS})
 endif()
 
-target_compile_features(split_sdk PUBLIC cxx_std_17)
-split_configure_target(split_sdk)
-if(SPLIT_SANITIZER_FLAGS)
-    target_link_options(split_sdk INTERFACE ${SPLIT_SANITIZER_FLAGS})
+# What a product library needs on top of the commons: the in-tree headers (the flavor code includes them),
+# the same warnings, and the commons to link.
+function(split_add_product_library target export_name)
+    add_library(${target} ${ARGN})
+    add_library(split::${export_name} ALIAS ${target})
+    set_target_properties(${target} PROPERTIES EXPORT_NAME ${export_name})
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(${target} PUBLIC split_commons PRIVATE Threads::Threads)
+    target_compile_features(${target} PUBLIC cxx_std_17)
+    split_configure_target(${target})
+endfunction()
+
+get_target_property(_split_commons_kind split_commons TYPE)
+if(_split_commons_kind STREQUAL "SHARED_LIBRARY")
+    set(SPLIT_SDK_SHARED TRUE)
+else()
+    set(SPLIT_SDK_SHARED FALSE)
 endif()
+set(SPLIT_PRODUCT_TARGETS "")
+set(SPLIT_PRODUCT_COMPONENTS "")
+
+if(SPLIT_SERVER_SIDE)
+    split_add_product_library(split_server_side server_side
+        src/server_side/client.cpp
+        src/server_side/factory.cpp
+        src/server_side/flavor.cpp
+        src/server_side/edition.cpp
+        src/server_side/local_backends.cpp
+        src/server_side/localhost.cpp
+        src/server_side/localhost_file.cpp
+        src/server_side/consumer.cpp
+        src/server_side/pluggable.cpp
+        src/server_side/segment_definitions.cpp
+        src/server_side/version.cpp)
+    set_source_files_properties(src/server_side/version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "SPLIT_SERVER_SIDE_VERSION_STRING=\"${SPLIT_SERVER_SIDE_VERSION}\"")
+    list(APPEND SPLIT_PRODUCT_TARGETS split_server_side)
+    list(APPEND SPLIT_PRODUCT_COMPONENTS server_side)
+    if(SPLIT_CONFIGS)
+        target_sources(split_server_side PRIVATE
+            src/server_side/configs_core.cpp src/server_side/configs_runtime.cpp src/server_side/configs.cpp)
+    endif()
+    if(SPLIT_HIREDIS_TARGET)
+        target_sources(split_server_side PRIVATE src/server_side/redis.cpp)
+        target_compile_definitions(split_server_side PRIVATE SPLIT_WITH_REDIS)
+        # hiredis_ssl first: in a static link it needs symbols from hiredis.
+        if(SPLIT_HIREDIS_SSL_TARGET)
+            target_compile_definitions(split_server_side PRIVATE SPLIT_REDIS_TLS)
+            target_link_libraries(split_server_side PRIVATE ${SPLIT_HIREDIS_SSL_TARGET})
+        endif()
+        target_link_libraries(split_server_side PRIVATE ${SPLIT_HIREDIS_TARGET})
+    endif()
+endif()
+
+if(SPLIT_CLIENT_SIDE)
+    split_add_product_library(split_client_side client_side
+        src/client_side/factory.cpp
+        src/client_side/flavor.cpp
+        src/client_side/edition.cpp
+        src/client_side/cache.cpp
+        src/client_side/key_registry.cpp
+        src/client_side/memberships.cpp
+        src/client_side/version.cpp)
+    set_source_files_properties(src/client_side/version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "SPLIT_CLIENT_SIDE_VERSION_STRING=\"${SPLIT_CLIENT_SIDE_VERSION}\"")
+    list(APPEND SPLIT_PRODUCT_TARGETS split_client_side)
+    list(APPEND SPLIT_PRODUCT_COMPONENTS client_side)
+endif()
+
+# Everything, for programs and tools that do not care which product they carry.
+add_library(split_sdk INTERFACE)
+add_library(split::sdk ALIAS split_sdk)
+set_target_properties(split_sdk PROPERTIES EXPORT_NAME sdk)
+target_link_libraries(split_sdk INTERFACE ${SPLIT_PRODUCT_TARGETS})
+include(cmake/shared-isolation.cmake)
 include(cmake/fuzz.cmake)
 
 if(SPLIT_BUILD_TESTS)
@@ -228,10 +319,10 @@ add_executable(split_tests
 if(SPLIT_CONFIGS)
     target_sources(split_tests PRIVATE tests/configs_test.cpp)
 endif()
-target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
-# version_test reads the project VERSION back out of this file to check the compiled-in one against it.
+target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB CURL::libcurl)
+# version_test reads each library's version back out of its file in versions/ to check the compiled-in one against it.
 set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS
-    "SPLIT_TEST_CMAKE_LISTS=\"${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt\";SPLIT_TEST_PROJECT_VERSION=\"${PROJECT_VERSION}\"")
+    "SPLIT_TEST_VERSIONS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/versions\"")
 # The runtime HTTP, sync, delivery and push tests run against a loopback mock server.
 if(WIN32)
     target_link_libraries(split_tests PRIVATE ws2_32)
@@ -247,13 +338,15 @@ add_executable(split_conformance conformance/runner.cpp conformance/evaluation.c
 target_include_directories(split_conformance PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(split_conformance PRIVATE split_sdk)
 split_configure_target(split_conformance)
+add_test(NAME split_packaging_versions COMMAND ${CMAKE_COMMAND}
+    -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-packaging-versions.cmake)
 endif()  # SPLIT_BUILD_TESTS
 
 include(cmake/openfeature.cmake)
 if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
     add_executable(split_openfeature_tests tests/main.cpp tests/junit.cpp tests/openfeature_test.cpp tests/mock_server.cpp)
     target_include_directories(split_openfeature_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
-    target_link_libraries(split_openfeature_tests PRIVATE split_openfeature Threads::Threads)
+    target_link_libraries(split_openfeature_tests PRIVATE split_openfeature split_sdk Threads::Threads)
     if(WIN32)
         target_link_libraries(split_openfeature_tests PRIVATE ws2_32)
     endif()
@@ -262,7 +355,6 @@ endif()
 
 if(SPLIT_BUILD_TESTS)
 enable_testing()
-include(cmake/shared-isolation.cmake)
 add_test(NAME split_tests COMMAND split_tests)
 add_test(NAME split_openfeature_source_policy COMMAND ${CMAKE_COMMAND}
     -DSDK_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
@@ -274,6 +366,29 @@ set(SPLIT_TESTS split_tests)
 if(SPLIT_OPENFEATURE AND SPLIT_BUILD_TESTS)
     add_test(NAME split_openfeature_tests COMMAND split_openfeature_tests)
     list(APPEND SPLIT_TESTS split_openfeature_tests)
+endif()
+# A program that links one product must not carry the other's code. Each program runs, and its symbols are
+# checked: the client-side classes must be absent from the server-side program and the other way round.
+# (A shared build keeps the products in separate libraries, so there it only proves the program links and runs.)
+if(SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE)
+    add_executable(split_link_server_only tests/link/server_only.cpp)
+    target_link_libraries(split_link_server_only PRIVATE split_server_side)
+    split_configure_target(split_link_server_only)
+    add_executable(split_link_client_only tests/link/client_only.cpp)
+    target_link_libraries(split_link_client_only PRIVATE split_client_side)
+    split_configure_target(split_link_client_only)
+    add_test(NAME split_link_server_only_runs COMMAND split_link_server_only)
+    add_test(NAME split_link_client_only_runs COMMAND split_link_client_only)
+    if(NOT SPLIT_SDK_SHARED)
+        add_test(NAME split_link_server_only_symbols COMMAND ${CMAKE_COMMAND}
+            -DNM=${CMAKE_NM} -DEXECUTABLE=$<TARGET_FILE:split_link_server_only>
+            "-DPATTERNS=11client_side;7runtime11DeviceCache;7runtime11KeyRegistry;MakeClientSideFlavor;ClientMemberships"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/expect-absent-symbols.cmake)
+        add_test(NAME split_link_client_only_symbols COMMAND ${CMAKE_COMMAND}
+            -DNM=${CMAKE_NM} -DEXECUTABLE=$<TARGET_FILE:split_link_client_only>
+            "-DPATTERNS=11server_side;7runtime9Localhost;7runtime15ConsumerStorage;7runtime12RedisBackend;7runtime16PluggableBackend;MakeServerSideFlavor;SegmentDefinitions;ConfigsClient"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/expect-absent-symbols.cmake)
+    endif()
 endif()
 include(cmake/conformance.cmake)
 split_find_conformance_suite()
@@ -316,117 +431,7 @@ if(SPLIT_TEST_JUNIT_CASES)
 endif()
 endif()  # SPLIT_BUILD_TESTS
 
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
-set(SPLIT_PACKAGE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
-get_target_property(SPLIT_SDK_TYPE split_sdk TYPE)
-if(SPLIT_SDK_TYPE STREQUAL "SHARED_LIBRARY")
-    set(SPLIT_SDK_SHARED TRUE)
-else()
-    set(SPLIT_SDK_SHARED FALSE)
-endif()
-
-install(TARGETS split_sdk
-    EXPORT split-sdk-targets
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-# The fetched static dependencies go in a directory of their own so they cannot shadow a system copy.
-if(NOT SPLIT_SDK_SHARED AND SPLIT_BUNDLED_TARGETS)
-    install(TARGETS ${SPLIT_BUNDLED_TARGETS}
-        EXPORT split-sdk-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk)
-endif()
-
-# A header whose implementation is not built is not installed.
-set(SPLIT_HEADER_EXCLUDES "")
-if(NOT SPLIT_CONFIGS)
-    list(APPEND SPLIT_HEADER_EXCLUDES PATTERN configs.hpp EXCLUDE)
-endif()
-
-# The OpenFeature provider is the optional package component "openfeature" (split::openfeature).
-# It can only be installed when Abseil is an installed package or installs itself.
-set(SPLIT_INSTALL_OPENFEATURE FALSE)
-option(SPLIT_REQUIRE_OPENFEATURE_INSTALL "Fail configuration unless the OpenFeature provider is built and installable" OFF)
-if(SPLIT_OPENFEATURE)
-    if(absl_FOUND OR ABSL_ENABLE_INSTALL)
-        set(SPLIT_INSTALL_OPENFEATURE TRUE)
-    else()
-        message(STATUS "split: the OpenFeature provider is not installed: Abseil was fetched without install rules")
-    endif()
-endif()
-if(SPLIT_REQUIRE_OPENFEATURE_INSTALL AND NOT SPLIT_INSTALL_OPENFEATURE)
-    message(FATAL_ERROR "SPLIT_REQUIRE_OPENFEATURE_INSTALL is ON, but the OpenFeature provider cannot be installed. "
-                        "Set SPLIT_OPENFEATURE=ON and provide an installed Abseil (find_package(absl CONFIG)).")
-endif()
-if(SPLIT_INSTALL_OPENFEATURE)
-    set_target_properties(split_openfeature PROPERTIES EXPORT_NAME openfeature)
-    set_target_properties(openfeature_cpp PROPERTIES EXPORT_NAME openfeature_cpp_sdk)
-    target_include_directories(split_openfeature PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-    target_include_directories(openfeature_cpp SYSTEM PUBLIC $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-    install(TARGETS split_openfeature
-        EXPORT split-sdk-openfeature-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(TARGETS openfeature_cpp
-        EXPORT split-sdk-openfeature-targets
-        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}/split-sdk)
-    install(DIRECTORY ${openfeature_cpp_sdk_SOURCE_DIR}/openfeature/
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/openfeature
-        FILES_MATCHING PATTERN "*.h")
-    install(EXPORT split-sdk-openfeature-targets
-        FILE split-sdk-openfeature-targets.cmake
-        NAMESPACE split::
-        DESTINATION ${SPLIT_PACKAGE_DIR})
-    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} ${SPLIT_HEADER_EXCLUDES})
-    split_bundled_notice(openfeature-cpp-sdk 0.1.4 ${openfeature_cpp_sdk_SOURCE_DIR}/LICENSE)
-    split_system_notice(Abseil "${absl_VERSION}, installed copy, linked by split::openfeature")
-else()
-    install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} PATTERN openfeature.hpp EXCLUDE
-            ${SPLIT_HEADER_EXCLUDES})
-endif()
-
-# The SDK's approved licence is separate from its third-party notices.
-install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk)
-
-# Third-party notices, in share/doc/split-sdk/third-party. This is not the SDK's own licence.
-set(SPLIT_NOTICE_DIR ${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/third-party)
-get_property(SPLIT_NOTICE_NAMES GLOBAL PROPERTY SPLIT_NOTICE_NAMES)
-get_property(_split_notice_lines GLOBAL PROPERTY SPLIT_NOTICE_LINES)
-foreach(name IN LISTS SPLIT_NOTICE_NAMES)
-    get_property(_split_files GLOBAL PROPERTY SPLIT_NOTICE_FILES_${name})
-    foreach(file IN LISTS _split_files)
-        if(NOT EXISTS ${file})
-            message(FATAL_ERROR "split: licence file ${file} of ${name} not found")
-        endif()
-    endforeach()
-    install(FILES ${_split_files} DESTINATION ${SPLIT_NOTICE_DIR}/${name})
-endforeach()
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt
-    "Third-party software in this build of the Harness FME C++ SDK.\n"
-    "Bundled components ship their upstream licence files unchanged in the directory named after them.\n"
-    "Components used from the system are listed only; their notices come with the copy you install.\n\n"
-    "${_split_notice_lines}")
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/THIRD-PARTY.txt DESTINATION ${SPLIT_NOTICE_DIR})
-install(EXPORT split-sdk-targets
-    FILE split-sdk-targets.cmake
-    NAMESPACE split::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
-
-configure_package_config_file(
-    cmake/split-sdk-config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config.cmake
-    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
-write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config-version.cmake
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion)
-install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/split-sdk-config-version.cmake
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/split-sdk)
+include(cmake/install.cmake)
 
 # Installs into SPLIT_PACKAGE_TEST_PREFIX and builds examples/offline against it with find_package.
 set(SPLIT_PACKAGE_TEST_PREFIX "" CACHE PATH
@@ -434,6 +439,7 @@ set(SPLIT_PACKAGE_TEST_PREFIX "" CACHE PATH
 if(SPLIT_PACKAGE_TEST_PREFIX)
     string(REPLACE ";" "$<SEMICOLON>" _split_prefix_path "${CMAKE_PREFIX_PATH}")
     string(REPLACE ";" "," _split_notice_names "${SPLIT_NOTICE_NAMES}")
+    string(REPLACE ";" "," _split_products "${SPLIT_PRODUCT_COMPONENTS}")
     add_test(NAME split_package COMMAND ${CMAKE_COMMAND}
         -DBUILD_DIR=${CMAKE_BINARY_DIR}
         -DPREFIX=${SPLIT_PACKAGE_TEST_PREFIX}
@@ -442,6 +448,7 @@ if(SPLIT_PACKAGE_TEST_PREFIX)
         -DCONFIG=$<CONFIG>
         "-DGENERATOR=${CMAKE_GENERATOR}"
         -DOPENFEATURE=${SPLIT_INSTALL_OPENFEATURE}
+        "-DPRODUCTS=${_split_products}"
         -DPROJECT_LICENSE=${CMAKE_INSTALL_DATAROOTDIR}/doc/split-sdk/LICENSE
         -DPROJECT_LICENSE_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
         "-DNOTICES=${_split_notice_names}"

@@ -5,10 +5,12 @@ include(FetchContent)
 
 option(SPLIT_FETCH_DEPENDENCIES "Download pinned dependencies when no installed copy is found" ON)
 
-# A static split_sdk passes its private dependencies on to whatever links it. Installed copies are
-# found again by the package config (SPLIT_PACKAGE_DEPENDENCIES); fetched static libraries are
-# installed with the package (SPLIT_BUNDLED_TARGETS) and their own install rules are skipped.
+# A static library passes its private dependencies on to whatever links it. Installed copies are
+# found again by the package config (SPLIT_PACKAGE_DEPENDENCIES for split-commons,
+# SPLIT_SERVER_PACKAGE_DEPENDENCIES for split-server-side); fetched static libraries are installed with
+# the package (SPLIT_BUNDLED_TARGETS) and their own install rules are skipped.
 set(SPLIT_PACKAGE_DEPENDENCIES "")
+set(SPLIT_SERVER_PACKAGE_DEPENDENCIES "")
 set(SPLIT_BUNDLED_TARGETS "")
 
 function(split_skip_install source_dir)

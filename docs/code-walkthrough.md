@@ -6,21 +6,36 @@ Repo: `cpp-client`. Paths are relative to the repo root.
 
 One library serves two products: a server-side SDK and a client-side (device) SDK. They share one runtime. They differ only through a small injected strategy object, the `Flavor`.
 
-Layers. Dependencies point downward only, and `tools/check-code-quality.sh` enforces this.
+Layers and libraries. Dependencies point downward only, and `tools/check-code-quality.sh` enforces this. The three
+lower layers are the library `split_commons`; each product is a library of its own on top of it, like the Dart
+packages `splitio_commons`, `splitio_server_side` and `splitio_client_side`.
 
 ```
 include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
-src/openfeature          optional OpenFeature provider
-src/sdk                  glue: Inner, Dispatcher, config sanitizing, public class bodies
-src/runtime              everything with I/O or threads: HTTP, sync, streaming, recorder, cache, Redis
-src/core                 pure logic: parse flags, evaluate, hash, validate, impressions strategy
+src/openfeature          optional OpenFeature provider (links split_commons only; takes a server_side or client_side factory through `EvaluationTarget`)
+src/server_side          split_server_side: localhost, consumer (Redis, storage wrapper), segment definitions,
+                         the server flavor and edition, the Configs client
+src/client_side          split_client_side: memberships per key, key registry, persistent cache, the client flavor
+                         and edition
+------------------------ the two products do not include each other, and nothing below includes them
+src/sdk                  split_commons: glue (Inner, Dispatcher, config sanitizing, public class bodies) and the
+                         Edition interface the products implement
+src/runtime              split_commons: everything with I/O or threads: HTTP, sync, streaming, recorder; the Flavor,
+                         SnapshotCache and LocalBackend interfaces the products implement
+src/core                 split_commons: pure logic: parse flags, evaluate, hash, validate, impressions strategy
 ```
+
+The commons never name a product. Three interfaces carry the differences: `runtime::Flavor` (how keys, polling, the
+recorder and the segment feed differ), `runtime::LocalBackend` (localhost and consumer mode, server-side only) and
+`detail::Edition` (the SDK version, product-only configuration, and the factory of the backends). Each product
+implements them and passes its `Edition` to `Inner::Create`. A program that links one product therefore carries none
+of the other (checked by the `split_link_*` tests).
 
 `core` has no threads, files, network or runtime/sdk includes. That makes it deterministic and testable against the conformance corpus (310,777 cases).
 
 ## 1. Creating the SDK (`server_side::SplitFactory` and `client_side::SplitFactory`)
 
-There are two entry points that share one handle type, `split::Factory` (`include/split/split.hpp`):
+There are two entry points that share one handle type, `split::Factory` (`include/split/factory.hpp`):
 
 ```cpp
 // server-side (include <split/server_side.hpp>): any key, passed on every call
@@ -30,7 +45,7 @@ auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY", config);
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 ```
 
-Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` holds the shared lifecycle methods (`client()`, `Manager()`, `BlockUntilReady`, `Destroy`, `status`, consent). Code that does not care which flavor it has, such as the OpenFeature provider, takes a `Factory`.
+Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
 
 The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `WaitUntilReady(timeout)` (or `BlockUntilReady`, which throws on timeout).
 
@@ -100,15 +115,15 @@ Storage (`src/runtime/storage.hpp/.cpp`):
 | Disk cache | none | yes (`CacheIdentity` set) |
 | Recording limits | server defaults | tighter, bounded by size |
 
-All of this lives in `src/runtime/flavor.hpp/.cpp`. The rule in `CONTRIBUTING.md` is that shared runtime code never tests `device_key`; it asks the flavor.
+The interface is `src/runtime/flavor.hpp`; the two implementations are `src/server_side/flavor.cpp` and `src/client_side/flavor.cpp`. The rule in `CONTRIBUTING.md` is that shared runtime code never tests `device_key`; it asks the flavor.
 
 ## 5. Evaluating a flag (the hot path)
 
 Call: `SplitClient::GetTreatment(key, flag, attributes, options)`.
 
-1. `SplitClient` (`src/sdk/split.cpp`; for a client-side factory `client_side::SplitClient` in `src/sdk/client_side.cpp`, which supplies its bound key) calls `Inner::treatment`.
+1. `SplitClient` (`src/server_side/client.cpp`; for a client-side factory `client_side::SplitClient` in `src/client_side/`, which supplies its bound key) calls `Inner::treatment`.
 2. `Inner::evaluate<>` (`src/sdk/inner.cpp`):
-   - checks `AcceptsKey`. A client-side factory rejects (logs, returns control, records nothing) a key it does not serve: a `client_side::SplitClient` is bound to a served key, so this only happens through the key-per-call handle of `split::Factory::client()`.
+   - checks `AcceptsKey`. A client-side factory rejects (logs, returns control, records nothing) a key it does not serve: a `client_side::SplitClient` is bound to a served key, so this is a safety net inside the runtime.
    - gets the state of that key (not ready, ready, destroyed; `Inner::StateFor`, per key on a client-side factory) and a storage snapshot.
    - builds a short-lived `core::Client` over that snapshot.
    - calls `core::Client::GetTreatmentDetails`.
@@ -135,7 +150,8 @@ Call: `SplitClient::GetTreatment(key, flag, attributes, options)`.
    - The input is the key, or `attributes[matcher.attribute]`.
    - Special kinds: `AllKeys` (always true), `InSegment`, `InLargeSegment`, `Dependency` (evaluates another flag), `InRuleBasedSegment` (key exclusion, excluded segments, then its own conditions).
    - Everything else goes to `core::MatchInput` (`src/core/matcher.cpp`): whitelist, numeric and date comparisons (128-bit integers, with date truncation), sets, string starts/ends/contains, boolean, regex, and semver (equal, >=, <=, between, in list).
-   - `negate` is applied last.
+   - A rule on an attribute the request does not carry (missing, null, or no attributes at all) is false, negated or not, so "is not in list" is not true for a user without that attribute (Harness Developer Hub "Missing attribute values"; Dart spec §4.1/§5.4; Java `AttributeMatcher`). A value of the wrong type is not missing: it matches nothing and `negate` inverts that, as in Dart and Java.
+   - Otherwise `negate` is applied last.
    - A matcher that cannot decide returns nullopt, which throws `Fault`.
 
 Parsing happens once, when flags arrive (`CompileMatcher`), so evaluation only walks compiled structures. An unsupported matcher type makes the flag use a fallback template rather than breaking the whole response.
@@ -206,14 +222,14 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 10. Localhost and consumer modes
 
-- Localhost (`src/runtime/localhost.cpp`, `src/core/localhost.cpp`): reads a YAML or JSON flags file, parses it into the same `Flag` model, and loads it into the same storage. Evaluation is unchanged. A `till == -1` update forces a reload, which is why `Stale()` allows it.
-- Consumer (`src/runtime/consumer.cpp`, `redis.cpp`, `pluggable.cpp`): no sync threads. Each evaluation reads flags from Redis or a custom storage wrapper, through `ClientData::prefetch`. Impressions and events are written back to the store.
+- Localhost (`src/server_side/localhost.cpp`, `src/server_side/localhost_file.cpp`): reads a YAML or JSON flags file, parses it into the same `Flag` model, and loads it into the same storage. Evaluation is unchanged. A `till == -1` update forces a reload, which is why `Stale()` allows it.
+- Consumer (`src/server_side/consumer.cpp`, `redis.cpp`, `pluggable.cpp`): no sync threads. Each evaluation reads flags from Redis or a custom storage wrapper, through `ClientData::prefetch`. Impressions and events are written back to the store.
 
 ## 11. OpenFeature (`src/openfeature/provider.cpp`)
 
 A thin adapter. The OpenFeature evaluation context maps to a `Key` and `Attributes`, and the typed methods (bool, string, number, object) call `GetTreatmentWithConfig`. It maps treatments to typed values, and maps SDK errors to OpenFeature error codes.
 
-## 12. Cache (`src/runtime/cache.cpp`)
+## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 
 Client-side only. File name: `<prefix>-split-cache-<fnv1a fingerprint>.json`. The fingerprint comes from the flavor's identity (SDK key, first key, flag-set filter; only the first key is persisted), so a cache never loads under another identity.
 - Load checks, in order: file size limit, format version, fingerprint, `clear_on_init` (once per day), expiry (minimum 24 hours), and that all sections are present. Any failure means "ignore the cache".
@@ -235,7 +251,7 @@ The Dart SDK was read from `split_factory.dart`, `dependency_container.dart`, `s
 
 | Aspect | Dart | C++ |
 |---|---|---|
-| Entry point | `SplitFactory.Create(...)` in one of two packages | `server_side::SplitFactory` or `client_side::SplitFactory` in one library |
+| Entry point | `SplitFactory.Create(...)` in one of two packages | `server_side::SplitFactory` (library `split::server_side`) or `client_side::SplitFactory` (`split::client_side`), both on `split::commons` |
 | Flavor chosen by | which package you import | which factory class you construct |
 | Rollout plan source chosen by | nothing: there is one source | the SDK key and config (`"localhost"`, Redis, storage wrapper); no source argument |
 | Bad SDK key or key | logs an error, returns a NoOp factory, never throws | `Create` does the same (`Inner::CreateNoOp`); the constructor throws `SdkError`, `TryCreate` returns it as a value |
@@ -251,7 +267,7 @@ Localhost and consumer modes, and the Redis and storage-wrapper code, have no co
 
 ## 15. What I read and what I only skimmed
 
-Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/split.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
+Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/factory.cpp`, `server_side/client.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
 
 Described from structure and earlier work, not re-read line by line this time: the localhost, consumer, Redis, pluggable and OpenFeature sources, `core/validation.cpp`, `core/model.cpp`, the HTTP/curl layer, and the supervisor and SSE session internals.
 

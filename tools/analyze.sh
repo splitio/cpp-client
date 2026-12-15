@@ -25,7 +25,7 @@ docker run --rm --platform "linux/$(docker version --format '{{.Server.Arch}}')"
     export CC=clang CXX=clang++
     cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DSPLIT_BUILD_TESTS=OFF >/dev/null
-    cmake --build /build --target split_sdk >/dev/null
+    cmake --build /build --target split_commons split_server_side split_client_side >/dev/null
 
     echo "=== clang-tidy"
     CHECKS="-*,bugprone-*,clang-analyzer-*,performance-*,cert-err33-c,cert-err34-c,cert-err52-cpp,cert-err60-cpp"

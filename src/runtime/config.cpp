@@ -19,8 +19,8 @@ ServiceUrls ServiceUrls::FromSplitProxy(std::string_view base) {
     return urls;
 }
 
-RuntimeConfig::RuntimeConfig(std::string key)
-    : sdk_key(std::move(key)), sdk_version(split::ServerSideSdkVersion()), flavor(MakeServerSideFlavor()) {}
+RuntimeConfig::RuntimeConfig(std::string key, std::shared_ptr<const Flavor> product, std::string version)
+    : sdk_key(std::move(key)), sdk_version(std::move(version)), flavor(std::move(product)) {}
 
 namespace {
 

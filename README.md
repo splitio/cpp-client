@@ -80,10 +80,10 @@ factory.Destroy();
 ```
 
 - **Several keys, one factory** (as in the Dart, JavaScript and Java client SDKs). `factory.client()` is the key the factory was created with; `factory.client(key)` starts serving another key and returns at once. Flags, connection and streaming channel are shared; memberships, readiness and events are per key (at most 100 keys). A key is ready when the flags and **its own** memberships are loaded; before that its client returns control and records an impression labeled `not ready`, and `client.WaitUntilReady(timeout)` waits for it. `kSdkReady`, `kSdkReadyTimedOut` and `kSdkUpdate` are delivered per key: a membership change of one key does not wake another key's `kSdkUpdate`; a flag change wakes all. The first key is the one the factory waits for and the only one persisted in the device cache; `factory.client().Destroy()` is a no-op, while `Destroy()` on another key's client stops serving it. Streaming renews its token whenever the set of keys changes. A key's memberships are fetched in the background with a retry, so a key whose fetch fails does not hold the others back.
-- The first key is available through `factory.DeviceKey()`. A client evaluates and tracks for its own key only; a call for a key the factory does not serve (only possible through the key-per-call handle that `split::Factory::client()` still gives the OpenFeature provider) returns control without impressions or events.
+- The first key is `factory.client().key()`. A client evaluates and tracks for its own key only.
 - To end an identity completely, destroy its client (any key but the first) or the factory; a handle to a destroyed key returns control.
 - Flags come from `/splitChanges`; regular and large-segment memberships come from `/memberships/{encoded-key}`. Device mode never requests `/segmentChanges` or `/largeSegmentDefinition`. Readiness requires successful flag and membership synchronization.
-- Device updates use streaming (client-side auth with `users=<key>`; SSE at `/sse`) with polling fallback. Flag, rule-based-segment and membership notifications (all four membership strategies, gzip/zlib payloads, per-key delay) are handled; polling uses `features_refresh_rate` for flags and `segments_refresh_rate` for memberships (both 60 s unless set; 30 s for the server-side factory). A failed first sync is retried with a wait that doubles from 2 s up to 60 s, randomized, so a device with no network at boot recovers within about a minute of the network returning. Set `streaming_enabled=false` for polling only. The `/sse` endpoint and `users=` parameter follow the Harness client SDKs but are not yet verified against the live service. Machine name and IP reporting are disabled, even if configured explicitly. Redis, pluggable consumers and the localhost key are incompatible with device mode.
+- Device updates use streaming (client-side auth with `users=<key>`; SSE at `/sse`) with polling fallback. Flag, rule-based-segment and membership notifications (all four membership strategies, gzip/zlib payloads, per-key delay) are handled; polling uses `features_refresh_rate` for flags and `segments_refresh_rate` for memberships (both 60 s unless set, on both factories). A failed first sync is retried with a wait that doubles from 2 s up to 60 s, randomized, so a device with no network at boot recovers within about a minute of the network returning. Set `streaming_enabled=false` for polling only. The `/sse` endpoint and `users=` parameter follow the Harness client SDKs but are not yet verified against the live service. Machine name and IP reporting are disabled, even if configured explicitly. Redis, pluggable consumers and the localhost key are incompatible with device mode.
 - Successful in-memory data remains usable during a network outage. With `Config::device_cache` set, flags, rule-based segments and memberships are saved to a single owner-only file (`split-cache-<hash>.json`, atomic writes, keyed by a hash of SDK key, device key and flag sets; keys are never stored). A restart loads it, fires `kSdkReadyFromCache` and evaluates immediately while the first sync runs. The cache expires after `expiration` (default 240 h, minimum 24 h) and `clear_on_init` wipes it at most once per 24 h. Without a cache, cold starts require connectivity. Before readiness, evaluation returns control or the configured fallback. Failed membership refreshes retain the last successful snapshot.
 - Rules and targeting definitions are downloaded to the device. Confirm this is acceptable before deployment; local evaluation does not keep rules secret. Attributes are evaluated locally, but impression listeners receive the evaluation attributes and tracking properties are sent when supplied.
 
@@ -102,6 +102,8 @@ Each difference is on purpose. `docs/client-side-docs-conformance.md` has the fu
 - **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
 - **Keys are not trimmed.** Dart trims `"  a "` to `"a"`; the Harness documentation says nothing, so this SDK keeps keys exactly as given, and a whitespace-only key is rejected as empty. Trimming would silently change which user a key buckets as.
 - **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones. The JavaScript documentation says a listener attached afterwards is never called; the SDK events specification and Dart replay, and this SDK follows them.
+- **`server_side::SplitClient::Destroy()` destroys the whole factory.** Dart's server-side client only flushes and closes itself, but here the server-side client is a thin view over the factory, so there is nothing smaller to destroy; the Java and Go clients' `destroy()` behave the same way. The key-bound `client_side::SplitClient` does what Dart's client does and ends only its own key.
+- **No signal handler is installed.** The Dart server-side SDK installs SIGTERM and SIGINT handlers by default that destroy the factory. A C++ library that replaced a process-wide handler would take over a decision that belongs to the application, so call `Destroy()` from your own handler (from a thread the handler starts, not the signal context) or before `main` returns. Until `Destroy()` the queued impressions and events of a killed process are lost.
 - **Several handlers per event** are kept and called in registration order; a handler that throws is logged and does not stop the others. `kSdkReady` and `kSdkReadyFromCache` carry `initial_cache_load` and `last_update_timestamp`, and `kSdkUpdate` for a membership or segment change carries `kSegmentsUpdate` with no names (see `EventMetadata`).
 
 ### Lifecycle and processes
@@ -146,7 +148,7 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 
 ### OpenFeature
 
-Built with `-DSPLIT_OPENFEATURE=ON`. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
+Optional, and off by default. Get it with `-DSPLIT_OPENFEATURE=ON` (CMake, needs an installed Abseil to be installable), the Conan option `-o 'split-commons/*:openfeature=True'`, the vcpkg feature `split-commons[openfeature]`, or the release archive made with `--with-openfeature` (see [`packaging/`](packaging)). The OpenFeature C++ SDK itself has no package; the provider bundles its pinned release. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
 
 ```cpp
 #include <split/openfeature.hpp>
@@ -159,7 +161,7 @@ auto ctx = openfeature::EvaluationContext::Builder().WithTargetingKey("user-1").
 bool on = api.GetClient()->GetBooleanValue("new_checkout", false, ctx);
 ```
 
-For a `client_side::SplitFactory`, an omitted OpenFeature targeting key uses the factory's device key. `SplitProvider` takes a `split::Factory`, so it accepts either kind of factory. An explicit different targeting key is an invalid context and returns the caller's default without an evaluation impression. Context attributes remain per-call inputs; they do not change the factory's identity. Native evaluations and provider evaluations share the same recording path.
+For a `client_side::SplitFactory`, an omitted OpenFeature targeting key uses the factory's device key. `SplitProvider` takes a `server_side::SplitFactory` or a `client_side::SplitFactory` (include the product's header first); both are served by one implementation. An explicit different targeting key is an invalid context and returns the caller's default without an evaluation impression. Context attributes remain per-call inputs; they do not change the factory's identity. Native evaluations and provider evaluations share the same recording path.
 
 ## Use it from CMake
 
@@ -172,27 +174,35 @@ cmake --install build --prefix /opt/split-sdk
 ```
 
 ```cmake
-find_package(split-sdk CONFIG REQUIRED)
-target_link_libraries(my_service PRIVATE split::sdk)
+find_package(split-server-side CONFIG REQUIRED)   # or split-client-side; finds split-commons for you
+target_link_libraries(my_service PRIVATE split::server_side)   # or split::client_side
 ```
 
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. The package installs the headers in `include/split`, the library and the CMake files in `lib/cmake/split-sdk`.
+The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions and the Configs client. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
+
+Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. Like the Dart SDK's three packages, each library is its own CMake package with its own version (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices, and the optional `openfeature` component), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
+
+Conan 2 recipes and vcpkg overlay ports for the three packages are in [`packaging/`](packaging/README.md).
+
+The install has one component per library (`commons`, `server_side`, `client_side`, and `openfeature`), so a product can be installed without the other: `cmake --install build --component commons` followed by `--component server_side`. `tools/package-release.sh server_side build` (or `client_side`) does exactly that and writes the product's release archive, `split-server-side-<version>-<system>-<machine>.tar.gz` with a checksum and a `MANIFEST.txt` that records the commons version inside. The archive of one product contains nothing of the other.
 
 - **Static** (the default). Consumers also link the SDK's dependencies; the package config finds libcurl, zlib and Threads (and OpenSSL with Redis TLS) on the consumer's machine. PCRE2 and hiredis, when the build downloaded them, are installed with the package in `lib/split-sdk/` so they cannot shadow a system copy; when the build used installed copies, the package config finds those again.
 - **Shared** (`-DBUILD_SHARED_LIBS=ON`). The dependencies are linked into the library, and consumers need nothing else at build time. Linux and macOS only: the public API has no Windows export annotations yet.
-- **OpenFeature** (`-DSPLIT_OPENFEATURE=ON`). `find_package(split-sdk CONFIG REQUIRED COMPONENTS openfeature)` and link `split::openfeature`. The OpenFeature C++ SDK is installed with the package (headers in `include/openfeature`, library in `lib/split-sdk/`). Abseil must be an installed package found by `find_package(absl CONFIG)` both when building the SDK and in the consumer; a build that downloads Abseil builds the provider but does not install it.
-- **Without installing**, `add_subdirectory` or `FetchContent` of this repository gives the same `split::sdk` target.
+- **OpenFeature** (`-DSPLIT_OPENFEATURE=ON`). `find_package(split-commons CONFIG REQUIRED COMPONENTS openfeature)` (next to the product you use) and link `split::openfeature`; `tools/package-release.sh` adds it with `--with-openfeature`. The OpenFeature C++ SDK is installed with the package (headers in `include/openfeature`, library in `lib/split-sdk/`). Abseil must be an installed package found by `find_package(absl CONFIG)` both when building the SDK and in the consumer; a build that downloads Abseil builds the provider but does not install it.
+- **Without installing**, `add_subdirectory` or `FetchContent` of this repository gives the same `split::commons`, `split::server_side`, `split::client_side` and `split::sdk` targets.
 - **Third-party notices** are installed in `share/doc/split-sdk/third-party`. Each dependency the build downloaded and put in the package (nlohmann/json, PCRE2, hiredis, the OpenFeature C++ SDK) gets its upstream licence files, unchanged, in a directory of its own. `THIRD-PARTY.txt` lists those and the dependencies used from the system (libcurl, zlib, OpenSSL, Abseil, and nlohmann/json, PCRE2 or hiredis when an installed copy was used). The package does not include notices for system dependencies, so whoever distributes a build must supply them.
 - **Shared dependency symbols:** on Linux and macOS, statically linked PCRE2 and hiredis (including hiredis SSL and SDS) remain private to the shared SDK. Their symbols are not exported or rebound to another copy loaded by the application. Dynamically linked system dependencies remain separate shared libraries; this isolation does not apply to them.
 
-For an offline OpenFeature build, install the other dependencies and set `SPLIT_FETCH_DEPENDENCIES=OFF` plus `FETCHCONTENT_SOURCE_DIR_OPENFEATURE_CPP_SDK` to the absolute path of extracted OpenFeature C++ SDK v0.1.4 sources (including `LICENSE` and `openfeature/`). There is no upstream CMake package for those sources. Without a valid explicit source directory, configuration fails before attempting their download. Building only the `split_sdk` target does not build an enabled provider; build all targets as above, or both `split_sdk` and `split_openfeature`, before installing.
+For an offline OpenFeature build, install the other dependencies and set `SPLIT_FETCH_DEPENDENCIES=OFF` plus `FETCHCONTENT_SOURCE_DIR_OPENFEATURE_CPP_SDK` to the absolute path of extracted OpenFeature C++ SDK v0.1.4 sources (including `LICENSE` and `openfeature/`). There is no upstream CMake package for those sources. Without a valid explicit source directory, configuration fails before attempting their download. Building only the library targets does not build an enabled provider; build all targets as above, or the libraries and `split_openfeature`, before installing.
 
 The SDK's CMake options:
 
 | Option | Default | Effect |
 |---|---|---|
 | `BUILD_SHARED_LIBS` | `OFF` | Shared instead of static library |
-| `SPLIT_REDIS` | `ON` | Redis consumer mode (hiredis) |
+| `SPLIT_SERVER_SIDE` | `ON` | The server-side SDK (`split::server_side`); the tests need both products |
+| `SPLIT_CLIENT_SIDE` | `ON` | The client-side SDK (`split::client_side`) |
+| `SPLIT_REDIS` | `ON` | Redis consumer mode (hiredis), part of the server-side SDK |
 | `SPLIT_REDIS_TLS` | `AUTO` | Redis over TLS (hiredis_ssl and OpenSSL): `ON`, `OFF`, or `AUTO` when OpenSSL is found |
 | `SPLIT_OPENFEATURE` | `OFF` | The OpenFeature provider (Abseil and the OpenFeature C++ SDK) |
 | `SPLIT_FETCH_DEPENDENCIES` | `ON` | Download pinned dependencies that are not installed; `OFF` requires installed dependencies and explicit OpenFeature sources when enabled |
@@ -215,11 +225,11 @@ ctest --test-dir build-sample --output-on-failure
 
 `-DSPLIT_SAMPLE_OPENFEATURE=ON` also builds the same evaluation through OpenFeature.
 
-The `split_package` test does the whole round trip in fresh test-owned subdirectories under `SPLIT_PACKAGE_TEST_PREFIX` and the build directory. It installs the build, then configures, builds and runs the offline sample against that install (with the OpenFeature program when the provider is installed). It also compiles the C++20 device sample against the installed package, but never runs that networked sample or sends analytics. Successful runs remove only those fresh subdirectories; existing parent files are left untouched. Failed runs retain their artifacts for diagnosis.
+The `split_package` test does the whole round trip in fresh test-owned subdirectories under `SPLIT_PACKAGE_TEST_PREFIX` and the build directory. It installs the build three ways: everything at once, and then each product on its own (the commons and that product, as a release archive carries them), checking that the other product is absent. Each install is consumed by configuring, building and, for the offline sample, running it with `find_package` (with the OpenFeature program when the provider is installed). It also compiles the C++20 device sample against the installed package, but never runs that networked sample or sends analytics. Successful runs remove only those fresh subdirectories; existing parent files are left untouched. Failed runs retain their artifacts for diagnosis.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSPLIT_PACKAGE_TEST_PREFIX=/tmp/split-prefix
-cmake --build build --target split_sdk
+cmake --build build --target split_commons split_server_side split_client_side
 ctest --test-dir build -R split_package --output-on-failure
 ```
 
@@ -234,10 +244,10 @@ The historical results below cover the server SDK before device support. They ar
 | macOS arm64 | Apple clang 17 (Xcode 26 command line tools) | Current blocker fixes pass unit, OpenFeature, full conformance, shared dependency isolation and shared/provider installed-package checks. Fatal AddressSanitizer/UndefinedBehaviorSanitizer checks pass with the startup shim and leak detection disabled; six external Redis fixture cases skipped. Earlier static/provider package checks also passed |
 | Linux arm64 (Ubuntu 24.04 container on Apple silicon) | GCC 13, Clang 18 | Current blocker fixes pass unit, OpenFeature, full conformance, shared dependency isolation, static/shared installed consumers and fatal AddressSanitizer/UndefinedBehaviorSanitizer checks, including required single-node/Sentinel/Cluster/TLS Redis fixtures. Comma-decimal locale subcheck skipped. Earlier Clang ThreadSanitizer audit passed; not rerun for these build-only fixes |
 | Linux arm64 (`gcc:11` container on Apple silicon) | GCC 11, C++20 | Audited runtime source passes unit, OpenFeature and full conformance checks. Final isolation-test helpers also compile under C++17/20 |
-| Linux x86_64 | GCC, Clang | Not built yet. CI has jobs for it |
-| Windows x86_64 | MSVC 2022 | Not built yet. CI has a job for it; static library only |
+| Linux x86_64 (Harness Cloud CI, Ubuntu 22.04 and 24.04) | GCC 11 and 13, Clang 18 | Unit, conformance, OpenFeature, installed-package checks, ASan + UBSan and ThreadSanitizer pass (runs #10 and #11 of the Harness pipeline `cpp_client_ci`, 17 November 2026) |
+| Windows x86_64 | MSVC 2022 | Not built. `.github/workflows/ci.yml` describes a job, but it has never run and the Harness pipeline has no Windows stage |
 
-The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. CI (`.github/workflows/ci.yml`) defines x86_64 Linux, arm64 macOS and x64 Windows jobs, but the repository has no remote yet, so CI has never run.
+The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` is the CI that has run; it has no automatic trigger yet, so a person starts it. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
 
 The current conformance corpus contains 354 behavior cases and 310,423 hash-vector lines. Their combined total is not a count of distinct SDK feature scenarios. Redis integration coverage requires actual fixtures, not just a successful unit-test process without them.
 
@@ -248,9 +258,9 @@ Not targeted: Windows on ARM, musl, and compilers older than the ones above.
 A release needs all of these on the release commit:
 
 1. Every CI `test` job passes: unit tests and the full conformance suite with no skipped case files, under AddressSanitizer and UndefinedBehaviorSanitizer on Linux and macOS, ThreadSanitizer on Linux, C++17 and GCC 11 with C++20, and MSVC.
-2. Every CI `package` job passes: static and shared installs on Linux and macOS, static on Windows, each consumed by `examples/offline` through `find_package`. Shared builds must also pass the dependency-symbol and mixed-process isolation checks.
+2. Every CI `package` job passes: static and shared installs on Linux and macOS, static on Windows, each installed whole and per product and consumed through `find_package` by `examples/offline` (server-side) and `examples/device` (client-side). Shared builds must also pass the dependency-symbol and mixed-process isolation checks.
 3. With `SPLIT_OPENFEATURE=ON`, `split_openfeature_tests` passes and `split_package` passes with the OpenFeature sample, against an installed Abseil.
-4. `project(VERSION)` in `CMakeLists.txt` is set to the release version; the package is versioned `SameMajorVersion`.
+4. The `versions/` file of each library being released (`commons`, `server_side`, `client_side`) holds the release version. Each library is versioned on its own, as in the Dart SDK; see `versions/README.md`.
 5. The approved Apache 2.0 project licence is included in the repository and installed package, and distribution is approved separately.
 6. Third-party notices are complete for the package being distributed. Bundled dependencies are installed and checked by `split_package`. Notices for system dependencies listed in `THIRD-PARTY.txt` must be supplied separately, and nobody has reviewed whether that set is complete.
 7. Redis integration tests pass with required single-node, Sentinel, Cluster and TLS fixtures; missing fixtures must fail the required-fixture job rather than count as passes.

@@ -20,7 +20,7 @@
 #include "core/regex.hpp"
 #endif
 #ifdef SPLIT_ISOLATION_HIREDIS
-#include "runtime/redis.hpp"
+#include "server_side/redis.hpp"
 #endif
 
 extern "C" {
@@ -96,7 +96,7 @@ void SdkRedis() {
 }  // namespace
 
 int main() {
-    Expect(split::Version() != nullptr, "the public API is callable");
+    Expect(split::CommonsVersion() != nullptr, "the public API is callable");
 #ifdef SPLIT_ISOLATION_PRELOADED
 #ifdef SPLIT_ISOLATION_PCRE2
     SdkRegex();

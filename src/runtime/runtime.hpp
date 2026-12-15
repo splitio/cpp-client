@@ -10,9 +10,9 @@
 #include <thread>
 
 #include "core/model.hpp"
-#include "runtime/cache.hpp"
 #include "runtime/config.hpp"
 #include "runtime/recorder.hpp"
+#include "runtime/snapshot_cache.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 #include "runtime/sync.hpp"
@@ -130,7 +130,7 @@ private:
     ReadyCallback ready_from_cache_callback_;
     std::function<void(const std::string&)> memberships_loaded_callback_;
     std::function<void(const std::string&, const NameSet&)> key_segments_callback_;
-    std::shared_ptr<DeviceCache> cache_;
+    std::shared_ptr<SnapshotCache> cache_;
     std::atomic<bool> from_cache_{false};
     std::atomic<std::int64_t> cache_saved_ms_{0};
     std::function<void(const PushTelemetry&)> push_telemetry_;

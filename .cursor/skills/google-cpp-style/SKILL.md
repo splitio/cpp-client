@@ -107,7 +107,7 @@ Warnings are errors (`-Wall -Wextra -Wpedantic -Werror`).
 
 The migration to the table above is complete. These stay snake_case, and a review should not flag them:
 
-- Accessors named after a member (`status()`, `timeout()`).
+- Accessors named after a member or what they return (`status()`, `timeout()`, `manager()`, `device_key()`).
 - Methods named after the type they return, such as `Snapshot snapshot()` and `client()`: PascalCase would
   make the name collide with the type inside its own class.
 - `main`, `extern "C"` functions and global-namespace functions that mirror a C library.

@@ -12,6 +12,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <iostream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -22,10 +23,8 @@
 #include "core/hash.hpp"
 #include "core/json.hpp"
 #include "core/push.hpp"
-#include "legacy_client.hpp"
 #include "mock_server.hpp"
 #include "split/client_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -334,6 +333,7 @@ struct Backend {
     std::int64_t segments_cn = 1;
     std::int64_t large_cn = 1;
     int auth_status = 200;
+    std::atomic<int> membership_delay_ms{0};
     std::vector<split_test::Request> memberships_requests;
     std::unique_ptr<split_test::MockServer> server;
 
@@ -365,7 +365,8 @@ struct Backend {
                 Json ls = Json::array();
                 for (const auto& n : large) ls.push_back({{"n", n}});
                 return {200,
-                        Json{{"ms", {{"k", ms}, {"cn", segments_cn}}}, {"ls", {{"k", ls}, {"cn", large_cn}}}}.dump()};
+                        Json{{"ms", {{"k", ms}, {"cn", segments_cn}}}, {"ls", {{"k", ls}, {"cn", large_cn}}}}.dump(),
+                        membership_delay_ms.load()};
             }
             return {200, ""};
         });
@@ -397,7 +398,7 @@ bool Until(F cond, std::chrono::milliseconds limit = 5s) {
 }
 
 // A client-side configuration plus the device key to create its factory with.
-struct DeviceConfig : split::Config {
+struct DeviceConfig : split::client_side::Config {
     std::string key;
 };
 
@@ -430,7 +431,7 @@ struct Streaming {
         // Streaming took over from polling: the poll requests settle.
         std::this_thread::sleep_for(300ms);
     }
-    std::string Treatment(const std::string& flag) { return LegacyClient(factory).GetTreatment("dev", flag); }
+    std::string Treatment(const std::string& flag) { return factory.client().GetTreatment(flag); }
     void Send(const Json& notification) { backend.hub.Send(SseMessage(notification, ++ts)); }
 };
 
@@ -527,6 +528,64 @@ SPLIT_TEST(device_streaming_covers_every_served_key_and_routes_updates_by_key) {
     CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 3; }));
     const auto renewed = backend.server->Requests("/v2/auth");
     if (renewed.size() >= 3) CHECK_EQ(renewed.back().raw_query, "s=1.3&users=dev");
+}
+
+// Adding or dropping a key renews the token by stopping the connection that is being opened. That is the SDK's
+// own doing, so it must not be reported as a rejected connection (it was an ERROR line before), and a
+// Destroy() while connecting must not report one either.
+SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    auto config = StreamingConfig(backend, "dev");
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    config.logger = [&](split::LogLevel level, const std::string& message) {
+        if (level != split::LogLevel::kError) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        errors.push_back(message);
+    };
+    {
+        split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+        factory.BlockUntilReady(10s);
+        CHECK(Until([&] { return backend.hub.Connections() == 1; }));
+        for (int i = 0; i < 3; ++i) {
+            auto other = factory.client("dev-extra-" + std::to_string(i));
+            CHECK(other.WaitUntilReady(10s));
+            other.Destroy();
+        }
+        CHECK(Until([&] { return backend.server->Requests("/v2/auth").size() >= 2; }));
+        std::this_thread::sleep_for(500ms);
+        factory.Destroy();
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(errors.size(), std::size_t(0));
+    for (const std::string& line : errors) std::cerr << "unexpected error line: " << line << "\n";
+}
+
+// Destroy() cuts a membership request that is still out. That is the SDK stopping, not a failed fetch, so it
+// must not be reported as an error.
+SPLIT_TEST(device_destroy_during_a_membership_fetch_logs_no_error) {
+    Backend backend;
+    backend.SetMemberships({}, 1, {"L1"}, 1);
+    auto config = StreamingConfig(backend, "dev");
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    config.logger = [&](split::LogLevel level, const std::string& message) {
+        if (level != split::LogLevel::kError) return;
+        std::lock_guard<std::mutex> lock(mutex);
+        errors.push_back(message);
+    };
+    split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+    factory.BlockUntilReady(10s);
+    backend.membership_delay_ms = 3000;
+    const auto fetches = backend.MembershipFetches();
+    auto slow = factory.client("slow-key");
+    CHECK(Until([&] { return backend.MembershipFetches() > fetches; }));
+    std::this_thread::sleep_for(200ms);  // the request is now waiting on the server
+    factory.Destroy();
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(errors.size(), std::size_t(0));
+    for (const std::string& line : errors) std::cerr << "unexpected error line: " << line << "\n";
 }
 
 // A large-segment notification names key hashes, so it moves only the key it lists, and nothing is fetched. A
@@ -633,11 +692,11 @@ SPLIT_TEST(device_streaming_falls_back_to_polling_when_authentication_fails) {
     backend.SetMemberships({"s1"}, 1, {}, 1);
     split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
     factory.BlockUntilReady(10s);
-    CHECK_EQ(LegacyClient(factory).GetTreatment("dev", "seg"), "on");
+    CHECK_EQ(factory.client().GetTreatment("seg"), "on");
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     // Polling keeps memberships current.
     backend.SetMemberships({}, 2, {}, 1);
-    CHECK(Until([&] { return LegacyClient(factory).GetTreatment("dev", "seg") == "off"; }));
+    CHECK(Until([&] { return factory.client().GetTreatment("seg") == "off"; }));
     CHECK_EQ(backend.hub.Connections(), std::size_t(0));
 }
 
@@ -655,8 +714,8 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
 
 namespace {
 
-split::Config ClientConfig(const Backend& backend) {
-    split::Config config;
+split::client_side::Config ClientConfig(const Backend& backend) {
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
     config.urls.streaming = backend.server->Url();
     config.streaming_enabled = false;

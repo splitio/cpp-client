@@ -641,11 +641,13 @@ reached the dashboard.
 
 ## Request timeout: cold starts against staging (11 November 2026)
 
-The C++ SDK uses 5 s for connect and read while `connection_timeout` is left at its 1500 ms default. The reason
-recorded in the code came from another SDK, so it was measured here. `live_check evaluate` was started 30 times at each
+When this was measured, `connection_timeout` defaulted to 1500 ms and the SDK replaced exactly that value with 5 s for
+connect and read. The default is now 5000 ms and nothing is replaced: the public default matches what requests got, and
+a 1500 ms set on purpose is used as it is. The reason recorded in the code came from another SDK, so it was measured
+here. `live_check evaluate` was started 30 times at each
 setting (a new process each time, so new connections; `SPLIT_LIVE_TIMEOUT_MS`), against staging with a client-side key,
-macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for the 1.5 s default,
-because exactly 1,500 ms is replaced by 5 s. The time is from process start to ready.
+macOS arm64, Release, device profile, streaming on, one second between starts. 1,501 ms stands for 1.5 s, because at the
+time exactly 1,500 ms was replaced by 5 s. The time is from process start to ready.
 
 | `connection_timeout` | Starts | Not ready | Starts with a timeout or connect error logged | Ready time: median / 90th percentile / slowest |
 |---|---|---|---|---|
@@ -686,11 +688,110 @@ initializer in the new Configs runtime test); it was fixed before the runs above
 The first GCC 11 attempt failed to compile `core_int128_test.cpp`: `-Wpedantic` rejects the compiler's `__int128` as a
 type name. The test now declares it with `__extension__`. As with the earlier case, the macOS build did not catch it.
 
+## Client-side live run: validation, impressions, outage, Linux soak (17 November 2026)
+
+Staging, the client-side key of the `Staging-onboarding` environment, `tools/live_check` modes `validate`, `impressions`,
+`multikey` and `outage`. The impressions runs went through `tools/live_check/events_tap.py`, a local tap that forwards
+every request to the real events service and prints what it carried (structure only, never the key), so what the
+service received is read from the wire and not only from the SDK's listener. Flags were not changed for these runs.
+
+| Area | Result |
+|---|---|
+| Validation (Rust plan V-1 to V-19, T-2 to T-6) | 61 checks, 0 failed, macOS and Linux. Empty, 251-character and 250-character keys; empty, padded and mixed flag lists; event types of 80 and 81 characters and with `:`; traffic types empty and upper-case; NaN value; string, bool, int, double, null and list properties; 301 properties; properties over 32768 bytes; manager `Split("")`; calls after a client and after a factory `Destroy`. Each invalid call returns the safe value, logs the documented text at the documented level and records no impression. |
+| Impressions in DEBUG | 5 calls, 5 impressions on the wire, each `pt` the time of the one before. A flush is accepted by the service. |
+| Impressions in OPTIMIZED | 5 calls, the listener hears 5, the wire gets 1 impression and a count of `rc=4`. 100 calls give 1 impression and `rc=99`. |
+| Impressions in NONE | The listener hears 5, no impression is posted, a count (`rc=5`) is, and the key is posted to `v1/keys/cs` on the telemetry host. |
+| Labels | `default rule`, `whitelisted`, `in segment rsdk_beta_users` match the service's rules. A flag that does not exist records no impression and warns. With `labels_enabled=false` the label is absent in the listener and on the wire. |
+| Properties | Carried to the listener and to the wire as a JSON string. |
+| Interval | With a 2 s impressions period and no `Flush`, the post reached the service 2.4 s after the call. |
+| Bulk size | 12,000 impressions with a bulk size of 5000 are posted as 5000, 5000 and 2000 (checked against a tap that does not forward). |
+| `impressionsDisabled` flag | `rsdk_imp_off`: not in the impressions bulk, counted (`rc=3`), and the listener still hears it. |
+| Outage, warm and cold | As on 11 November (see above), repeated after today's changes: 11,008 and 4,807 evaluations, 0 changed, 0 slow (slowest pass 520 and 628 microseconds), no exception, no flush overrun. The SDK keeps serving the flags it has, becomes ready by itself in the cold case (58 s, after the path is back), and returns to streaming without a restart. After a silent link it notices the dead stream after the 70 s idle timeout, goes to polling, and streaming comes back when the path does. |
+| Linux soak | Ubuntu 24.04 in a container, 10 minutes, 211,508 evaluations of all flags, streaming: resident memory 18,684 kB at 32 s and 18,808 kB at 572 s, 10 threads throughout. |
+| Multi-key | 5 keys on one factory with the right treatments and configs, 20 more keys ready in 1.2 s to 1.5 s, one client destroyed without harming the others (macOS and Linux, 28 checks). |
+
+OPTIMIZED counts only the impressions that were deduped (`rc` is the number of calls minus the one sent), as in the
+JavaScript SDK, Python and the Dart specification (13.2). The Rust test plan expects `rc` to equal the number of calls
+(I-16); that is a Rust difference, not a C++ one.
+
+Findings, fixed:
+
+- A stream stopped by the SDK itself (a key added or dropped, or `Destroy`) logged `Streaming connection rejected with
+  status 0` at error level and went through backoff. Fixed in `src/runtime/push.cpp`; test
+  `device_streaming_renewing_the_token_for_a_key_logs_no_error` (2 error lines before the fix, none after).
+- A membership or flag request that was still out when `Destroy` ran logged `Exception raised while fetching ...` at
+  error level. Fixed in `src/client_side/memberships.cpp` and `src/runtime/sync.cpp`; test
+  `device_destroy_during_a_membership_fetch_logs_no_error` (1 error line before, none after).
+- The message for a call on a destroyed key's client now says that a destroyed client is one way to reach it.
+
+A first Linux soak showed memory growing 8 MB a minute. It was the test tool: `live_check` kept every impression the
+listener heard for its checks. It now keeps them only in the `validate` and `impressions` modes; the soak above is the
+re-run, and the library was not changed for it.
+
+Not covered by this round: a server-side key (so no server-side flavor on staging), the Python and Dart parity grid against
+staging (the Python SDK needs a server-side key), proxy authentication and TLS inspection, a partial outage (some hosts
+reachable, others not), and real devices.
+
+## Client-side live run, part 2: parity, flag sets, events, network, many keys (17 November 2026)
+
+Same staging environment and tools as the section above (`parity`, `flagsets`, `events`, `network`, `soakkeys`, with
+`tools/live_check/events_tap.py` and `tools/live_check/auth_proxy.py`). Linux runs are Ubuntu 24.04 in a container
+(OpenSSL libcurl); macOS uses the system libcurl (Secure Transport).
+
+| Area | Result |
+|---|---|
+| Parity with the Dart SDK | 200 keys x 6 attribute sets x 19 flags = 22,800 evaluations through the C++ SDK and through the Dart SDK (`dart:stable`, same staging data): 0 differences in treatment, config, label and change number. |
+| Flag sets | 21 checks, 0 failed: sets `backend` and `frontend`, a padded, an invalid and a duplicate name in the filter, flags outside the filter are `control`, and `Manager` lists only the filtered flags. |
+| Events | Interval flush, flush on `Destroy`, event queue full (`eD=50` in the usage metrics) and impression queue full (`iDr=4000`) behave as specified. |
+| Proxy authentication | Basic and Bearer work. Wrong or missing credentials: never ready, evaluation does not block, `Destroy` returns in 5 s. |
+| Public-key pinning | A pin that matches the SDK host: ready. A wrong pin: refused (`SSL public key does not match pinned public key`), not ready, evaluation returns control. macOS and Linux. |
+| Custom CA bundle | Linux: only an unrelated CA trusted gives "unable to get local issuer certificate" and the SDK stays not ready; the system bundle as the custom CA gives ready. macOS (Secure Transport): refused with a configuration error. See the finding below. |
+| Events and telemetry hosts down | Refused connections and a server that accepts and never answers: the SDK stays ready, evaluation is never blocked (20 to 97 microseconds), `Flush(3 s)` returns in 1 ms and 3.0 s, `Destroy` in 5.0 s and 6.5 s. |
+
+Findings, fixed:
+
+- **A custom CA bundle did not replace the default trust.** libcurl keeps its compiled-in CA file and directory when only
+  an in-memory bundle is set, so with `tls.ca_pem` set to an unrelated CA the SDK still connected to staging (Linux and
+  macOS). Fixed in `src/runtime/http.cpp`: the defaults are cleared first. The Secure Transport backend ignores an
+  in-memory bundle, so it is refused with a configuration error instead of silently trusting the system store. The Linux
+  behaviour is covered by the live check only (the unit tests have no HTTPS server); the refusal has the unit test
+  `http_custom_ca_is_refused_where_the_backend_would_ignore_it`.
+- **`Flush` chased data queued while it ran.** With constant evaluation the queue never emptied, so `Flush` (and the
+  flush inside destroying one client) ran to the full timeout, cut the last request off and logged a delivery error on a
+  healthy network. Fixed in `src/runtime/delivery.cpp`: a flush sends what was queued when it started. Test
+  `flush_does_not_chase_data_queued_while_it_runs` (failed before the fix).
+
+Many keys over time: `live_check soakkeys` holds 50 keys on one factory, evaluates them from four threads, tracks one event
+per key every 10 s and, in the churn run, destroys the oldest key's client and adds a new key every 20 s (which renews
+the streaming token). Linux, Ubuntu 24.04 in a container, both runs against staging with streaming on.
+
+| Run | Length | Evaluations | Control | Slow (over 50 ms) | Keys not ready | Threads | Resident memory |
+|---|---|---|---|---|---|---|---|
+| With churn (180 keys added and dropped) | 1 hour | 1,322,704 | 1,368 | 6 | 3 | 14 | 27 MB at 1 min, 29 MB at 5 min, 35 MB at 20 min, 46 MB at 30 min, 52 MB at 60 min |
+| Without churn | 50 minutes | 907,630 | 0 | 9 | 0 | 13 | 26 MB at 5 min, 30 MB at 30 min, 32 MB at 50 min |
+
+Both runs are marked FAIL by the tool because its checks are strict (no control, no slow evaluation, no key not ready).
+What they showed:
+
+- Evaluation stayed fast and threads did not grow. The slow evaluations (6 and 9 in over a million) were not explained;
+  the containers shared the machine with builds and the other run, and each is a single call over 50 ms.
+- The 1,368 control answers and the 3 keys not ready come from one event: about 32 minutes in, the container's network
+  dropped for about 2 minutes (timeouts, and one TLS handshake failure on a default-trust connection). The SDK
+  recovered on its own and went back to streaming; three keys added during the drop did not become ready within 30 s,
+  and evaluations for them returned control until they did. No evaluation after that returned control.
+- **Open: resident memory grows slowly in both runs.** Without churn it rose about 6 MB in 50 minutes, in steps with long
+  flat stretches (about 0.1 MB a minute, slowing). With churn it rose about 25 MB in an hour (about 0.4 MB a minute
+  before the network drop, and a 9 MB step during it), which is roughly 100 kB per key added and dropped. It is not
+  known whether this is retained data, allocator fragmentation or a bounded cache filling. A longer run under a heap
+  profiler is needed before the SDK is called leak-free over days. The impression queue also reported being full about
+  every 28 s (1 impression dropped each time): the soak evaluates 300 times a second against a default queue of 10,000
+  and a 30 s period, which is more than a device does.
+
 ## Not covered yet
 
-- x86-64 on real hardware and ThreadSanitizer on x86-64 (GCC 11 and Clang 18 passed under Rosetta, see the x86-64 section; a native x86-64 runner is still needed).
-- The Redis build.
-- Soak runs of many hours, outage or reconnect behaviour over hours, hosted CI, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
+- The customer's x86-64 hardware and toolchain. x86-64 itself is covered: see "Hosted CI on Harness (17 November 2026)" below.
+- Automatic CI runs: `cpp_client_ci` has no pull request trigger and no nightly schedule.
+- Soak runs of many hours (no completed Harness soak yet), outage or reconnect behaviour over hours, and any real device. The live service has been checked only as described above. Outage behaviour is covered against the mock service and, for outages of a few minutes, against staging through a proxy that cuts the path (see the section above); a partial outage, a slow link and the Linux flavor are not.
 - Fuzzing the Redis modes, and fuzzing for a day or more (each target has had up to one hour). Behaviour when memory runs out is an OOM kill, see the memory section.
 - Python `repr()` of non-printable code points above U+00A0 (found by mutation testing, not fixed).
 - Mutation survivors left in `localhost.cpp`, `model.cpp`, the consumer and recorder runtime files (see the mutation section).
@@ -732,6 +833,52 @@ conversion is exercised, but it is a translation layer and not hardware, and it 
 Finding: the Clang build failed with `-Werror` on the new `Flush` deadline code (`try_lock_until` result ignored, marked
 nodiscard in libstdc++). The Apple Clang build on the Mac did not flag it. Fixed by discarding the result explicitly.
 
-Not covered: ThreadSanitizer on x86-64 (so the parallel `Flush` is not yet checked for races; the arm64 TSan runs
-predate it and the Mac TSan binary crashes at start-up), GCC 13 and C++17 on x86-64, and real x86-64 hardware.
-`tools/x86-check.sh` runs the whole matrix on a native machine.
+Superseded on 17 November 2026: ThreadSanitizer, GCC 13 and C++17 on x86-64 now run on native x86-64 CI runners (next
+section). Not covered by either: the customer's own x86-64 hardware. `tools/x86-check.sh` runs the whole matrix on any
+native machine.
+
+## Hosted CI on Harness (17 November 2026)
+
+Pipeline `cpp_client_ci` (project `Harness_Split`) runs on Harness Cloud VMs: Linux `Amd64` (x86-64 CPUs in virtual
+machines, not emulated), Linux `Arm64`, and macOS arm64. The runner CPU model is not recorded in the logs. Both runs
+below passed, using the cpp known-difference entry for the negated missing-attribute case in the conformance suite
+(rust-client commit `200b92b`, not yet merged to its main branch).
+
+| Run | Profile | What ran | Result |
+|---|---|---|---|
+| #10 | default (`pr`) | quality; Linux debug matrix (Ubuntu 22.04 and 24.04, GCC and Clang, none and ASan + UBSan); Clang with libc++; OpenFeature; 4 installed-package jobs; device size; TSan on amd64 and arm64 | success |
+| #11 | full (`nightly`, with the arm64, macOS and Dart-fixtures inputs switched on; whether the Dart-fixtures step ran has not been checked in the log) | everything in #10 plus the nightly matrices on amd64 and arm64, and macOS arm64 Debug and Release | success |
+
+Before these passed, run #9 failed for two reasons that were in the pipeline and the suite, not the SDK: the package
+job built `split_sdk` (an INTERFACE target that builds nothing) instead of the three libraries, and `split_conformance`
+failed the negated missing-attribute case (the C++ SDK follows Dart and Java there, the suite follows Python and Rust).
+
+Run #12 (default profile, 18 November 2026, after adding the `redis_consumer` stage) also passed in 8 m 26 s. The new
+stage builds with `SPLIT_REDIS=ON` and `SPLIT_REDIS_TLS=ON`, starts the single-node, sentinel, cluster and TLS fixtures
+with `tools/redis-fixtures.sh`, runs `split_tests redis` and fails on a skipped fixture test (2 m 49 s). The same script and
+tests also passed in an Ubuntu 24.04 arm64 container (15 tests, none skipped).
+
+Soak: `cpp_client_soak` run #3 (default inputs: 1,800 s, 50 keys, key churn) completed successfully in 35 m 42 s on a
+Harness Cloud Linux amd64 VM. Its resource numbers are in the run log (`summary.md`, `samples.csv`); the API used here
+returns only the status, and artifacts upload is not set up.
+
+Heap profile (heaptrack, Linux arm64 container, 1,476 s, 50 keys, key churn, live staging): 429,305 evaluations, 0 control,
+0 slow, 0 keys not ready; 58,008,146 allocations; peak live heap 10.07 MB; 118.97 KB still allocated at exit against
+109.73 KB for the same binary exiting right after start-up. No heap growth was found. The resident-memory growth seen
+in earlier soaks is not retained heap.
+
+Allocator test (Linux arm64 containers, two runs of 1,500 s with 50 keys and key churn, live staging, the same build):
+
+| | default glibc | `MALLOC_ARENA_MAX=2` |
+|---|---|---|
+| Evaluations / control | 544,559 / 0 | 545,338 / 0 |
+| Slow evaluations | 0 | 1 (host was busy with builds; not checked) |
+| RSS first / last / max | 32.2 / 43.8 / 45.6 MB | 27.6 / 31.2 / 31.4 MB |
+| RSS slope after warm-up | 33.0 MB/h | 6.6 MB/h |
+| Thread / descriptor growth | 0 / 2 | 0 / 0 |
+
+Limiting arenas cut the growth to about a fifth, so the allocator explanation is supported, but it is one run of each
+and 25 minutes long; a longer run is still needed before saying memory is flat over days. The second run is marked
+FAIL by the soak script only because of its one slow evaluation.
+
+Still not in CI: Windows, and any trigger (runs start only when someone starts them).

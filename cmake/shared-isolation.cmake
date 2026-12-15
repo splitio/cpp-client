@@ -1,75 +1,106 @@
-# A shared split_sdk keeps the static libraries it links (the bundled PCRE2 and hiredis, or an
+# A shared SDK library keeps the static libraries it links (the bundled PCRE2 and hiredis, or an
 # installed static copy) private: their symbols are not exported, so the SDK always calls its own
 # copy, and an application's PCRE2 or hiredis is never bound to the SDK's. The public API keeps
-# its default visibility. A static split_sdk is unchanged.
+# its default visibility. Static libraries are unchanged. PCRE2 is inside split_commons and hiredis
+# inside split_server_side, so each library is isolated from the archives it links.
 
-get_target_property(_split_sdk_type split_sdk TYPE)
-if(NOT _split_sdk_type STREQUAL "SHARED_LIBRARY")
+get_target_property(_split_commons_type split_commons TYPE)
+if(NOT _split_commons_type STREQUAL "SHARED_LIBRARY")
     return()
 endif()
 
-# 0.x releases may change the ABI in a minor version, so the soname carries major.minor there.
-if(PROJECT_VERSION_MAJOR EQUAL 0)
-    set(SPLIT_SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR})
-else()
-    set(SPLIT_SOVERSION ${PROJECT_VERSION_MAJOR})
-endif()
-set_target_properties(split_sdk PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${SPLIT_SOVERSION})
-
-# The static libraries split_sdk links, which end up inside it.
-set(SPLIT_ISOLATED_TARGETS "")
-foreach(_split_dep IN ITEMS ${SPLIT_PCRE2_TARGET} ${SPLIT_HIREDIS_TARGET} ${SPLIT_HIREDIS_SSL_TARGET})
-    if(NOT TARGET ${_split_dep})
-        continue()
+# 0.x releases may change the ABI in a minor version, so the soname carries major.minor there. Each library has its
+# own version and so its own soname (versions/).
+foreach(_split_library IN ITEMS split_commons ${SPLIT_PRODUCT_TARGETS})
+    string(REGEX REPLACE "^split_" "" _split_name ${_split_library})
+    string(TOUPPER ${_split_name} _split_upper)
+    set(_split_version ${SPLIT_${_split_upper}_VERSION})
+    string(REGEX MATCH "^([0-9]+)\\.([0-9]+)" _split_unused ${_split_version})
+    if(CMAKE_MATCH_1 EQUAL 0)
+        set(_split_soversion ${CMAKE_MATCH_1}.${CMAKE_MATCH_2})
+    else()
+        set(_split_soversion ${CMAKE_MATCH_1})
     endif()
-    get_target_property(_split_dep_type ${_split_dep} TYPE)
-    if(_split_dep_type STREQUAL "UNKNOWN_LIBRARY")
-        get_target_property(_split_dep_file ${_split_dep} IMPORTED_LOCATION)
-        if(_split_dep_file MATCHES "\\.a$")
-            set(_split_dep_type STATIC_LIBRARY)
-        endif()
-    endif()
-    if(_split_dep_type STREQUAL "STATIC_LIBRARY")
-        list(APPEND SPLIT_ISOLATED_TARGETS ${_split_dep})
-    endif()
+    set_target_properties(${_split_library} PROPERTIES VERSION ${_split_version} SOVERSION ${_split_soversion})
 endforeach()
 
-if(APPLE)
-    # ld64 hides every global symbol of an archive loaded with -load_hidden.
-    set(CMAKE_LINK_LIBRARY_USING_SPLIT_HIDDEN "LINKER:-load_hidden,<LIBRARY>")
-    set(CMAKE_LINK_LIBRARY_USING_SPLIT_HIDDEN_SUPPORTED TRUE)
-    foreach(_split_dep IN LISTS SPLIT_ISOLATED_TARGETS)
-        set_property(TARGET split_sdk PROPERTY LINK_LIBRARY_OVERRIDE_${_split_dep} SPLIT_HIDDEN)
+# The static archives a library links, which end up inside it.
+function(split_isolated_archives out)
+    set(found "")
+    foreach(_split_dep IN LISTS ARGN)
+        if(NOT _split_dep OR NOT TARGET ${_split_dep})
+            continue()
+        endif()
+        get_target_property(_split_dep_type ${_split_dep} TYPE)
+        if(_split_dep_type STREQUAL "UNKNOWN_LIBRARY")
+            get_target_property(_split_dep_file ${_split_dep} IMPORTED_LOCATION)
+            if(_split_dep_file MATCHES "\\.a$")
+                set(_split_dep_type STATIC_LIBRARY)
+            endif()
+        endif()
+        if(_split_dep_type STREQUAL "STATIC_LIBRARY")
+            list(APPEND found ${_split_dep})
+        endif()
     endforeach()
-elseif(UNIX)
-    # GNU ld, gold and lld make the symbols of every linked archive local to the library.
-    target_link_options(split_sdk PRIVATE "LINKER:--exclude-libs,ALL")
-else()
+    set(${out} ${found} PARENT_SCOPE)
+endfunction()
+
+if(NOT APPLE AND NOT UNIX)
     message(STATUS "split: shared-library dependency isolation is not applied on this platform")
     return()
 endif()
 
-if(SPLIT_ISOLATED_TARGETS)
-    message(STATUS "split: shared split_sdk hides the symbols of ${SPLIT_ISOLATED_TARGETS}")
-else()
+set(SPLIT_ISOLATED_TARGETS "")
+set(_split_isolated_pairs "")
+foreach(_split_library IN ITEMS split_commons ${SPLIT_PRODUCT_TARGETS})
+    if(_split_library STREQUAL "split_commons")
+        split_isolated_archives(_split_archives ${SPLIT_PCRE2_TARGET})
+    elseif(_split_library STREQUAL "split_server_side")
+        split_isolated_archives(_split_archives ${SPLIT_HIREDIS_TARGET} ${SPLIT_HIREDIS_SSL_TARGET})
+    else()
+        set(_split_archives "")
+    endif()
+    if(NOT _split_archives)
+        continue()
+    endif()
+    if(APPLE)
+        # ld64 hides every global symbol of an archive loaded with -load_hidden.
+        set(CMAKE_LINK_LIBRARY_USING_SPLIT_HIDDEN "LINKER:-load_hidden,<LIBRARY>")
+        set(CMAKE_LINK_LIBRARY_USING_SPLIT_HIDDEN_SUPPORTED TRUE)
+        foreach(_split_dep IN LISTS _split_archives)
+            set_property(TARGET ${_split_library} PROPERTY LINK_LIBRARY_OVERRIDE_${_split_dep} SPLIT_HIDDEN)
+        endforeach()
+    else()
+        # GNU ld, gold and lld make the symbols of every linked archive local to the library.
+        target_link_options(${_split_library} PRIVATE "LINKER:--exclude-libs,ALL")
+    endif()
+    list(APPEND SPLIT_ISOLATED_TARGETS ${_split_archives})
+    list(APPEND _split_isolated_pairs "${_split_library}")
+    set(_split_archives_of_${_split_library} ${_split_archives})
+endforeach()
+
+if(NOT SPLIT_ISOLATED_TARGETS)
     return()
 endif()
+message(STATUS "split: shared libraries hide the symbols of ${SPLIT_ISOLATED_TARGETS}")
 
-# split_shared_isolation_symbols: no symbol defined by an isolated archive is exported, and the
-# public API is.
-set(_split_archives "")
-foreach(_split_dep IN LISTS SPLIT_ISOLATED_TARGETS)
-    list(APPEND _split_archives "$<TARGET_FILE:${_split_dep}>")
+# split_shared_isolation_symbols_<library>: no symbol defined by an archive inside the library is
+# exported, and the public API is.
+foreach(_split_library IN LISTS _split_isolated_pairs)
+    set(_split_archives "")
+    foreach(_split_dep IN LISTS _split_archives_of_${_split_library})
+        list(APPEND _split_archives "$<TARGET_FILE:${_split_dep}>")
+    endforeach()
+    string(REPLACE ";" "$<SEMICOLON>" _split_archives "${_split_archives}")
+    add_test(NAME split_shared_isolation_symbols_${_split_library} COMMAND ${CMAKE_COMMAND}
+        -DNM=${CMAKE_NM}
+        -DLIBRARY=$<TARGET_FILE:${_split_library}>
+        "-DARCHIVES=${_split_archives}"
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_isolation_symbols.cmake)
 endforeach()
-string(REPLACE ";" "$<SEMICOLON>" _split_archives "${_split_archives}")
-add_test(NAME split_shared_isolation_symbols COMMAND ${CMAKE_COMMAND}
-    -DNM=${CMAKE_NM}
-    -DLIBRARY=$<TARGET_FILE:split_sdk>
-    "-DARCHIVES=${_split_archives}"
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/shared_isolation_symbols.cmake)
 
 # split_shared_isolation_*: another PCRE2 and hiredis (a stand-in that counts its calls) is loaded
-# in the same process. "preloaded" loads it before split_sdk, so the SDK must not bind to it;
+# in the same process. "preloaded" loads it before the SDK libraries, so the SDK must not bind to it;
 # "application" loads it after, so the application's own calls must still reach it.
 add_library(split_isolation_other SHARED tests/shared_isolation_other.cpp)
 split_configure_target(split_isolation_other)

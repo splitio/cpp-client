@@ -23,7 +23,6 @@
 #include "mock_server.hpp"
 #include "runtime/fork.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -92,8 +91,8 @@ bool EndsWith(const std::string& text, const std::string& suffix) {
 // vanished thread may have held.
 std::atomic<int> fork_messages{0};
 
-split::Config StandaloneConfig(const std::string& url) {
-    split::Config config;
+split::server_side::Config StandaloneConfig(const std::string& url) {
+    split::server_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy(url);
     config.streaming_enabled = false;
     config.logger = [](split::LogLevel, const std::string& message) {
@@ -118,13 +117,13 @@ struct Parent {
           factory(std::make_unique<split::server_side::SplitFactory>("fork-test-parent-key",
                                                                      StandaloneConfig(server.Url()))) {
         factory->BlockUntilReady(5s);
-        client = std::make_unique<split::SplitClient>(factory->client());
-        manager = std::make_unique<split::SplitManager>(factory->Manager());
+        client = std::make_unique<split::server_side::SplitClient>(factory->client());
+        manager = std::make_unique<split::SplitManager>(factory->manager());
     }
 
     split_test::MockServer server;
     std::unique_ptr<split::server_side::SplitFactory> factory;
-    std::unique_ptr<split::SplitClient> client;
+    std::unique_ptr<split::server_side::SplitClient> client;
     std::unique_ptr<split::SplitManager> manager;
 };
 
@@ -139,7 +138,7 @@ int ChildBody(Parent& parent) {
 
     // 1-4: the inherited handles answer at once, without a thread or a lock of the parent.
     if (client.GetTreatment("user-1", "f1") != "control") return 1;
-    if (client.GetTreatmentDetails("user-1", "f1").error != split::EvaluationError::kException) return 2;
+    if (split::detail::DetailsAccess::Get(client, "user-1", "f1").error != split::EvaluationError::kException) return 2;
     if (!client.GetTreatments("user-1", {"f1", "f2"}).count("f1")) return 3;
     if (client.Track("user-1", "user", "checkout", 1.0)) return 4;
 
@@ -261,7 +260,7 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
         const Json flags{{"ff", {{"d", Json::array({MakeFlag("f1", "on")})}, {"s", -1}, {"t", 10}}},
                          {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
         std::ofstream(dir / "flags.json") << flags.dump();
-        split::Config config;
+        split::server_side::Config config;
         config.split_file = (dir / "flags.json").string();
         config.segment_directory = dir.string();
         config.logger = [](split::LogLevel, const std::string&) {};

@@ -1,7 +1,7 @@
 #ifndef SPLIT_CLIENT_SIDE_HPP_
 #define SPLIT_CLIENT_SIDE_HPP_
 
-// Client-side entry point for a device or user. See <split/split.hpp> for the overview.
+// Client-side entry point for a device or user. See <split/factory.hpp> for the overview.
 //
 //     auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_SIDE_KEY", "device-1");
 //     auto client = factory.client();
@@ -17,12 +17,12 @@
 // definitions are downloaded. Streaming (Config::streaming_enabled) delivers flag and membership
 // changes as they happen, and polling is the fallback. The machine name and IP are never sent.
 // Config::device_cache keeps the first key's flags and memberships between runs, so the next start can
-// evaluate at once (kSdkReadyFromCache). The localhost key, redis and storage_wrapper are not
-// supported.
+// evaluate at once (kSdkReadyFromCache). The "localhost" SDK key is not supported; Redis and a storage
+// wrapper exist only in server_side::Config.
 //
 // Defaults. A device is not a phone, so some defaults follow the Dart and JavaScript client SDKs and differ
 // from the Harness mobile (Android and iOS) SDKs: flags and memberships poll every 60 s (Android: 3600 s and
-// 1800 s; a server_side::SplitFactory: 30 s), and the queues hold 10,000 impressions and 10,000 events
+// 1800 s), and the queues hold 10,000 impressions and 10,000 events
 // (mobile: 30,000 impressions; events 10,000 on Android, 500 in JavaScript). There is no background pause: a
 // box has no app lifecycle, so Config::sync_enabled and Flush() are the controls. Config::ready_timeout is
 // 10 s. Everything can be set in Config; docs/client-side-parity.md lists each difference.
@@ -75,7 +75,8 @@
 #include <string>
 #include <vector>
 
-#include "split/split.hpp"
+#include "split/client_side/config.hpp"
+#include "split/factory.hpp"
 
 namespace split::client_side {
 
@@ -86,13 +87,11 @@ public:
     // The key this client is bound to.
     const Key& key() const { return key_; }
 
-    // Treatments for the bound key. Evaluation never throws; see <split/split.hpp>.
+    // Treatments for the bound key. Evaluation never throws; see <split/factory.hpp>.
     std::string GetTreatment(const std::string& flag, const Attributes* attributes = nullptr,
                              const EvaluationOptions* options = nullptr) const;
     TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes* attributes = nullptr,
                                                const EvaluationOptions* options = nullptr) const;
-    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes* attributes = nullptr,
-                                         const EvaluationOptions* options = nullptr) const;
     Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes* attributes = nullptr,
                              const EvaluationOptions* options = nullptr) const;
     TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags,
@@ -110,13 +109,87 @@ public:
                                                            const Attributes* attributes = nullptr,
                                                            const EvaluationOptions* options = nullptr) const;
 
+    // The same calls with the attributes (and options) passed by reference, so that a temporary can be passed
+    // inline: GetTreatment("flag", {{"plan", "pro"}}). Each forwards to the pointer form above.
+    std::string GetTreatment(const std::string& flag, const Attributes& attributes,
+                             const EvaluationOptions* options = nullptr) const {
+        return GetTreatment(flag, &attributes, options);
+    }
+    std::string GetTreatment(const std::string& flag, const Attributes& attributes,
+                             const EvaluationOptions& options) const {
+        return GetTreatment(flag, &attributes, &options);
+    }
+    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
+                                               const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentWithConfig(flag, &attributes, options);
+    }
+    TreatmentWithConfig GetTreatmentWithConfig(const std::string& flag, const Attributes& attributes,
+                                               const EvaluationOptions& options) const {
+        return GetTreatmentWithConfig(flag, &attributes, &options);
+    }
+    Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
+                             const EvaluationOptions* options = nullptr) const {
+        return GetTreatments(flags, &attributes, options);
+    }
+    Treatments GetTreatments(const std::vector<std::string>& flags, const Attributes& attributes,
+                             const EvaluationOptions& options) const {
+        return GetTreatments(flags, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags, const Attributes& attributes,
+                                                 const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfig(flags, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfig(const std::vector<std::string>& flags, const Attributes& attributes,
+                                                 const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfig(flags, &attributes, &options);
+    }
+    Treatments GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                      const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsByFlagSet(flag_set, &attributes, options);
+    }
+    Treatments GetTreatmentsByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                      const EvaluationOptions& options) const {
+        return GetTreatmentsByFlagSet(flag_set, &attributes, &options);
+    }
+    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes,
+                                       const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsByFlagSets(flag_sets, &attributes, options);
+    }
+    Treatments GetTreatmentsByFlagSets(const std::vector<std::string>& flag_sets, const Attributes& attributes,
+                                       const EvaluationOptions& options) const {
+        return GetTreatmentsByFlagSets(flag_sets, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                                          const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfigByFlagSet(flag_set, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSet(const std::string& flag_set, const Attributes& attributes,
+                                                          const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfigByFlagSet(flag_set, &attributes, &options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const std::vector<std::string>& flag_sets,
+                                                           const Attributes& attributes,
+                                                           const EvaluationOptions* options = nullptr) const {
+        return GetTreatmentsWithConfigByFlagSets(flag_sets, &attributes, options);
+    }
+    TreatmentsWithConfig GetTreatmentsWithConfigByFlagSets(const std::vector<std::string>& flag_sets,
+                                                           const Attributes& attributes,
+                                                           const EvaluationOptions& options) const {
+        return GetTreatmentsWithConfigByFlagSets(flag_sets, &attributes, &options);
+    }
+
     // Queues an event for the bound key. False when the input is invalid, the factory is destroyed or
     // the event could not be queued.
     bool Track(const std::string& traffic_type, const std::string& event_type,
                std::optional<double> value = std::nullopt, const Properties* properties = nullptr) const;
+    // Same as above with the properties by reference, so a temporary can be passed inline.
+    bool Track(const std::string& traffic_type, const std::string& event_type, std::optional<double> value,
+               const Properties& properties) const {
+        return Track(traffic_type, event_type, value, &properties);
+    }
 
     // Sends the queued impressions, events and counts of the whole factory now (they share one recorder, so
-    // this is not limited to this key); see split::SplitClient::Flush.
+    // this is not limited to this key); see server_side::SplitClient::Flush.
     bool Flush(std::chrono::milliseconds timeout = std::chrono::seconds(5)) const;
 
     // Calls `handler` on the events thread when `event` fires for this key. kSdkReady fires when the flags
@@ -159,6 +232,12 @@ public:
 
 private:
     friend class SplitFactory;
+    // Treatment, configuration, label, change number and error kind, logged and recorded like
+    // GetTreatmentWithConfig. Not public: no other Split SDK has it, so the public surface stays that of the
+    // Dart client. The OpenFeature adapter reaches it through detail::DetailsAccess (see <split/factory.hpp>).
+    friend struct detail::DetailsAccess;
+    TreatmentDetails GetTreatmentDetails(const std::string& flag, const Attributes* attributes = nullptr,
+                                         const EvaluationOptions* options = nullptr) const;
     SplitClient(std::shared_ptr<detail::Inner> inner, Key key) : inner_(std::move(inner)), key_(std::move(key)) {}
     std::shared_ptr<detail::Inner> inner_;
     Key key_;
@@ -168,8 +247,8 @@ class SplitFactory : public split::Factory {
 public:
     // Validates the keys and configuration, then starts synchronization in the background. Does not wait
     // for readiness. `key` is the first key the factory serves: it is the one the factory waits for,
-    // persists and reports readiness by. Throws SdkError for an invalid SDK key or key, the localhost key,
-    // redis or storage_wrapper (not supported on a device), a zero Config::device_max_response_bytes, or a
+    // persists and reports readiness by. Throws SdkError for an invalid SDK key or key, the "localhost" SDK
+    // key (not supported on a device), a zero Config::device_max_response_bytes, or a
     // background thread or HTTP configuration that cannot start. For a host that does not use exceptions,
     // use Create or TryCreate.
     SplitFactory(const std::string& sdk_key, const Key& key, const Config& config = {});
@@ -197,6 +276,15 @@ private:
         : Factory(std::move(inner)), first_key_(std::move(first_key)) {}
     Key first_key_;
 };
+
+// How an adapter (the OpenFeature provider) evaluates through this product's factory: for its bound key only.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
+    const SplitClient client = factory.client();
+    return EvaluationTarget{factory, client.key().matching_key,
+                            [client](const std::string&, const std::string& flag, const Attributes& attributes) {
+                                return detail::DetailsAccess::Get(client, flag, &attributes);
+                            }};
+}
 
 }  // namespace split::client_side
 

@@ -6,9 +6,11 @@
 #include <vector>
 
 #include "check.hpp"
+#include "client_side/flavor.hpp"
 #include "core/impressions.hpp"
 #include "runtime/flavor.hpp"
 #include "runtime/senders.hpp"
+#include "server_side/flavor.hpp"
 
 using namespace split::runtime;
 using split::core::Json;
@@ -51,7 +53,7 @@ SPLIT_TEST(flavor_attribute_rules_follow_the_product) {
 
 SPLIT_TEST(flavor_polling_default_and_first_sync_retry_follow_the_product) {
     const auto server = MakeServerSideFlavor();
-    CHECK(server->DefaultPollRate() == Millis(30'000));
+    CHECK(server->DefaultPollRate() == Millis(60'000));
     CHECK(!server->InitialSyncRetryPolicy().jitter);
     // No cap of its own: the SyncTimings value (10 minutes) applies.
     CHECK(server->InitialSyncRetryPolicy().max_wait == Millis::max());

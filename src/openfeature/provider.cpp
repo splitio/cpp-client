@@ -249,22 +249,19 @@ Reason SuccessReason(const TreatmentDetails& details) {
 
 }  // namespace
 
-SplitProvider::SplitProvider(Factory factory, std::chrono::milliseconds ready_timeout)
-    : factory_(std::move(factory)),
-      client_(factory_.client()),
-      device_key_(factory_.DeviceKey()),
-      ready_timeout_(ready_timeout) {}
+SplitProvider::SplitProvider(EvaluationTarget target, std::chrono::milliseconds ready_timeout)
+    : target_(std::move(target)), ready_timeout_(ready_timeout) {}
 
 openfeature::Metadata SplitProvider::GetMetadata() const { return openfeature::Metadata{"Split"}; }
 
 absl::Status SplitProvider::Init(const openfeature::EvaluationContext&) {
-    if (factory_.IsDestroyed()) return absl::FailedPreconditionError("the Split SDK has been destroyed");
+    if (target_.factory.IsDestroyed()) return absl::FailedPreconditionError("the Split SDK has been destroyed");
     try {
-        factory_.BlockUntilReady(ready_timeout_);
+        target_.factory.BlockUntilReady(ready_timeout_);
     } catch (const SdkError& e) {
         // A device that started offline with a persisted cache can still evaluate, from data
         // that may be stale, so the provider is usable; it becomes current once the sync works.
-        if (factory_.status().ready_from_cache) return absl::OkStatus();
+        if (target_.factory.status().ready_from_cache) return absl::OkStatus();
         return absl::UnavailableError(e.what());
     }
     return absl::OkStatus();
@@ -291,10 +288,10 @@ std::unique_ptr<openfeature::ResolutionDetails<T>> SplitProvider::Evaluate(std::
                                                                            const openfeature::EvaluationContext& ctx,
                                                                            Parse parse) {
     auto key = ctx.GetTargetingKey();
-    if (device_key_) {
+    if (target_.bound_key) {
         if (!key || key->empty()) {
-            key = *device_key_;
-        } else if (*key != *device_key_) {
+            key = *target_.bound_key;
+        } else if (*key != *target_.bound_key) {
             return MakeFailure<T>(std::move(default_value), ErrorCode::kInvalidContext, Reason::kError, std::nullopt,
                                   "targeting key does not match the device key of this factory");
         }
@@ -302,12 +299,12 @@ std::unique_ptr<openfeature::ResolutionDetails<T>> SplitProvider::Evaluate(std::
         return MakeFailure<T>(std::move(default_value), ErrorCode::kTargetingKeyMissing, Reason::kError, std::nullopt,
                               "targeting key is required and missing");
     }
-    if (factory_.IsDestroyed()) {
+    if (target_.factory.IsDestroyed()) {
         return MakeFailure<T>(std::move(default_value), ErrorCode::kProviderFatal, Reason::kError, std::nullopt,
                               "the Split SDK has been destroyed");
     }
     const Attributes attrs = attributes(ctx);
-    const TreatmentDetails result = client_.GetTreatmentDetails(Key(std::string(*key)), std::string(flag), &attrs);
+    const TreatmentDetails result = target_.evaluate(std::string(*key), std::string(flag), attrs);
     if (result.treatment.empty() || result.treatment == "control") {
         const ControlError e = MakeControlError(result.error);
         return MakeFailure<T>(std::move(default_value), e.code, e.reason, std::nullopt, e.message);

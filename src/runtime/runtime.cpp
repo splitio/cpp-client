@@ -114,9 +114,10 @@ bool Runtime::Prepare() {
     if (config_.cache && !config_.flavor->CacheIdentity().empty()) {
         std::string flag_sets;
         for (const auto& set : config_.flag_sets_filter) flag_sets += set + ",";
-        cache_ = std::make_shared<DeviceCache>(
+        cache_ = config_.flavor->MakeCache(
             *config_.cache, std::vector<std::string>{config_.sdk_key, config_.flavor->CacheIdentity(), flag_sets},
             config_.logger);
+        if (!cache_) return false;
         sync_->set_cache(cache_);
         return LoadCache();
     }

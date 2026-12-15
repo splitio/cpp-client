@@ -108,8 +108,8 @@ public:
         missing_.insert(key);
     }
 
-    split::Config Config(const std::shared_ptr<Logs>& logs) const {
-        split::Config config;
+    split::client_side::Config Config(const std::shared_ptr<Logs>& logs) const {
+        split::client_side::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
         config.streaming_enabled = false;
         config.features_refresh_rate = 50ms;
@@ -138,7 +138,7 @@ private:
 
 SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     auto logs = std::make_shared<Logs>();
-    split::Config config;
+    split::client_side::Config config;
     config.logger = [logs](split::LogLevel, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.push_back(message);
@@ -151,7 +151,7 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(!client_factory.WaitUntilReady(10ms));
     auto client = client_factory.client();
     CHECK_EQ(client.GetTreatment("vip"), "control");
-    CHECK(client.GetTreatmentDetails("vip").error ==
+    CHECK(split::detail::DetailsAccess::Get(client, "vip").error ==
           std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
     CHECK((client.GetTreatments({"a", "b"}) == split::Treatments{{"a", "control"}, {"b", "control"}}));
     CHECK(client.GetTreatmentsByFlagSet("set").empty());
@@ -161,8 +161,8 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(!client.Flush(10ms));
     client.On(split::SdkEvent::kSdkReady, [](split::SdkEvent, const split::EventMetadata*) {});
     CHECK_EQ(client_factory.client("other").GetTreatment("vip"), "control");
-    CHECK(client_factory.Manager().SplitNames().empty());
-    CHECK(!client_factory.Manager().Split("vip"));
+    CHECK(client_factory.manager().SplitNames().empty());
+    CHECK(!client_factory.manager().Split("vip"));
     bool threw = false;
     try {
         client_factory.BlockUntilReady(10ms);
@@ -173,7 +173,9 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     client.Destroy();
     client_factory.Destroy();
 
-    auto server_factory = split::server_side::SplitFactory::Create("", config);
+    split::server_side::Config server_config;
+    server_config.logger = config.logger;
+    auto server_factory = split::server_side::SplitFactory::Create("", server_config);
     CHECK(server_factory.IsDestroyed());
     CHECK(!server_factory.WaitUntilReady(10ms));
     auto server_client = server_factory.client();
@@ -190,7 +192,7 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
         constructor_threw = true;
     }
     CHECK(constructor_threw);
-    const auto tried = split::server_side::SplitFactory::TryCreate("", config);
+    const auto tried = split::server_side::SplitFactory::TryCreate("", server_config);
     CHECK(!tried.ok() && tried.error);
 }
 
@@ -215,11 +217,6 @@ SPLIT_TEST(client_side_clients_are_bound_to_their_key) {
     CHECK(bob.Track("user", "checkout"));
     CHECK(factory.client("bob").key().matching_key == "bob");
     CHECK_EQ(factory.client("bob").GetTreatment("vip"), "off");
-
-    // The base class handle takes a key per call and serves the keys the factory serves.
-    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("bob", "vip"), "off");
-    CHECK_EQ(static_cast<const split::Factory&>(factory).client().GetTreatment("carol", "vip"), "control");
-    CHECK(logs->Contains("does not serve that key"));
     factory.Destroy();
 }
 
@@ -229,7 +226,7 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     backend.MakeVip("slow");
     backend.Delay("slow", 600);
     auto logs = std::make_shared<Logs>();
-    split::Config config = backend.Config(logs);
+    split::client_side::Config config = backend.Config(logs);
     auto not_ready_level = std::make_shared<std::atomic<int>>(-1);
     config.logger = [logs, not_ready_level](split::LogLevel level, const std::string& message) {
         if (message.find("Client is not ready") != std::string::npos) *not_ready_level = static_cast<int>(level);
@@ -249,7 +246,7 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     CHECK(!slow.IsReady());
     // The first key was not held back.
     CHECK_EQ(factory.client().GetTreatment("vip"), "on");
-    const auto before = slow.GetTreatmentDetails("vip");
+    const auto before = split::detail::DetailsAccess::Get(slow, "vip");
     CHECK_EQ(before.treatment, "control");
     CHECK(before.error == std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
     CHECK(before.label == std::optional<std::string>("not ready"));
@@ -354,6 +351,18 @@ SPLIT_TEST(destroying_a_client_stops_serving_its_key_and_leaves_the_others) {
     CHECK_EQ(again.GetTreatment("vip"), "on");
     factory.Destroy();
     CHECK_EQ(again.GetTreatment("vip"), "control");
+}
+
+// The by-reference overloads exist on the key-bound client too, so a temporary can be passed inline.
+SPLIT_TEST(a_client_takes_attributes_options_and_properties_by_reference) {
+    const auto factory = split::client_side::SplitFactory::Create("", "k");  // does nothing, but must compile and run
+    const auto client = factory.client();
+    split::EvaluationOptions options;
+    CHECK_EQ(client.GetTreatment("f", {{"plan", "pro"}}), "control");
+    CHECK_EQ(client.GetTreatment("f", split::Attributes{{"n", std::int64_t(1)}}, options), "control");
+    CHECK_EQ(client.GetTreatments({"f", "g"}, {{"plan", "pro"}}).size(), 2u);
+    CHECK_EQ(client.GetTreatmentsByFlagSet("s", {{"plan", "pro"}}).size(), 0u);
+    CHECK(!client.Track("user", "checkout", 1.0, split::Properties{{"a", std::string("b")}}));
 }
 
 SPLIT_TEST(an_invalid_key_gets_a_client_that_does_nothing) {

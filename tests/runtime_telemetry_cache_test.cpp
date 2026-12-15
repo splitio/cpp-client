@@ -10,7 +10,7 @@
 #endif
 
 #include "check.hpp"
-#include "runtime/cache.hpp"
+#include "client_side/cache.hpp"
 #include "runtime/telemetry.hpp"
 
 using namespace split::runtime;

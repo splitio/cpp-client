@@ -1,6 +1,7 @@
 #ifndef SPLIT_TYPES_HPP_
 #define SPLIT_TYPES_HPP_
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -8,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -197,7 +199,7 @@ public:
     // kInvalidSdkKey: the key is empty or malformed. kTimeout: BlockUntilReady ran out of time.
     // kLocalhost: the localhost definitions file could not be read. kStorage: the consumer-mode
     // store (Redis or a StorageWrapper) is misconfigured or unreachable. kStart: any other failure to start,
-    // such as an invalid device_key, an option the chosen factory cannot use, or a call made after
+    // such as an invalid client-side Key, an option the chosen factory cannot use, or a call made after
     // Destroy() or in a forked child.
     enum class Kind { kInvalidSdkKey, kTimeout, kLocalhost, kStorage, kStart };
     SdkError(Kind kind, const std::string& message) : std::runtime_error(message), kind_(kind) {}
@@ -217,6 +219,9 @@ private:
 //
 // `Create` is the variant that never throws and never returns an error: it logs it and returns a
 // factory that does nothing.
+using Treatments = std::map<std::string, std::string>;
+using TreatmentsWithConfig = std::map<std::string, TreatmentWithConfig>;
+
 template <typename T>
 struct CreateResult {
     std::optional<T> value;

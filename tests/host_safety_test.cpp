@@ -19,7 +19,6 @@
 #include "mock_server.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 
 using namespace std::chrono_literals;
 using split::core::Json;
@@ -62,21 +61,21 @@ std::filesystem::path MakeTempDir() {
     return dir;
 }
 
-split::Config MakeLocalhostConfig() {
+split::server_side::Config MakeLocalhostConfig() {
     const auto dir = MakeTempDir();
     const Json flags{
         {"ff",
          {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"})})}, {"s", -1}, {"t", 10}}},
         {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
-    split::Config config;
+    split::server_side::Config config;
     config.split_file = (dir / "flags.json").string();
     config.segment_directory = dir.string();
     config.logger = [](split::LogLevel, const std::string&) {};
     return config;
 }
 
-split::server_side::SplitFactory ReadyLocalhost(const split::Config& config) {
+split::server_side::SplitFactory ReadyLocalhost(const split::server_side::Config& config) {
     split::server_side::SplitFactory factory("localhost", config);
     factory.BlockUntilReady(5s);
     return factory;
@@ -113,8 +112,8 @@ struct DeviceService {
         });
     }
 
-    split::Config Config() const {
-        split::Config config;
+    split::client_side::Config Config() const {
+        split::client_side::Config config;
         config.urls = split::ServiceUrls::FromSplitProxy(server->Url());
         config.streaming_enabled = false;
         config.logger = [](split::LogLevel, const std::string&) {};
@@ -180,7 +179,7 @@ SPLIT_TEST(host_hostile_input_never_throws_from_evaluation) {
                 thrown += Throws([&] { client.GetTreatment(as_key, "f1", attrs, opts); });
                 thrown += Throws([&] { client.GetTreatment(with_bucket, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentDetails(as_key, text, attrs, opts); });
+                thrown += Throws([&] { split::detail::DetailsAccess::Get(client, as_key, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatments(as_key, {text, "f1", "f1"}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsWithConfig(as_key, {text}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsByFlagSet(as_key, text, attrs, opts); });
@@ -214,12 +213,12 @@ SPLIT_TEST(host_large_flag_lists_are_handled) {
 SPLIT_TEST(host_every_method_is_safe_after_destroy) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     auto client = factory.client();
-    auto manager = factory.Manager();
+    auto manager = factory.manager();
     factory.Destroy();
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("user-1", "f1"); });
     thrown += Throws([&] { client.GetTreatmentWithConfig("user-1", "f1"); });
-    thrown += Throws([&] { client.GetTreatmentDetails("user-1", "f1"); });
+    thrown += Throws([&] { split::detail::DetailsAccess::Get(client, "user-1", "f1"); });
     thrown += Throws([&] { client.GetTreatments("user-1", {"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsWithConfig("user-1", {"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsByFlagSet("user-1", "s1"); });
@@ -339,7 +338,7 @@ SPLIT_TEST(host_client_hostile_input_never_throws) {
             for (const split::EvaluationOptions* opts : option_choices) {
                 thrown += Throws([&] { client.GetTreatment(text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentWithConfig(text, attrs, opts); });
-                thrown += Throws([&] { client.GetTreatmentDetails(text, attrs, opts); });
+                thrown += Throws([&] { split::detail::DetailsAccess::Get(client, text, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatments({text, "f1", "f1"}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsWithConfig({text}, attrs, opts); });
                 thrown += Throws([&] { client.GetTreatmentsByFlagSet(text, attrs, opts); });
@@ -364,12 +363,12 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     DeviceService service;
     auto factory = ReadyFactory(service);
     auto client = factory.client();
-    auto manager = factory.Manager();
+    auto manager = factory.manager();
     factory.Destroy();
     int thrown = 0;
     thrown += Throws([&] { client.GetTreatment("f1"); });
     thrown += Throws([&] { client.GetTreatmentWithConfig("f1"); });
-    thrown += Throws([&] { client.GetTreatmentDetails("f1"); });
+    thrown += Throws([&] { split::detail::DetailsAccess::Get(client, "f1"); });
     thrown += Throws([&] { client.GetTreatments({"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsWithConfig({"f1"}); });
     thrown += Throws([&] { client.GetTreatmentsByFlagSet("s1"); });
@@ -387,7 +386,6 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { factory.user_consent(); });
     thrown += Throws([&] { factory.IsReady(); });
     thrown += Throws([&] { factory.status(); });
-    thrown += Throws([&] { factory.DeviceKey(); });
     thrown += Throws([&] { factory.client("other"); });
     thrown += Throws([&] { manager.SplitNames(); });
     thrown += Throws([&] { manager.Splits(); });
@@ -465,7 +463,7 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate) {
 
 SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     // Nothing listens on port 1, so every request is refused at once.
-    split::Config config;
+    split::client_side::Config config;
     config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
     config.streaming_enabled = false;
     config.logger = [](split::LogLevel, const std::string&) {};

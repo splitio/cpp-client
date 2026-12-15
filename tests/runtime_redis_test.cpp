@@ -35,9 +35,9 @@
 
 #include "check.hpp"
 #include "core/json.hpp"
-#include "runtime/redis.hpp"
+#include "server_config.hpp"
+#include "server_side/redis.hpp"
 #include "split/server_side.hpp"
-#include "split/split.hpp"
 #include "split/version.hpp"
 
 using namespace split::runtime;
@@ -136,7 +136,7 @@ void RoundTrip(const split::RedisConfig& redis) {
     setup.push_back({"SET", admin.key("SPLITIO.trafficType.user"), "1"});
     admin.Pipeline(setup, true);
 
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.redis = redis;
     cfg.machine_ip = "10.0.0.1";
     cfg.machine_name = "host-a";
@@ -149,7 +149,7 @@ void RoundTrip(const split::RedisConfig& redis) {
         CHECK_EQ(client.GetTreatment("k2", "rf1"), "off");
         CHECK((client.GetTreatmentsByFlagSet("k1", "s1") == split::Treatments{{"rf1", "on"}}));
         CHECK(client.Track("k1", "user", "click", 1.0));
-        const auto names = factory.Manager().SplitNames();
+        const auto names = factory.manager().SplitNames();
         CHECK(std::find(names.begin(), names.end(), "rf1") != names.end());
         factory.Destroy();
     }
@@ -244,7 +244,7 @@ SPLIT_TEST(redis_unreachable_server_fails_reads_and_keeps_the_sdk_not_ready) {
         threw = true;
     }
     CHECK(threw);
-    split::Config cfg;
+    split::server_side::Config cfg;
     cfg.redis = redis;
     cfg.logger = [](split::LogLevel, const std::string&) {};
     split::server_side::SplitFactory factory("redis-down-key", cfg);
@@ -543,7 +543,7 @@ split::RedisConfig Local(int port) {
 }
 
 std::unique_ptr<Consumer> ConsumerOver(std::shared_ptr<RedisBackend> backend) {
-    RuntimeConfig config("fake-redis-key");
+    RuntimeConfig config = ServerRuntimeConfig("fake-redis-key");
     return std::make_unique<Consumer>(config, std::move(backend), std::nullopt);
 }
 
@@ -672,7 +672,7 @@ SPLIT_TEST(redis_fake_lost_transaction_reply_is_not_retried) {
     d.impression.feature = "f1";
     d.impression.treatment = "on";
     d.impression.time = 1000;
-    RuntimeConfig none_config("fake-redis-key");
+    RuntimeConfig none_config = ServerRuntimeConfig("fake-redis-key");
     none_config.impressions_mode = split::core::ImpressionsMode::kNone;
     Consumer none(none_config, backend, std::nullopt);
     none.recorder()->RecordTreatment(Operation::Eval(split::core::Method::kTreatment), 0, {d});

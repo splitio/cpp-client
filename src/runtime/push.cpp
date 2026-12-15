@@ -488,6 +488,11 @@ End ReadStream(Context& ctx, std::uint64_t generation, const core::Token& token,
         ctx.logger.Debug(std::string("sse connection failed: ") + e.what());
         return End::kClosed;
     }
+    if (end.reason == StreamEnd::Reason::kStopped && (end.status < 200 || end.status >= 300)) {
+        // Stopped by this SDK before the server answered: a Destroy(), or a key added and a new token due.
+        // Not a rejection, so nothing to report and no backoff.
+        return session.RefreshDue() ? End::kRefresh : End::kClosed;
+    }
     if (end.status < 200 || end.status >= 300) {
         ctx.logger.Error("Streaming connection rejected with status " + std::to_string(end.status));
         return End::kClosed;

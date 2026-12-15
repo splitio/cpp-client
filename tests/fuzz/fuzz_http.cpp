@@ -36,6 +36,7 @@
 #include "core/push.hpp"
 #include "runtime/config.hpp"
 #include "runtime/http.hpp"
+#include "server_config.hpp"
 
 namespace {
 
@@ -254,7 +255,7 @@ void FuzzSseDecoder(std::string_view input) {
 }
 
 RuntimeConfig FuzzConfig() {
-    RuntimeConfig config("fuzz-sdk-key-0123456789");
+    RuntimeConfig config = ServerRuntimeConfig("fuzz-sdk-key-0123456789");
     config.machine_ip = "10.0.0.1";
     config.machine_name = "fuzz-host";
     config.connect_timeout = std::chrono::milliseconds(500);

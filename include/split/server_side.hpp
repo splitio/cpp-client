@@ -1,7 +1,7 @@
 #ifndef SPLIT_SERVER_SIDE_HPP_
 #define SPLIT_SERVER_SIDE_HPP_
 
-// Server-side entry point. See <split/split.hpp> for the overview.
+// Server-side entry point. See <split/factory.hpp> for the overview.
 //
 //     auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
 //     factory.WaitUntilReady(std::chrono::seconds(10));
@@ -17,13 +17,11 @@
 #include <memory>
 #include <string>
 
-#include "split/split.hpp"
+#include "split/factory.hpp"
+#include "split/server_side/client.hpp"
+#include "split/server_side/config.hpp"
 
 namespace split::server_side {
-
-// The client of a server-side factory takes the key on every call.
-using SplitClient = split::SplitClient;
-using SplitManager = split::SplitManager;
 
 class SplitFactory : public split::Factory {
 public:
@@ -41,9 +39,21 @@ public:
     // Never throws: whatever the constructor would throw comes back as the error.
     static CreateResult<SplitFactory> TryCreate(const std::string& sdk_key, const Config& config = {});
 
+    // The evaluation and tracking handle; it takes the key on every call.
+    SplitClient client() const;
+
 private:
     explicit SplitFactory(std::shared_ptr<detail::Inner> inner) : Factory(std::move(inner)) {}
 };
+
+// How an adapter (the OpenFeature provider) evaluates through this product's factory.
+inline EvaluationTarget MakeEvaluationTarget(const SplitFactory& factory) {
+    return EvaluationTarget{
+        factory, std::nullopt,
+        [client = factory.client()](const std::string& key, const std::string& flag, const Attributes& attributes) {
+            return detail::DetailsAccess::Get(client, Key(key), flag, &attributes);
+        }};
+}
 
 }  // namespace split::server_side
 

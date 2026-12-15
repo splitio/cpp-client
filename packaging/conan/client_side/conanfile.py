@@ -1,0 +1,93 @@
+"""Conan recipe of client-side: the client-side product: a client is bound to one key, several keys per factory, persistent cache.
+Its own version is the one in versions/client_side; it requires exactly the split-commons version it was built with.
+
+    conan create packaging/conan/commons --build=missing
+    conan create packaging/conan/client_side --build=missing
+"""
+import os
+
+from conan import ConanFile
+from conan.tools.build import check_min_cppstd
+from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
+from conan.tools.files import copy, load, rmdir, save
+
+REPO_ROOT = os.path.join("..", "..", "..")
+
+
+class SplitClientSideConan(ConanFile):
+    name = "split-client-side"
+    license = "Apache-2.0"
+    url = "https://github.com/harness/cpp-client"
+    description = "Harness FME (Split) C++ SDK, the client-side product: a client is bound to one key, several keys per factory, persistent cache"
+    topics = ("feature-flags", "harness", "split", "fme")
+    settings = "os", "arch", "compiler", "build_type"
+    options = {"shared": [True, False], "fPIC": [True, False]}
+    default_options = {"shared": False, "fPIC": True}
+    package_type = "library"
+
+    def set_version(self):
+        self.version = load(self, os.path.join(self.recipe_folder, REPO_ROOT, "versions", "client_side")).strip()
+
+    def export_sources(self):
+        root = os.path.join(self.recipe_folder, REPO_ROOT)
+        for pattern in ("CMakeLists.txt", "LICENSE", "versions/*", "cmake/*", "include/*", "src/*"):
+            copy(self, pattern, src=root, dst=self.export_sources_folder)
+
+    def config_options(self):
+        if self.settings.os == "Windows":
+            self.options.rm_safe("fPIC")
+
+    def configure(self):
+        if self.options.shared:
+            self.options.rm_safe("fPIC")
+        self.options["split-commons"].shared = self.options.shared
+
+    def layout(self):
+        cmake_layout(self)
+
+    def validate(self):
+        check_min_cppstd(self, 17)
+
+    def export(self):
+        # The commons version this source tree builds with, kept in the recipe so a recipe in the Conan
+        # cache (where versions/ is not) still requires exactly that version.
+        version = load(self, os.path.join(self.recipe_folder, REPO_ROOT, "versions", "commons")).strip()
+        save(self, os.path.join(self.export_folder, "commons_version"), version)
+
+    def _commons_version(self):
+        return load(self, os.path.join(self.recipe_folder, "commons_version")).strip()
+
+    def requirements(self):
+        # The same commons this source tree builds; a product is never mixed with another commons version.
+        self.requires(f"split-commons/{self._commons_version()}", transitive_headers=True, transitive_libs=True)
+
+    def generate(self):
+        CMakeDeps(self).generate()
+        tc = CMakeToolchain(self)
+        tc.variables["SPLIT_BUILD_TESTS"] = False
+        tc.variables["SPLIT_FETCH_DEPENDENCIES"] = False
+        tc.variables["SPLIT_SERVER_SIDE"] = False
+        tc.variables["SPLIT_CLIENT_SIDE"] = True
+        tc.variables["SPLIT_OPENFEATURE"] = False
+        tc.variables["SPLIT_WARNINGS_AS_ERRORS"] = False
+        tc.generate()
+
+    def build(self):
+        cmake = CMake(self)
+        cmake.configure()
+        cmake.build()
+
+    def package(self):
+        copy(self, "LICENSE", src=self.source_folder, dst=os.path.join(self.package_folder, "licenses"))
+        # Only this product: the commons come from the split-commons package.
+        CMake(self).install(component="client_side")
+        rmdir(self, os.path.join(self.package_folder, "lib", "cmake"))
+        rmdir(self, os.path.join(self.package_folder, "lib", "split-sdk"))
+
+    def package_info(self):
+        self.cpp_info.set_property("cmake_file_name", "split-client-side")
+        self.cpp_info.set_property("cmake_target_name", "split::client_side")
+        self.cpp_info.libs = ["split_client_side"]
+        self.cpp_info.requires = ["split-commons::commons"]
+        if self.settings.os in ("Linux", "FreeBSD"):
+            self.cpp_info.system_libs = ["pthread"]

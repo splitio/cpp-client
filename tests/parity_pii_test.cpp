@@ -16,7 +16,6 @@ namespace {
 const std::string kMatching = "pii-match-7f3a9c";
 const std::string kBucketing = "pii-bucket-4b8d21";
 const std::string kSecond = "pii-second-5d0e44";
-const std::string kUnserved = "pii-unserved-aa1190";
 const std::string kThird = "pii-third-0c6d77";
 const std::string kAttribute = "pii-attr-value-91ce02";
 const std::string kProperty = "pii-prop-value-3e7a58";
@@ -28,7 +27,7 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     backend.MakeVip(kMatching);
     auto logs = std::make_shared<Logs>();
     Listened listened;
-    split::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
+    split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
     config.impression_listener = listened.Listener();
     auto factory =
         split::client_side::SplitFactory::Create("client-sdk-key", split::Key(kMatching, kBucketing), config);
@@ -45,7 +44,7 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     const split::Properties properties{{"note", kProperty}};
     const split::EvaluationOptions options{properties};
     first.GetTreatment("vip", &attributes, &options);
-    first.GetTreatmentDetails("vip", &attributes);
+    split::detail::DetailsAccess::Get(first, "vip", &attributes);
     first.GetTreatments({"vip", "missing"}, &attributes);
     first.GetTreatmentsByFlagSet("set", &attributes);
     second.GetTreatment("vip", &attributes);
@@ -54,9 +53,7 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     first.Track("", "checkout");
     first.GetTreatment("", &attributes);
 
-    // A key the factory does not serve, an invalid one, and a client destroyed on its own.
-    static_cast<const split::Factory&>(factory).client().GetTreatment(kUnserved, "vip", &attributes);
-    static_cast<const split::Factory&>(factory).client().Track(kUnserved, "user", "checkout");
+    // An invalid key, and a client destroyed on its own.
     factory.client("");
     auto third = factory.client(kThird);
     third.GetTreatment("vip", &attributes);  // probably not ready: an evaluation before readiness is logged
@@ -90,7 +87,7 @@ SPLIT_TEST(logs_never_carry_a_bucketing_key_an_attribute_or_a_property_value) {
 // The memberships URL names the key in its path; the HTTP layer logs it as "GET target-scoped resource" instead.
 SPLIT_TEST(logs_never_carry_a_matching_key_at_any_level) {
     const auto lines = RunAndCollect();
-    const std::vector<std::string> keys{kMatching, kSecond, kUnserved, kThird};
+    const std::vector<std::string> keys{kMatching, kSecond, kThird};
     for (const auto& [level, line] : lines) {
         for (const auto& key : keys) CHECK(line.find(key) == std::string::npos);
     }

@@ -17,7 +17,8 @@ library size.
 
 ## What this does not show
 
-- Only arm64 containers were run. An x86-64 run, and a run on the customer's real toolchain and C
+- Only arm64 containers were run for the numbers above. The CI device-size step also runs on x86-64 (runs #10 and #11,
+  see qualification results) but its sizes were not recorded here. A run on the customer's real toolchain and C
   library (RDK or EntOS), have not been done.
 - Peak memory and CPU of a running device sample were not measured here.
 - Nothing here ran against the live service or a real client-side key.

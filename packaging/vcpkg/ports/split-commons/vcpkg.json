@@ -1,0 +1,30 @@
+{
+  "name": "split-commons",
+  "version": "0.0.0",
+  "description": "Harness FME (Split) C++ SDK: the core both products share (evaluation, synchronization, streaming, recording).",
+  "homepage": "https://github.com/harness/cpp-client",
+  "license": "Apache-2.0",
+  "supports": "!uwp",
+  "dependencies": [
+    "curl",
+    "nlohmann-json",
+    "pcre2",
+    "zlib",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "features": {
+    "openfeature": {
+      "description": "The OpenFeature provider (split::openfeature). Bundles the OpenFeature C++ SDK 0.1.4, which has no vcpkg port of its own.",
+      "dependencies": [
+        "abseil"
+      ]
+    }
+  }
+}

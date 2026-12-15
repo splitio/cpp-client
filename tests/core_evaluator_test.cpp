@@ -162,15 +162,59 @@ SPLIT_TEST(evaluator_unavailable_large_segments_fail_closed_even_when_negated) {
     }
 }
 
-SPLIT_TEST(evaluator_unavailable_large_segment_does_not_become_true_for_a_missing_attribute) {
+SPLIT_TEST(evaluator_negated_large_segment_on_a_missing_attribute_is_false_without_asking_the_segment) {
+    // The rule is false for a missing attribute, so the (unavailable) large segment is never consulted and the
+    // flag falls to its default treatment instead of failing closed to control.
     Data d;
     d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
                                  {"negate", true},
                                  {"keySelector", {{"attribute", "missing"}}},
                                  {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
     const auto r = LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "large", nullptr);
-    CHECK_EQ(r.treatment, std::string("control"));
-    CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+    CHECK_EQ(r.treatment, std::string("off"));
+    CHECK(!r.error);
+    CHECK(r.label == std::optional<std::string>("default rule"));
+}
+
+// A rule that reads an attribute the request does not carry is false, negated or not (Harness Developer Hub,
+// "Missing attribute values"; the Dart and Java SDKs). Negation only inverts a rule that could be evaluated.
+SPLIT_TEST(evaluator_negated_matcher_on_a_missing_attribute_is_false) {
+    const Json whitelist = Json{{"whitelist", Json::array({"gold", "silver"})}};
+    const auto treatment = [&](bool negate, const Json* attrs) {
+        Data d;
+        d.Add(MakeFlag("f", Json{{"matcherType", "WHITELIST"},
+                                 {"negate", negate},
+                                 {"keySelector", {{"attribute", "plan"}}},
+                                 {"whitelistMatcherData", whitelist}}));
+        return LocalEvaluator().Evaluate(d, "key", std::nullopt, "f", attrs).treatment;
+    };
+    const Json other = {{"unrelated", "x"}};
+    const Json null_value = {{"plan", nullptr}};
+    const Json not_an_object = Json::array({"gold"});
+    for (const Json* attrs : {static_cast<const Json*>(nullptr), &other, &null_value, &not_an_object}) {
+        CHECK_EQ(treatment(true, attrs), std::string("off"));   // negated: false, not true
+        CHECK_EQ(treatment(false, attrs), std::string("off"));  // plain: false, as before
+    }
+
+    // With the attribute present, negation behaves as always.
+    const Json gold = {{"plan", "gold"}};
+    const Json free = {{"plan", "free"}};
+    CHECK_EQ(treatment(false, &gold), std::string("on"));
+    CHECK_EQ(treatment(true, &gold), std::string("off"));
+    CHECK_EQ(treatment(false, &free), std::string("off"));
+    CHECK_EQ(treatment(true, &free), std::string("on"));
+}
+
+// A value of the wrong type is not a missing one: the matcher says no and negation inverts that, as in the Dart
+// and Java SDKs (the Developer Hub page says false; both SDKs negate).
+SPLIT_TEST(evaluator_negated_matcher_on_a_wrong_type_attribute_still_negates) {
+    Data d;
+    d.Add(MakeFlag("f", Json{{"matcherType", "WHITELIST"},
+                             {"negate", true},
+                             {"keySelector", {{"attribute", "plan"}}},
+                             {"whitelistMatcherData", {{"whitelist", Json::array({"gold"})}}}}));
+    const Json number = {{"plan", 7}};
+    CHECK_EQ(LocalEvaluator().Evaluate(d, "key", std::nullopt, "f", &number).treatment, std::string("on"));
 }
 
 SPLIT_TEST(evaluator_legacy_large_segment_definition_remains_unsupported) {

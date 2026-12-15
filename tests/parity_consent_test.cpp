@@ -19,7 +19,7 @@ struct Setup {
 
     split::client_side::SplitFactory Start(split::UserConsent consent) {
         backend.MakeVip("alice");
-        split::Config config = backend.Config(logs);
+        split::client_side::Config config = backend.Config(logs);
         config.user_consent = consent;
         config.impression_listener = listened.Listener();
         auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);

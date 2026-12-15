@@ -77,6 +77,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 | C9 | `SplitManager` names, splits and split return `SplitView` with the documented fields. After factory destroy it returns empty or null and logs an ERROR. | §7.1; `factory_hardening` | `Inner::ToView`, `ManagerUsable` | `sdk_test: sdk_manager_exposes_split_views`; `host_safety_test` (non-throw) | IMPL-ONLY | Assert the destroyed-manager log text. The C++ message has no per-method prefix, unlike Dart. P3 |
 | C10 | `SplitView.treatments` lists the treatments of the first ROLLOUT condition, in order. | §7.1 | `ToView` takes the sorted union over all conditions (to be confirmed against JS `collectTreatments`). | `sdk_manager_exposes_split_views` | GAP | Compare against Dart and JS `objectToView`. Test with a flag whose targeting rule uses a treatment the default rule lacks. P3 |
 | C11 | Client-bound attributes (`setAttribute`, …). | Dart: MUST NOT exist | Not present on the new API. | n/a | N/A | none |
+| C12 | A matcher on a missing or null attribute is false even when negated. A wrong-type attribute is not missing: negation still applies. | §4.1, §5.4; `matchers_suite` case 55 | `LocalEvaluator::MatcherMatches` returns false before applying `negate`. | `core_evaluator_test: evaluator_negated_matcher_on_a_missing_attribute_is_false`, `evaluator_negated_matcher_on_a_wrong_type_attribute_still_negates`; Dart fixtures `matchers_suite` case 55 (59/59) | COVERED | none. Python and Rust negate the miss; the shared conformance case `negated_missing_attr-missing-attr-negated` is a documented `cpp` difference. |
 
 ## 4. Validation
 
@@ -99,7 +100,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 | E4 | `Cache-Control: no-cache` is sent only on streaming-triggered fetches, never on the initial sync or polls. | §10.2; `streaming_on_demand_fetch` | `FlagOptions(till)` returns `FetchOptions{true, till, sets}`. The flag fetch always sends the header. Memberships send it only for push-triggered fetches (`segment_feed.cpp`). | `runtime_sync_test.cpp:117` asserts the header on the initial fetch, which is the opposite of Dart. | GAP | Pass `cache_control=true` only from the push and on-demand paths. Flip the L117 assertion. Add a poll-cycle assertion. P1 |
 | E5 | Failed data fetches log at ERROR. 401 and 403 are visible in the log. | §10.5; `auth_failure_log_level` | `sync.cpp` and `api.cpp` error paths | none | IMPL-ONLY | Capture logs against a 401 mock. Assert ERROR and the status. P3 |
 | E6 | Non-retryable 4xx (other than 429 and 408) are not retried. 414 is handled. | §10.5 | The initial sync retries every `SyncError`. 414 is special-cased. | `runtime_sync_test: sync_uri_too_long_is_not_retried` | GAP | Treat 4xx as permanent apart from 408 and 429. Test with a 403 on `/splitChanges`. P3 |
-| E7 | Client-side polling defaults to 60 s. There is no 30 s minimum. An explicit value wins. | §14; `config_defaults` | `ClientSideFlavor::DefaultPollRate`; `Sanitize` | `sdk_test: sdk_polling_default_depends_on_the_flavor_and_an_explicit_value_wins`; `runtime_flavor_test` | COVERED | none |
+| E7 | Client-side polling defaults to 60 s. There is no 30 s minimum. An explicit value wins. | §14; `config_defaults` | `ClientSideFlavor::DefaultPollRate`; `Sanitize` | `sdk_test: sdk_polling_default_is_60s_on_both_flavors_and_an_explicit_value_wins`; `runtime_flavor_test` | COVERED | none |
 | E8 | A non-positive rate falls back to the default. | §14 | `Poll` clamps with `std::max(rate, Millis(1))` (`sync.cpp`). Zero or negative becomes a 1 ms busy loop. | none | GAP | In `Sanitize`, replace non-positive with the default (and log a warning). Test with 0 and -1. P1 |
 | E9 | `impressionsRefreshRate` is not clamped client-side. Non-positive falls back to the default. The minimum applies to the server flavor only. | §14 | `SanitizeImpressionsRefreshRate` (`src/runtime/config.cpp`) clamps to 60 s or 1 s for every flavor, with no warning. | `runtime_flavor_test` (rates) | GAP | Skip the clamp for the client-side flavor, or log. Test 1 s optimized on client-side. P3 |
 | E10 | `sync_enabled=false` fetches once and never polls or streams (SINGLE_SYNC). | §14 | `Runtime::RunSync` | `runtime_delivery_test` (sync disabled syncs once and never polls) | COVERED | none |
@@ -181,11 +182,11 @@ The summary counts are at the end, followed by the prioritised run-next list.
 
 | Status | Rows |
 | --- | --- |
-| COVERED | 52 |
+| COVERED | 53 |
 | IMPL-ONLY | 12 |
 | GAP | 25 (6 of them "by design") |
 | N/A | 8 |
-| Total | 97 |
+| Total | 98 |
 
 P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
 

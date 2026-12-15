@@ -1,5 +1,9 @@
 # Dart parity audit — client-side flavor
 
+> **Historical pre-fix snapshot.** The statuses and developer-local paths below describe the branch at the original
+> audit time, not the current SDK. Later fixes are recorded in `client-side-docs-conformance.md`; do not treat a GAP
+> below as current without checking that document and the code.
+
 Scope: externally visible behaviour that the Dart client-side SDK guarantees, compared with the C++ client-side flavor
 (`include/split/client_side.hpp`, `src/sdk/`, `src/runtime/`, `src/core/`).
 

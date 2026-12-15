@@ -196,15 +196,25 @@ int Discover(split::client_side::SplitFactory& factory, [[maybe_unused]] const s
 
 int Evaluate(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     int failures = 0;
+    int checked = 0;
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
         const size_t eq = arg.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) {
+            ++failures;
+            Say("FAIL malformed expectation (want FLAG=EXPECTED): " + arg);
+            continue;
+        }
+        ++checked;
         const std::string flag = arg.substr(0, eq), expected = arg.substr(eq + 1);
         const std::string actual = factory.client().GetTreatment(flag);
         const bool ok = actual == expected;
         failures += ok ? 0 : 1;
         Say(std::string(ok ? "PASS " : "FAIL ") + flag + ": expected " + expected + ", got " + actual);
+    }
+    if (checked == 0) {
+        Say("FAIL no FLAG=EXPECTED pairs supplied");
+        return 2;
     }
     return failures == 0 ? 0 : 1;
 }

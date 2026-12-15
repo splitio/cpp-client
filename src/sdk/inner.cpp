@@ -549,9 +549,11 @@ R Inner::Evaluate(core::Method method, const std::string& key, const Attributes*
             dispatcher_->impressions(std::move(for_listener), attributes);
         }
         return std::move(outcome.result);
+    } catch (const std::exception& e) {
+        logger_.Error(std::string(core::MethodName(method)) + ": an exception occurred while evaluating: " + e.what());
     } catch (...) {
+        logger_.Error(std::string(core::MethodName(method)) + ": an unknown exception occurred while evaluating");
     }
-    logger_.Error(std::string(core::MethodName(method)) + ": an exception occurred while evaluating");
     RecordException(op);
     return fallback();
 }
@@ -634,9 +636,11 @@ bool Inner::Track(const std::string& key, const std::string& traffic_type, const
                          properties ? core::Input::FromJson(ToJson(*properties)) : core::Input::Null());
         Emit(logger_, outcome.logs);
         return outcome.result && RecordEvent(std::move(*outcome.result), ElapsedMs(start));
+    } catch (const std::exception& e) {
+        logger_.Error(std::string("track: an exception occurred: ") + e.what());
     } catch (...) {
+        logger_.Error("track: an unknown exception occurred");
     }
-    logger_.Error("track: an exception occurred");
     RecordException(runtime::Operation::TrackCall());
     return false;
 }

@@ -75,11 +75,18 @@ EvaluationResult LocalEvaluator::Evaluate(const EvaluationData& data, std::strin
 
 EvaluationResult LocalEvaluator::Eval(const EvaluationData& data, std::string_view key,
                                       std::optional<std::string_view> bucketing, std::string_view name,
-                                      const Json* attrs, std::uint32_t depth) const {
+                                      const Json* attrs, std::uint32_t depth, bool apply_fallback) const {
     if (depth > kMaxDepth) throw Fault{};
     const Flag* flag = data.flag(name);
     if (flag == nullptr) {
-        return ControlResult(name, std::string(labels::kSplitNotFound), EvaluationError::kFlagNotFound);
+        if (apply_fallback) {
+            return ControlResult(name, std::string(labels::kSplitNotFound), EvaluationError::kFlagNotFound);
+        }
+        EvaluationResult result;
+        result.treatment = ControlString();
+        result.label = std::string(labels::kSplitNotFound);
+        result.error = EvaluationError::kFlagNotFound;
+        return result;
     }
     std::optional<std::string> label = std::string();
     const std::string* treatment = &ControlString();
@@ -88,7 +95,7 @@ EvaluationResult LocalEvaluator::Eval(const EvaluationData& data, std::string_vi
         treatment = &flag->default_treatment;
     } else {
         for (const auto& pre : flag->prerequisites) {
-            const auto r = Eval(data, key, bucketing, pre.flag, attrs, depth + 1);
+            const auto r = Eval(data, key, bucketing, pre.flag, attrs, depth + 1, false);
             if (!Contains(pre.treatments, r.treatment)) {
                 label = labels::kPrerequisitesNotMet;
                 treatment = &flag->default_treatment;
@@ -106,7 +113,7 @@ EvaluationResult LocalEvaluator::Eval(const EvaluationData& data, std::string_vi
     result.label = std::move(label);
     result.change_number = flag->change_number;
     result.impressions_disabled = flag->impressions_disabled;
-    if (result.treatment == labels::kControl) {
+    if (result.treatment == labels::kControl && apply_fallback) {
         auto [t, c, l] = fallback().Resolve(name, result.label);
         result.treatment = std::move(t);
         result.config = std::move(c);
@@ -179,7 +186,7 @@ bool LocalEvaluator::MatcherMatches(const Ctx& ctx, const Matcher& m) const {
         const bool contains_key = ctx.data.LargeSegmentContains(s->segment, ctx.key);
         matched = input.has_value() && contains_key;
     } else if (const auto* d = std::get_if<kind::Dependency>(&m.kind)) {
-        const auto r = Eval(ctx.data, ctx.key, ctx.bucketing, d->flag, ctx.attrs, ctx.depth + 1);
+        const auto r = Eval(ctx.data, ctx.key, ctx.bucketing, d->flag, ctx.attrs, ctx.depth + 1, false);
         matched = Contains(d->treatments, r.treatment);
     } else if (const auto* rbs = std::get_if<kind::InRuleBasedSegment>(&m.kind)) {
         matched = in_rule_based_segment(ctx, rbs->segment, ctx.depth + 1);

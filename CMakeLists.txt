@@ -16,6 +16,8 @@ set(SPLIT_SANITIZER "" CACHE STRING "Sanitizer for the build: address, undefined
 option(SPLIT_REQUIRE_CONFORMANCE "Fail configuration when the conformance suite is missing" OFF)
 # SPLIT_CONFORMANCE_DIR, the location of the shared conformance suite, is declared and searched for in
 # cmake/conformance.cmake.
+set(SPLIT_DART_FIXTURES_DIR "" CACHE PATH
+    "The Dart SDK's shared evaluation fixtures (dart-client/packages/e2e/test/shared_data); empty skips them")
 # Tests run on the build host, so a cross build skips them unless asked.
 if(CMAKE_CROSSCOMPILING)
     set(_split_tests_default OFF)
@@ -109,9 +111,13 @@ add_library(split_sdk
     src/runtime/storage.cpp
     src/runtime/sync.cpp
     src/runtime/telemetry.cpp
+    src/sdk/client_side.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
-    src/sdk/inner.cpp)
+    src/sdk/inner.cpp
+    src/sdk/ready_timer.cpp
+    src/sdk/server_side.cpp
+    src/sdk/split.cpp)
 add_library(split::sdk ALIAS split_sdk)
 # The SDK version has one source: the project VERSION above. version.cpp builds "cpp_st-<version>" and
 # "cpp_mt-<version>" from it (see include/split/version.hpp).
@@ -157,6 +163,8 @@ add_executable(split_tests
     tests/junit.cpp
     tests/junit_test.cpp
     tests/version_test.cpp
+    tests/sdk_version_test.cpp
+    tests/shared_fixture_test.cpp
     tests/core_evaluator_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
@@ -170,6 +178,12 @@ add_executable(split_tests
     tests/mock_server.cpp
     tests/runtime_delivery_test.cpp
     tests/runtime_http_test.cpp
+    tests/client_side_api_test.cpp
+    tests/sdk_layer_test.cpp
+    tests/parity_consent_test.cpp
+    tests/parity_events_test.cpp
+    tests/parity_impressions_test.cpp
+    tests/parity_pii_test.cpp
     tests/runtime_callback_test.cpp
     tests/runtime_keys_test.cpp
     tests/runtime_push_test.cpp
@@ -179,6 +193,7 @@ add_executable(split_tests
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
+    tests/sdk_test.cpp
     tests/runtime_telemetry_cache_test.cpp
     # Keep last: with this file earlier, the fork test hung under AddressSanitizer on GCC 11 (see
     # docs/qualification-results.md, "ASan fork test depends on test order").

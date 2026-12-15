@@ -42,6 +42,12 @@ public:
     // The evaluation and tracking handle; it takes the key on every call.
     SplitClient client() const;
 
+    // Blocks until ready or `timeout` elapses, as BlockUntilReady does in the Go, Java, Python and Ruby SDKs.
+    // A timeout is recorded in telemetry, fires kSdkReadyTimedOut and throws SdkError(kTimeout); the SDK keeps
+    // trying in the background. A factory that could not be created, or was destroyed, throws SdkError(kStart).
+    // Server-side only: the client-side SDK is asynchronous like Dart and JavaScript (see <split/client_side.hpp>).
+    void BlockUntilReady(std::chrono::milliseconds timeout) const;
+
 private:
     explicit SplitFactory(std::shared_ptr<detail::Inner> inner) : Factory(std::move(inner)) {}
 };

@@ -2,7 +2,7 @@
 
 Draft of 18 November 2026. It turns the "Release gates" in the README into steps, says which gate has evidence from the
 Harness pipelines today, and lists what the owner still has to decide. Nothing here has been used for a release yet:
-all three library versions are `0.0.0`.
+all three libraries have the initial development version `0.1.0`.
 
 ## What is released
 
@@ -29,24 +29,24 @@ GitHub or Harness release, or publish to a package registry.
 
 ## Versioning and compatibility
 
-- Semantic versioning per library. The public headers in `include/split` are the contract (`CONTRIBUTING.md`, "Public
-  API changes"): a removed or reordered field, a changed default, a changed error kind or the changed meaning of a
-  field is a major version. A new optional field with a safe default, a new method or a new event is a minor version.
-  A fix with no header change is a patch.
+- Each library uses the independent semantic-versioning and API/ABI bump policy in `versions/README.md`. Before
+  `1.0.0`, breaking API or ABI changes require a minor bump; patch releases preserve API and ABI compatibility. From
+  `1.0.0` onward, breaking changes require a major bump.
 - A product package requires the `split_commons` version it was built against; a commons change that affects a
   product means releasing that product too.
-- No stable ABI. A shared build is only compatible with code compiled against the same headers (see `config.hpp`).
-  Release notes say so on every release.
-- The first release must not be `0.0.0`: pick the number, and confirm with the service owners that the `cpp_st-` and
-  `cpp_mt-` language tags are accepted (README release gate 7).
+- Shared libraries use the full version as `VERSION`. The soname is `major.minor` while the major is `0`, and `major`
+  from `1.0.0` onward; therefore `0.1.0` has soname `0.1`. Consumers must rebuild when the soname changes. Release
+  notes must call out API and ABI changes.
+- Confirm with the service owners that the `cpp_st-0.1.0` and `cpp_mt-0.1.0` language tags are accepted (README
+  release gate 7).
 
 ## Gates and where the evidence comes from
 
 | # | README gate | Evidence today | State |
 |---|---|---|---|
 | 1 | Unit tests and the full conformance suite, ASan + UBSan, TSan, C++17 and C++20 | Harness `cpp_client_ci`: Linux amd64 and arm64, macOS arm64. TSan on amd64 and arm64. Runs #10 and #11 passed | met on the runs checked; no MSVC job, no sanitizer on macOS |
-| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, static and shared matrix jobs | met on Linux; macOS install not checked in the pipeline, Windows not in it |
-| 3 | `versions/` holds the release version | manual | open: all `0.0.0` |
+| 2 | Static and shared package install and `find_package` consumers | `package_install` stage, matrix jobs (shared on and off) | met on Linux; macOS install not checked in the pipeline, Windows not in it |
+| 3 | `versions/` holds the release version | `split_packaging_versions` and `version_test` | met for the initial development version: all `0.1.0` |
 | 4 | Licence included | `LICENSE` in the repository and installed package | met; distribution approval is separate |
 | 5 | Third-party notices complete | `THIRD-PARTY.txt` is generated at install; system dependencies are listed only | open: nobody reviewed completeness |
 | 6 | Redis tests with every fixture | `redis_consumer` stage (`tools/redis-fixtures.sh`); run #12 passed | met |
@@ -61,6 +61,7 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    inputs on). That run, not a local one, is the evidence.
 2. Edit `versions/<library>` and `changelogs/<library>.md` for each library that changes. Keep the matching
    `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync; `split_packaging_versions` checks all three ports.
+   Compiled-in and installed package versions come from `versions/`.
 3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
 4. For each component being released, including `commons` when it changed, build and run

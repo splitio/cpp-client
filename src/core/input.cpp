@@ -180,6 +180,17 @@ Json Input::ToJson() const {
     return Json(nullptr);
 }
 
+Json Input::ToEvaluationJson() const {
+    if (kind_ != InputKind::kMap) return ToJson();
+    Json object = Json::object();
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        const Input& item = items_[i];
+        object[keys_[i]] =
+            item.kind_ == InputKind::kFloat && !std::isfinite(item.floating_) ? Json(item.floating_) : item.ToJson();
+    }
+    return object;
+}
+
 std::optional<Json> Input::AsNumber() const {
     if (kind_ == InputKind::kInt) {
         if (const auto i = integer_.ToI64()) {

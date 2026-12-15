@@ -173,7 +173,7 @@ split::client_side::SplitFactory MakeFactory(const Service& service) {
 SPLIT_TEST(outage_after_ready_keeps_serving_the_flags_it_has_and_recovers) {
     Service service;
     auto factory = MakeFactory(service);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("f"), "v1");
 
@@ -214,14 +214,8 @@ SPLIT_TEST(a_service_that_never_answers_does_not_block_evaluation_or_destroy) {
     service.hang_ms = 2000;
     auto factory = MakeFactory(service);
 
-    bool timed_out = false;
     const auto waited = std::chrono::steady_clock::now();
-    try {
-        factory.BlockUntilReady(600ms);
-    } catch (const split::SdkError& e) {
-        timed_out = e.kind() == split::SdkError::Kind::kTimeout;
-    }
-    CHECK(timed_out);
+    CHECK(!split_test::Ready(factory, 600ms));  // no blocking wait on the client side: a timeout is Ready() == false
     CHECK(std::chrono::steady_clock::now() - waited < 3s);
 
     auto client = factory.client();
@@ -261,7 +255,7 @@ SPLIT_TEST(bad_responses_never_make_the_sdk_ready_or_crash_it_and_it_recovers) {
 SPLIT_TEST(bad_responses_after_ready_do_not_corrupt_the_flags_it_has) {
     Service service;
     auto factory = MakeFactory(service);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("f"), "v1");
 
@@ -284,7 +278,7 @@ SPLIT_TEST(bad_responses_after_ready_do_not_corrupt_the_flags_it_has) {
 SPLIT_TEST(a_flapping_service_converges_on_the_latest_version) {
     Service service;
     auto factory = MakeFactory(service);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
 
     for (int round = 2; round <= 8; ++round) {

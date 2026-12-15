@@ -1,6 +1,6 @@
 {
   "name": "split-server-side",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Harness FME (Split) C++ SDK, the server-side product: any key is evaluated and passed on every call; localhost mode, Redis and storage-wrapper consumer modes.",
   "homepage": "https://github.com/harness/cpp-client",
   "license": "Apache-2.0",

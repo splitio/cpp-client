@@ -1,3 +1,4 @@
+include(${CMAKE_CURRENT_LIST_DIR}/package-compat.cmake)
 # Installation. The library installs the way the Dart SDK publishes: three packages with their own
 # versions, and an install component for each, so a product ships with only what it needs.
 #
@@ -126,10 +127,11 @@ function(split_install_package package component version)
         cmake/${package}-config.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config.cmake
         INSTALL_DESTINATION ${_dir})
+    split_package_compatibility(${version} _compat)
     write_basic_package_version_file(
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake
         VERSION ${version}
-        COMPATIBILITY SameMajorVersion)
+        COMPATIBILITY ${_compat})
     install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/${package}-config-version.cmake

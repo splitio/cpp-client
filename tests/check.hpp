@@ -4,7 +4,10 @@
 #include <chrono>
 #include <exception>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace split_test {
@@ -39,16 +42,42 @@ void CheckEq(const A& a, const B& b, const char* expr, const char* file, int lin
     }
 }
 
-// True when `target` (a factory or a client) became ready within `timeout`; false when BlockUntilReady
-// throws, which it does on a timeout and for a factory or client that could not be created.
+namespace detail_ready {
+template <typename T, typename = void>
+struct HasBlockUntilReady : std::false_type {};
+template <typename T>
+struct HasBlockUntilReady<T,
+                          std::void_t<decltype(std::declval<const T&>().BlockUntilReady(std::chrono::milliseconds(0)))>>
+    : std::true_type {};
+}  // namespace detail_ready
+
+// True when `target` (a factory or a client) became ready within `timeout`. A server-side factory has a
+// blocking BlockUntilReady (it throws on a timeout and for a factory that could not be created). The
+// client-side SDK has none, as in Dart and JavaScript, so a client-side factory or client is polled through
+// IsReady(); a timeout here does not fire kSdkReadyTimedOut (Config::ready_timeout does).
 template <typename Target>
 bool Ready(const Target& target, std::chrono::milliseconds timeout) {
-    try {
-        target.BlockUntilReady(timeout);
+    if constexpr (detail_ready::HasBlockUntilReady<Target>::value) {
+        try {
+            target.BlockUntilReady(timeout);
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    } else {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        while (!target.IsReady()) {
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
         return true;
-    } catch (const std::exception&) {
-        return false;
     }
+}
+
+// Waits like Ready() and throws std::runtime_error when `target` did not become ready in time.
+template <typename Target>
+void AwaitReady(const Target& target, std::chrono::milliseconds timeout) {
+    if (!Ready(target, timeout)) throw std::runtime_error("not ready within the timeout");
 }
 
 }  // namespace split_test

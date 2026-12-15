@@ -150,6 +150,13 @@ bool LocalEvaluator::ConditionMatches(const Ctx& ctx, const Condition& condition
 
 namespace {
 
+// True for a numeric or between rule that follows the browser attribute rules.
+bool ReadsNumbersAsBrowser(const Matcher& m) {
+    if (const auto* n = std::get_if<kind::Numeric>(&m.kind)) return n->rules == AttributeRules::kBrowser;
+    if (const auto* b = std::get_if<kind::Between>(&m.kind)) return b->rules == AttributeRules::kBrowser;
+    return false;
+}
+
 // What a matcher evaluates: the matching key, or the attribute it selects. nullopt when it selects an attribute
 // that is missing, null, or absent because the request carries no attributes object.
 std::optional<MatchValue> InputFor(const Matcher& m, std::string_view key, const Json* attrs) {
@@ -157,6 +164,10 @@ std::optional<MatchValue> InputFor(const Matcher& m, std::string_view key, const
     if (attrs == nullptr || !attrs->is_object()) return std::nullopt;
     const auto it = attrs->find(*m.attribute);
     if (it == attrs->end() || it->is_null()) return std::nullopt;
+    // A number that is not finite is an invalid value for a browser numeric rule, not a missing attribute: the
+    // rule does not match and negation inverts that, as in the JavaScript browser SDK and the Dart SDK. For every
+    // other rule it is treated as missing.
+    if (it->is_number_float() && !std::isfinite(it->get<double>()) && !ReadsNumbersAsBrowser(m)) return std::nullopt;
     return MatchValue::OfAttribute(*it);
 }
 

@@ -51,12 +51,13 @@ The same treatments, configs, details, attributes, flag sets and tracking API, w
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1");
 auto client = factory.client();
-client.BlockUntilReady(std::chrono::seconds(10));
-auto treatment = client.GetTreatment("new_checkout");
+client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags are ready */ });   // no blocking wait, as in Dart and JS
+client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* Config::ready_timeout passed */ });
+auto treatment = client.GetTreatment("new_checkout");   // control until ready; IsReady() polls
 
 // Another identity on the same factory, connection and streaming channel.
 auto guest = factory.client("guest-7");
-guest.BlockUntilReady(std::chrono::seconds(10));   // this key's memberships are loaded
+guest.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* this key's memberships are loaded */ });
 auto t = guest.GetTreatment("new_checkout");
 guest.Destroy();     // stop serving guest-7
 factory.Destroy();
@@ -74,7 +75,6 @@ config.device_cache->directory = "/var/lib/myapp/split";
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 auto client = factory.client();
 client.On(split::SdkEvent::kSdkReadyFromCache, [](auto, auto) { /* serve flags from the last session */ });
-client.BlockUntilReady(std::chrono::seconds(10));
 split::Attributes attributes{{"firmware", std::string("2.4.1")}};
 auto treatment = client.GetTreatment("new_checkout", attributes);   // attributes are passed per call
 client.Track("user", "checkout", 42.0);
@@ -101,7 +101,8 @@ Each difference is on purpose. `docs/client-side-docs-conformance.md` has the fu
 - **429 and 408 are retried** like a 5xx, as the Dart SDK does. The Thin clients spec lists 429 as not retried, but it is written for the remote-evaluator thin client; a local-evaluation SDK that gives up on "too many requests" leaves the device without data.
 - **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 s and no separate first-push window. JavaScript and mobile use 30,000 impressions, 500 (JS) or 10,000 (mobile) events and 60 s (JS, Dart) or 1800 s (mobile) pushes. The smaller bounds fit device memory; the short period sends data from short-lived sessions soon.
 - **A failed impressions or events batch is retried once, then dropped**, as in Dart and JavaScript. It is put back and sent again on the next scheduled run; if that fails too it is dropped with a warning. A permanent 4xx (other than 401, 403, 408 and 429) drops it at once; 401 and 403 follow the retry-once-then-drop path. A device that is offline for about two push or refresh periods loses the failed batch (the device default for events is a 10 s push, so about 20 s). `Destroy()` and `Flush()` still try the queued data and leave failures queued. A full queue also drops data.
-- **The NoOp client never fires `kSdkReadyTimedOut`** (Dart does after the timeout). A client for an invalid key or past the 100-key limit has nothing to wait for; its `BlockUntilReady()` throws `SdkError(kStart)` at once.
+- **The NoOp client never fires `kSdkReadyTimedOut`** (Dart does after the timeout). A client for an invalid key or past the 100-key limit has nothing to wait for.
+- **No blocking wait on the client side.** Like the Dart and JavaScript client SDKs, the client-side SDK is asynchronous: use `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::ready_timeout`) or poll `IsReady()`. `BlockUntilReady` exists only on `server_side::SplitFactory`, as in Go, Java, Python and Ruby.
 - **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
 - **Keys are not trimmed.** Dart trims `"  a "` to `"a"`; the Harness documentation says nothing, so this SDK keeps keys exactly as given, and a whitespace-only key is rejected as empty. Trimming would silently change which user a key buckets as.
 - **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones. The JavaScript documentation says a listener attached afterwards is never called; the SDK events specification and Dart replay, and this SDK follows them.
@@ -235,13 +236,14 @@ The historical results below cover the server SDK before device support. They ar
 | Linux arm64 (Ubuntu 24.04 container on Apple silicon) | GCC 13, Clang 18 | Current blocker fixes pass unit, OpenFeature, full conformance, shared dependency isolation, static/shared installed consumers and fatal AddressSanitizer/UndefinedBehaviorSanitizer checks, including required single-node/Sentinel/Cluster/TLS Redis fixtures. Comma-decimal locale subcheck skipped. Earlier Clang ThreadSanitizer audit passed; not rerun for these build-only fixes |
 | Linux arm64 (`gcc:11` container on Apple silicon) | GCC 11, C++20 | Audited runtime source passes unit, OpenFeature and full conformance checks. Final isolation-test helpers also compile under C++17/20 |
 | Linux x86_64 (Harness Cloud CI, Ubuntu 22.04 and 24.04) | GCC 11 and 13, Clang 18 | Unit, conformance, OpenFeature, installed-package checks, ASan + UBSan and ThreadSanitizer pass (runs #10 and #11 of the Harness pipeline `cpp_client_ci`, 17 November 2026) |
+| Linux ARMv7 hard-float and AArch64, cross-built on x86_64, run under QEMU (Ubuntu 22.04 sysroot) | GCC 11.4 cross, C++20, device profile, `MinSizeRel` | Builds with warnings as errors; unit cases (except three fork cases qemu-user cannot run) and conformance pass; installed package consumed through `find_package`, also with static libstdc++ (Harness pipeline `cpp_client_rdk_dev`, run 8, 24 November 2026; not yet in `cpp_client_ci`). Emulation, not hardware: see `docs/building-for-devices.md` |
 | Windows x86_64 | MSVC 2022 | Not built. `.github/workflows/ci.yml` describes a job, but it has never run and the Harness pipeline has no Windows stage |
 
 The language is C++17; C++20 builds are checked with GCC 11. The build is CMake 3.24 or newer. The Harness pipeline `cpp_client_ci` is the CI that has run; it has no automatic trigger yet, so a person starts it. `.github/workflows/ci.yml` is the older GitHub definition and has never run.
 
 The current conformance corpus contains 354 behavior cases and 310,423 hash-vector lines. Their combined total is not a count of distinct SDK feature scenarios. Redis integration coverage requires actual fixtures, not just a successful unit-test process without them.
 
-Not targeted: Windows on ARM, musl, and compilers older than the ones above.
+Not targeted: Windows on ARM, musl, and compilers older than the ones above. Not checked: MIPS, 32-bit ARM soft-float, a libc older than glibc 2.34, and real RDK/EntOS hardware or sysroot (`docs/building-for-devices.md` has the details and the runtime symbol versions the cross-built program needs).
 
 ## Release gates
 

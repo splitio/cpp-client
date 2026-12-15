@@ -39,11 +39,12 @@ namespace split {
 // its own product's Config, so an option that belongs to the other product cannot be set: it does not compile.
 //
 // Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
-// the library is static unless BUILD_SHARED_LIBS is set. A field may be added in a minor release (it comes with a
-// default, so existing code keeps its behavior) but never removed or reordered within a major version. Adding a
-// field changes the size and layout of the struct, so a shared build of the library is only compatible with code
-// compiled against the same version of these headers; nothing is exported with a stable ABI, and the headers
-// carry no export annotations. Rebuild what links a shared build when the library's version changes.
+// the library is static unless BUILD_SHARED_LIBS is set. Fields are never removed or reordered in a patch release.
+// A new field comes with a default, so existing source keeps its behavior, but it changes the struct's size and
+// layout and is therefore an ABI break: bump the minor version before 1.0.0 and the major version from 1.0.0 onward.
+// Patch releases preserve API and ABI compatibility. A 0.x minor release may change the API or ABI; from 1.0.0,
+// minor and patch releases preserve compatibility within the major version. Rebuild what links a shared build when
+// its soname changes (the minor before 1.0.0, the major afterward).
 
 // How much of the impression stream is sent to Harness. kOptimized skips repeats of the same
 // key, flag and treatment within the current hour and sends their counts. kDebug sends every
@@ -184,12 +185,12 @@ struct CommonConfig {
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the
-    // event; nobody has to call BlockUntilReady. A client_side::SplitFactory times each key
+    // event; nobody has to wait. A client_side::SplitFactory times each key
     // separately: the first key's window starts at creation, and a key added later with factory.client(key)
     // gets the time left until the factory's deadline, or a full window of its own when that has passed. The
     // event fires only for a key that is not ready then, and never after kSdkReady. It does not stop the
     // initialization: kSdkReady can still follow, and evaluations before it return control. Zero or a negative
-    // value turns the timer off. BlockUntilReady keeps its own timeout. Destroy cancels
+    // value turns the timer off. (A server-side factory's BlockUntilReady keeps its own timeout.) Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
     // Receives the SDK's log lines. Unset writes warnings and errors to stderr.

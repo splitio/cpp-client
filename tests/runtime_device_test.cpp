@@ -335,7 +335,7 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
 
     auto created = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", config);
     CHECK(created.ok() && !created.error);
-    created.value->BlockUntilReady(10s);
+    split_test::AwaitReady(*created.value, 10s);
     CHECK_EQ(created.value->client().key().matching_key, "dev-1");
     CHECK_EQ(created.value->client().GetTreatment("seg"), "on");
     created.value->Destroy();
@@ -372,7 +372,7 @@ SPLIT_TEST(device_factory_reads_numeric_and_date_attributes_like_the_browser_sdk
     backend.set("dev-1", MembershipsBody({"s1"}, {"L1"}));
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", MakeDeviceConfig(backend, "dev-1", logs));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK(factory.IsReady());
     auto client = factory.client();
 
@@ -408,7 +408,7 @@ SPLIT_TEST(device_factory_syncs_memberships_and_enforces_its_key) {
         CHECK(WaitUntil([&] { return backend.MembershipRequests() >= 1; }));
         CHECK(!factory.IsReady());
         backend.fail = false;
-        factory.BlockUntilReady(10s);
+        split_test::AwaitReady(factory, 10s);
         CHECK(factory.IsReady());
         CHECK_EQ(factory.client().key().matching_key, key);
         CHECK(WaitUntil([&] { return factory.status().mode == split::SyncMode::kPolling; }));
@@ -473,8 +473,8 @@ SPLIT_TEST(device_factories_are_isolated_per_key) {
     auto logs = std::make_shared<Logs>();
     auto alice = MakeDeviceFactory("device-sdk-key", MakeDeviceConfig(backend, "alice", logs));
     auto bob = MakeDeviceFactory("device-sdk-key", MakeDeviceConfig(backend, "bob", logs));
-    alice.BlockUntilReady(10s);
-    bob.BlockUntilReady(10s);
+    split_test::AwaitReady(alice, 10s);
+    split_test::AwaitReady(bob, 10s);
     CHECK_EQ(alice.client().GetTreatment("seg"), "on");
     CHECK_EQ(alice.client().GetTreatment("large"), "off");
     CHECK_EQ(bob.client().GetTreatment("seg"), "off");
@@ -536,7 +536,7 @@ SPLIT_TEST(flush_sends_queued_data_and_keeps_the_sdk_running) {
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Track("user", "checkout"));
@@ -568,7 +568,7 @@ SPLIT_TEST(flush_waits_for_a_send_the_delivery_thread_already_has_in_flight) {
     config.impressions_refresh_rate = 50ms;  // the delivery thread sends on its own
     config.events_push_rate = std::chrono::minutes(10);
     auto factory = MakeDeviceFactory("device-sdk-key", config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     // The delivery thread now holds the one impression and its post is open at the server.
@@ -599,7 +599,7 @@ SPLIT_TEST(flush_does_not_chase_data_queued_while_it_runs) {
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     for (int i = 0; i < 20; ++i) client.GetTreatment("seg");
     backend.slow_posts_ms = 150;
@@ -629,7 +629,7 @@ SPLIT_TEST(flush_returns_at_its_deadline_when_the_service_does_not_answer) {
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Track("user", "checkout"));
@@ -662,7 +662,7 @@ SPLIT_TEST(flush_sends_the_kinds_at_the_same_time) {
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();
     auto factory = MakeDeviceFactory("device-sdk-key", QuietDeviceConfig(backend, "dev", logs));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Track("user", "checkout"));
@@ -689,7 +689,7 @@ SPLIT_TEST(flush_stops_waiting_for_an_in_flight_send_at_its_deadline) {
     config.impressions_refresh_rate = 50ms;
     config.events_push_rate = std::chrono::minutes(10);
     auto factory = MakeDeviceFactory("device-sdk-key", config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(WaitUntil([&] { return backend.server->Requests("/api/testImpressions/bulk").size() == 1; }));
@@ -713,7 +713,7 @@ SPLIT_TEST(user_consent_declined_records_nothing_and_the_listener_hears_nothing)
     config.user_consent = split::UserConsent::kDeclined;
     config.impression_listener = [&](const split::ImpressionData&) { ++listened; };
     auto factory = MakeDeviceFactory("device-sdk-key", config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK(factory.user_consent() == split::UserConsent::kDeclined);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
@@ -741,7 +741,7 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
     auto config = QuietDeviceConfig(backend, "dev", logs);
     config.user_consent = split::UserConsent::kUnknown;
     auto factory = MakeDeviceFactory("device-sdk-key", config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
     CHECK(client.Track("user", "checkout"));
@@ -883,7 +883,7 @@ DeviceConfig CachedConfig(const DeviceBackend& backend, const std::string& key, 
 void PrimeCache(const DeviceBackend& backend, const std::string& key, const std::shared_ptr<Logs>& logs,
                 const TempDir& dir) {
     auto factory = MakeDeviceFactory("device-sdk-key", CachedConfig(backend, key, logs, dir));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     factory.Destroy();
 }
 
@@ -925,7 +925,7 @@ SPLIT_TEST(device_cache_serves_the_next_start_before_the_network_is_ready) {
     CHECK_EQ(client.GetTreatment("large"), "off");
     CHECK_EQ(client.GetTreatment("missing"), "control");
     backend.fail = false;
-    factory.BlockUntilReady(15s);
+    split_test::AwaitReady(factory, 15s);
     CHECK(WaitUntil([&] { return ready.load() == 1; }));
     CHECK_EQ(from_cache.load(), 1);
     factory.Destroy();
@@ -1084,7 +1084,7 @@ SPLIT_TEST(device_cache_event_fires_with_ready_when_there_is_no_cache) {
         std::lock_guard<std::mutex> lock(mutex);
         order.push_back("ready");
     });
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK(WaitUntil([&] {
         std::lock_guard<std::mutex> lock(mutex);
         return order.size() == 2;
@@ -1164,7 +1164,7 @@ SPLIT_TEST(device_cache_clear_on_init_discards_it_once_a_day_and_expiry_has_a_mi
         std::this_thread::sleep_for(300ms);
         CHECK(!factory.status().ready_from_cache);
         backend.fail = false;
-        factory.BlockUntilReady(15s);
+        split_test::AwaitReady(factory, 15s);
         factory.Destroy();  // writes a file stamped as cleared now
     }
     backend.fail = true;

@@ -26,17 +26,6 @@ bool EndsWith(const std::string& s, const std::string& suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
-// The kind of the SdkError that BlockUntilReady throws; kInvalidSdkKey when it does not throw (ready).
-template <typename Target>
-split::SdkError::Kind BlockKind(const Target& target, std::chrono::milliseconds timeout) {
-    try {
-        target.BlockUntilReady(timeout);
-    } catch (const split::SdkError& e) {
-        return e.kind();
-    }
-    return split::SdkError::Kind::kInvalidSdkKey;
-}
-
 template <typename F>
 bool WaitUntil(F ready, std::chrono::milliseconds limit = 10s) {
     const auto give_up = std::chrono::steady_clock::now() + limit;
@@ -168,20 +157,13 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(client.GetTreatmentsByFlagSet("set").empty());
     CHECK(!client.Track("user", "checkout"));
     CHECK(!split_test::Ready(client, 10ms));
-    CHECK(BlockKind(client, 10ms) == split::SdkError::Kind::kStart);
     CHECK(!client.IsReady());
     CHECK(!client.Flush(10ms));
     client.On(split::SdkEvent::kSdkReady, [](split::SdkEvent, const split::EventMetadata*) {});
     CHECK_EQ(client_factory.client("other").GetTreatment("vip"), "control");
     CHECK(client_factory.manager().Names().empty());
     CHECK(!client_factory.manager().Split("vip"));
-    bool threw = false;
-    try {
-        client_factory.BlockUntilReady(10ms);
-    } catch (const split::SdkError&) {
-        threw = true;
-    }
-    CHECK(threw);
+    CHECK(!split_test::Ready(client_factory, 10ms));
     client.Destroy();
     client_factory.Destroy();
 
@@ -295,7 +277,6 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     // A call made before the client is ready is a warning, not an error.
     CHECK_EQ(not_ready_level->load(), static_cast<int>(split::LogLevel::kWarning));
     CHECK(!split_test::Ready(slow, 50ms));
-    CHECK(BlockKind(slow, 50ms) == split::SdkError::Kind::kTimeout);
 
     CHECK(split_test::Ready(slow, 10s));
     CHECK(slow.IsReady());
@@ -425,23 +406,17 @@ SPLIT_TEST(an_invalid_key_gets_a_client_that_does_nothing) {
     CHECK(!split_test::Ready(factory.client("late"), 10ms));
 }
 
-SPLIT_TEST(waiting_for_a_key_returns_when_the_factory_is_destroyed) {
+SPLIT_TEST(a_destroyed_factory_never_makes_a_pending_key_ready) {
     Backend backend;
     backend.Delay("slow", 3000);
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     CHECK(split_test::Ready(factory, 10s));
     auto slow = factory.client("slow");
-    std::atomic<bool> result{true}, returned{false};
-    std::thread waiter([&] {
-        result = split_test::Ready(slow, 30s);
-        returned = true;
-    });
-    std::this_thread::sleep_for(100ms);
-    CHECK(!returned);
+    CHECK(!slow.IsReady());
     const auto start = std::chrono::steady_clock::now();
     factory.Destroy();
-    waiter.join();
-    CHECK(!result);
     CHECK(std::chrono::steady_clock::now() - start < 10s);
+    CHECK(!slow.IsReady());
+    CHECK(!split_test::Ready(slow, 50ms));
 }

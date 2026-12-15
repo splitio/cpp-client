@@ -199,6 +199,28 @@ archive)
         archive_contents="$(tar -tzf "$archive")"
         grep -q "/lib64/cmake/$package/$package-config.cmake$" <<<"$archive_contents"
     done
+    cmake -S "$root" -B "$work/build-absolute-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_DATAROOTDIR="$work/absolute-share"
+    if "$root/tools/package-release.sh" commons "$work/build-absolute-dataroot" "$work/absolute-dataroot-archives" \
+        >"$work/absolute-dataroot.log" 2>&1; then
+        echo "ERROR: package-release accepted an absolute CMAKE_INSTALL_DATAROOTDIR" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_DATAROOTDIR must be relative' "$work/absolute-dataroot.log"
+    cmake -S "$root" -B "$work/build-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_DATAROOTDIR=share/runtime
+    cmake --build "$work/build-dataroot" --target split_commons --parallel
+    "$root/tools/package-release.sh" commons "$work/build-dataroot" "$work/dataroot-archives"
+    dataroot_contents="$(tar -tzf "$work"/dataroot-archives/split-commons-*.tar.gz)"
+    grep -q '/share/runtime/doc/split-sdk/LICENSE$' <<<"$dataroot_contents"
+    cmake -S "$root" -B "$work/build-escaping-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_DATAROOTDIR=../share
+    if "$root/tools/package-release.sh" commons "$work/build-escaping-dataroot" "$work/escaping-dataroot-archives" \
+        >"$work/escaping-dataroot.log" 2>&1; then
+        echo "ERROR: package-release accepted a CMAKE_INSTALL_DATAROOTDIR that escapes the prefix" >&2
+        exit 1
+    fi
+    grep -q 'CMAKE_INSTALL_DATAROOTDIR must stay inside' "$work/escaping-dataroot.log"
     mkdir -p "$work/prefixes"
     for archive in "$work"/archives/*.tar.gz; do tar -C "$work/prefixes" -xzf "$archive"; done
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)

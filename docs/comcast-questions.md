@@ -22,7 +22,7 @@ not needed.
 
 ## 2. Do you build with C++ exceptions enabled?
 
-**Why we ask:** the constructors throw `split::SdkError` for a bad key or configuration, and `BlockUntilReady` throws on
+**Why we ask:** the constructors throw `split::SdkError` for a bad key or configuration, and the server-side `BlockUntilReady` throws on
 timeout. `Create` and `TryCreate` never throw, so they matter only if exceptions are off or if you do not want a throw
 at start-up.
 

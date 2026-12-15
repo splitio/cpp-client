@@ -58,6 +58,25 @@ SPLIT_TEST(input_repr_of_lists_and_maps_matches_python) {
              std::string("{'a': 1, 'b': ['x']}"));
 }
 
+// The form an evaluation reads. A float that is not finite stays a number (only at the top level of the
+// attributes), so a rule can tell it from a missing attribute; everywhere else it is as ToJson gives it.
+SPLIT_TEST(input_evaluation_json_keeps_a_non_finite_attribute_as_a_number) {
+    const double inf = std::numeric_limits<double>::infinity();
+    const Input attributes = Input::Map({"nan", "inf", "ok", "none", "list"},
+                                        {Input::Floating(std::nan("")), Input::Floating(-inf), Input::Floating(1.5),
+                                         Input::Null(), Input::List({Input::Floating(std::nan(""))})});
+    const Json json = attributes.ToEvaluationJson();
+    CHECK(json["nan"].is_number_float() && std::isnan(json["nan"].get<double>()));
+    CHECK(json["inf"].is_number_float() && json["inf"].get<double>() == -inf);
+    CHECK_EQ(json["ok"].get<double>(), 1.5);
+    CHECK(json["none"].is_null());
+    CHECK(json["list"].at(0).is_null());
+    // ToJson is unchanged
+    CHECK(attributes.ToJson()["nan"].is_null());
+    // Anything that is not a map is as ToJson gives it
+    CHECK(Input::Floating(std::nan("")).ToEvaluationJson().is_null());
+}
+
 SPLIT_TEST(input_json_conversion_keeps_arrays_objects_and_values) {
     const Json source = Json::parse(R"({"a":[1,2.5,"x",null,true],"b":{"c":{"d":[]}},"e":"é"})");
     const Input input = Input::FromJson(source);

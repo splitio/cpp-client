@@ -94,9 +94,11 @@ add_library(split_sdk
     src/runtime/flavor.cpp
     src/runtime/http.cpp
     src/runtime/key_registry.cpp
+    src/runtime/localhost.cpp
     src/runtime/net.cpp
     src/runtime/push.cpp
     src/runtime/recorder.cpp
+    src/runtime/runtime.cpp
     src/runtime/segment_feed.cpp
     src/runtime/senders.cpp
     src/runtime/status.cpp
@@ -149,7 +151,12 @@ add_executable(split_tests
     tests/core_semver_test.cpp
     tests/core_validation_test.cpp
     tests/mock_server.cpp
+    tests/runtime_delivery_test.cpp
     tests/runtime_http_test.cpp
+    tests/runtime_callback_test.cpp
+    tests/runtime_keys_test.cpp
+    tests/runtime_push_test.cpp
+    tests/runtime_rates_test.cpp
     tests/runtime_flavor_test.cpp
     tests/runtime_recorder_test.cpp
     tests/runtime_storage_test.cpp

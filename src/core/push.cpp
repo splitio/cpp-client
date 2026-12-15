@@ -157,8 +157,10 @@ namespace {
 // A push payload is standard base64, with or without the trailing padding (the Dart SDK accepts both).
 std::string DecodePushBase64(std::string_view text) {
     std::string padded(Trim(text));
-    if (padded.size() % 4 == 2) padded += "==";
-    else if (padded.size() % 4 == 3) padded += "=";
+    if (padded.size() % 4 == 2)
+        padded += "==";
+    else if (padded.size() % 4 == 3)
+        padded += "=";
     return Base64Decode(padded, false);
 }
 

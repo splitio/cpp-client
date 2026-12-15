@@ -1,0 +1,9 @@
+# Localhost definitions: flag name, treatment, and optionally the keys it applies to and a config.
+- new_checkout:
+    treatment: "on"
+    keys: "user-1"
+    config: "{\"button\": \"green\"}"
+- new_checkout:
+    treatment: "off"
+- dark_mode:
+    treatment: "on"

@@ -104,7 +104,7 @@ NameSet Localhost::LoadJson() {
     const std::string text = ReadFlags();
     core::JsonDefinitions defs;
     try {
-        defs = core::ParseJsonDefinitions(text, NowMs() / 1000);
+        defs = core::ParseJsonDefinitions(text, default_seed_);
     } catch (const core::ParseError& e) {
         throw LocalhostError(std::string("Error reading feature flags from json: ") + e.what());
     }
@@ -277,6 +277,8 @@ void Localhost::Run() {
 
 void Localhost::stop() {
     stop_.RequestStop();
+    // Callers blocked waiting for readiness must not sleep to their timeout.
+    health_->Close();
     // From the ready callback, `stop` runs on the worker thread, which cannot join itself. The thread ends
     // by itself once the callback returns, because the stop was requested; the next `stop` from another
     // thread, or the destructor, joins it. The object must not be destroyed from its own callback.

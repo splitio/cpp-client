@@ -1,8 +1,10 @@
 #include "runtime/delivery.hpp"
 #include "runtime/flavor.hpp"
+#include "runtime/thread_start.hpp"
 
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <functional>
 #include <map>
 #include <set>
@@ -48,13 +50,22 @@ void RunConcurrently(const std::vector<std::function<void()>>& jobs) {
     std::vector<std::size_t> inline_jobs;
     for (std::size_t i = 0; i < jobs.size(); ++i) {
         try {
-            threads.emplace_back(jobs[i]);
+            threads.push_back(StartThread(jobs[i]));
         } catch (const std::system_error&) {
             inline_jobs.push_back(i);
         }
     }
-    for (const std::size_t i : inline_jobs) jobs[i]();
+    // The started threads are joined whatever an inline job does: a joinable std::thread must not be destroyed.
+    std::exception_ptr failure;
+    for (const std::size_t i : inline_jobs) {
+        try {
+            jobs[i]();
+        } catch (...) {
+            if (!failure) failure = std::current_exception();
+        }
+    }
     for (auto& t : threads) t.join();
+    if (failure) std::rethrow_exception(failure);
 }
 
 }  // namespace
@@ -114,18 +125,23 @@ Unsent DataSync::unsent() const {
     return unsent_;
 }
 
-std::optional<std::size_t> DataSync::SyncImpressions() {
+std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(impressions_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1));
-    if (batch.empty()) return 0;
+    const bool retrying = periodic && impressions_retry_pending_.load();
+    auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1), retrying);
+    if (batch.empty()) {
+        impressions_retry_pending_.store(false);
+        return 0;
+    }
     const std::size_t n = batch.size();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         unsent_.impressions += n;
     }
     std::optional<std::size_t> result = n;
+    bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.impressions(batch);
     } catch (const ApiError& e) {
@@ -136,28 +152,41 @@ std::optional<std::size_t> DataSync::SyncImpressions() {
         } else {
             NoteFailure(e);
             config_.logger.Error(std::string("Exception raised while reporting impressions: ") + e.what());
-            const std::size_t dropped = recorder_->RequeueImpressions(std::move(batch));
-            recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(dropped));
-            result = std::nullopt;
+            if (retrying) {
+                // The one scheduled retry failed too.
+                config_.logger.Warning(std::to_string(n) + " impressions were dropped: the retry of their post failed");
+                recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(n));
+            } else {
+                const std::size_t dropped = recorder_->RequeueImpressions(std::move(batch));
+                recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(dropped));
+                result = std::nullopt;
+                kept = true;
+            }
         }
     }
+    impressions_retry_pending_.store(kept);
     std::lock_guard<std::mutex> lock(mutex_);
     unsent_.impressions -= std::min(unsent_.impressions, n);
     return result;
 }
 
-std::optional<std::size_t> DataSync::SyncEvents() {
+std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(events_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1));
-    if (batch.empty()) return 0;
+    const bool retrying = periodic && events_retry_pending_.load();
+    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1), retrying);
+    if (batch.empty()) {
+        events_retry_pending_.store(false);
+        return 0;
+    }
     const std::size_t n = batch.size();
     {
         std::lock_guard<std::mutex> lock(mutex_);
         unsent_.events += n;
     }
     std::optional<std::size_t> result = n;
+    bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.Events(batch);
     } catch (const ApiError& e) {
@@ -168,11 +197,19 @@ std::optional<std::size_t> DataSync::SyncEvents() {
         } else {
             NoteFailure(e);
             config_.logger.Error(std::string("Exception raised while reporting events: ") + e.what());
-            const std::size_t dropped = recorder_->RequeueEvents(std::move(batch));
-            recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(dropped));
-            result = std::nullopt;
+            if (retrying) {
+                // The one scheduled retry failed too.
+                config_.logger.Warning(std::to_string(n) + " events were dropped: the retry of their post failed");
+                recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(n));
+            } else {
+                const std::size_t dropped = recorder_->RequeueEvents(std::move(batch));
+                recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(dropped));
+                result = std::nullopt;
+                kept = true;
+            }
         }
     }
+    events_retry_pending_.store(kept);
     std::lock_guard<std::mutex> lock(mutex_);
     unsent_.events -= std::min(unsent_.events, n);
     return result;
@@ -260,7 +297,7 @@ void DataSync::StartConfig() {
     recorder_->signals().Notify(FlushSignals::kConfig);
 }
 
-bool DataSync::PostConfigWithRetry(Clock::time_point deadline) {
+bool DataSync::PostConfigWithRetry(Clock::time_point deadline, const StopSignal* stop) {
     Millis delay{500};
     std::string last_error;
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -277,7 +314,15 @@ bool DataSync::PostConfigWithRetry(Clock::time_point deadline) {
             }
             last_error = e.what();
         }
-        if (attempt < 2 && !SleepBefore(deadline, delay)) break;
+        if (attempt == 2) break;
+        if (stop != nullptr) {
+            // Stopping: no more tries, and no waiting for the next one.
+            if (stop->StopRequested()) break;
+            const auto left = std::chrono::duration_cast<Millis>(deadline - Clock::now());
+            if (left.count() <= 0 || stop->WaitFor(std::min(delay, left))) break;
+        } else if (!SleepBefore(deadline, delay)) {
+            break;
+        }
         delay *= 2;
     }
     // The post is attempted once (up to 3 tries); a later flush does not add attempts.
@@ -302,8 +347,8 @@ bool DataSync::Drain(F&& sync) {
 }
 
 void DataSync::RunPeriodic(const StopSignal& stop) {
-    auto impressions = [](DataSync* d) { d->SyncImpressions(); };
-    auto events = [](DataSync* d) { d->SyncEvents(); };
+    auto impressions = [](DataSync* d) { d->SyncImpressions(true); };
+    auto events = [](DataSync* d) { d->SyncEvents(true); };
     auto counts = [](DataSync* d) { d->SyncCounts(); };
     auto keys = [](DataSync* d) { d->SyncUniqueKeys(); };
     auto clear = [](DataSync* d) { d->recorder_->ClearUniqueKeysFilter(); };
@@ -312,16 +357,20 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         Millis period;
         unsigned early;  // FlushSignals bits that run it now
         void (*run)(DataSync*);
+        // True while a failed bulk waits for its retry: only the schedule runs the task then, not a signal.
+        bool (*retry_pending)(const DataSync*);
         Clock::time_point next;
     };
+    auto impressions_pending = [](const DataSync* d) { return d->impressions_retry_pending_.load(); };
+    auto events_pending = [](const DataSync* d) { return d->events_retry_pending_.load(); };
     const auto start = Clock::now();
     std::array<Periodic, 6> tasks = {{
-        {config_.impressions_refresh_rate, FlushSignals::kImpressions, impressions, {}},
-        {config_.events_push_rate, FlushSignals::kEvents, events, {}},
-        {config_.impressions_count_refresh_rate, 0, counts, {}},
-        {config_.unique_keys_refresh_rate, FlushSignals::kUniqueKeys, keys, {}},
-        {config_.unique_keys_clear_rate, 0, clear, {}},
-        {config_.metrics_refresh_rate, 0, stats, {}},
+        {config_.impressions_refresh_rate, FlushSignals::kImpressions, impressions, impressions_pending, {}},
+        {config_.events_push_rate, FlushSignals::kEvents, events, events_pending, {}},
+        {config_.impressions_count_refresh_rate, 0, counts, nullptr, {}},
+        {config_.unique_keys_refresh_rate, FlushSignals::kUniqueKeys, keys, nullptr, {}},
+        {config_.unique_keys_clear_rate, 0, clear, nullptr, {}},
+        {config_.metrics_refresh_rate, 0, stats, nullptr, {}},
     }};
     for (auto& t : tasks) t.next = start + t.period;  // Periods are positive: see RuntimeConfig::NormalizeRates.
     if (config_.events_first_push_window > Millis(0)) {
@@ -332,10 +381,13 @@ void DataSync::RunPeriodic(const StopSignal& stop) {
         for (const auto& t : tasks) due = std::min(due, t.next);
         const unsigned signals = recorder_->signals().WaitUntil(due);
         if ((signals & FlushSignals::kStop) != 0 || stop.StopRequested()) return;
-        if ((signals & FlushSignals::kConfig) != 0) PostConfigWithRetry(Clock::now() + Millis(10'000));
+        if ((signals & FlushSignals::kConfig) != 0) PostConfigWithRetry(Clock::now() + Millis(10'000), &stop);
         const auto now = Clock::now();
         for (auto& t : tasks) {
-            if (now >= t.next || (signals & t.early) != 0) {
+            // What is still queued is left to the flush on stop.
+            if (stop.StopRequested()) return;
+            const bool signalled = (signals & t.early) != 0 && !(t.retry_pending && t.retry_pending(this));
+            if (now >= t.next || signalled) {
                 t.run(this);
                 // A slow run delays the next one.
                 t.next = Clock::now() + t.period;
@@ -405,13 +457,14 @@ bool DataSync::FlushAll(Clock::time_point deadline) {
     }
     // Each kind is sent on its own thread, so a slow endpoint does not hold up the others.
     std::array<bool, 5> results{true, true, true, true, true};
-    std::vector<std::thread> workers;
-    workers.emplace_back([&] { results[0] = retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
-    workers.emplace_back([&] { results[1] = retry([&] { return Drain([&] { return SyncEvents(); }); }); });
-    workers.emplace_back([&] { results[2] = retry([&] { return SyncCounts(); }); });
-    workers.emplace_back([&] { results[3] = retry([&] { return SyncUniqueKeys(); }); });
-    if (due) workers.emplace_back([&] { results[4] = PostConfigWithRetry(deadline); });
-    for (auto& w : workers) w.join();
+    // A job whose thread cannot start runs on this thread (see RunConcurrently).
+    std::vector<std::function<void()>> jobs;
+    jobs.push_back([&] { results[0] = retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
+    jobs.push_back([&] { results[1] = retry([&] { return Drain([&] { return SyncEvents(); }); }); });
+    jobs.push_back([&] { results[2] = retry([&] { return SyncCounts(); }); });
+    jobs.push_back([&] { results[3] = retry([&] { return SyncUniqueKeys(); }); });
+    if (due) jobs.push_back([&] { results[4] = PostConfigWithRetry(deadline); });
+    RunConcurrently(jobs);
     // A failed init config was already logged; only the deadline makes it count as unsent.
     const bool ok = results[0] && results[1] && results[2] && results[3] && (!due || Clock::now() < deadline);
     recorder_->telemetry().RecordSessionLength(std::chrono::duration_cast<Millis>(Clock::now() - started_at_).count());

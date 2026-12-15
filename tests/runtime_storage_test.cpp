@@ -260,3 +260,20 @@ SPLIT_TEST(api_parses_bodies_with_serde_rules) {
     const auto seg = ParseSegmentChanges(R"({"name":"s","added":["a"],"since":-1,"till":4})");
     CHECK(seg.added.size() == 1 && seg.removed.empty() && seg.till == 4);
 }
+
+// A large segment excluded from a rule-based segment is not a standard segment: it is not fetched.
+SPLIT_TEST(storage_large_excluded_segment_is_not_a_referenced_standard_segment) {
+    InMemoryStorage st;
+    const auto segment = split::core::RuleBasedSegment::FromJson(
+        Json{{"name", "r"},
+             {"status", "ACTIVE"},
+             {"changeNumber", 5},
+             {"trafficTypeName", "user"},
+             {"excluded",
+              {{"keys", Json::array()},
+               {"segments",
+                Json::array({Json{{"name", "big"}, {"type", "large"}}, Json{{"name", "std"}, {"type", "standard"}}})}}},
+             {"conditions", Json::array()}});
+    st.UpdateRuleBasedSegments({segment}, 5, false);
+    CHECK(st.snapshot()->ReferencedSegmentNames() == NameSet{"std"});
+}

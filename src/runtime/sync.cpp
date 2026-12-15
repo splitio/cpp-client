@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
+#include <optional>
 #include <random>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "core/error.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -67,11 +70,24 @@ FetchOptions SyncContext::FlagOptions(std::optional<std::int64_t> till, FetchTri
     return FetchOptions{trigger == FetchTrigger::kStreaming, till, storage_->flag_sets_filter().QueryValue()};
 }
 
+namespace {
+
+// ` ("name")` when the raw definition has a name, for the parse warnings.
+std::string NameSuffix(const core::Json& raw) {
+    if (raw.is_object() && raw.contains("name") && raw["name"].is_string()) {
+        return " (\"" + raw["name"].get<std::string>() + "\")";
+    }
+    return "";
+}
+
+}  // namespace
+
 std::optional<core::Flag> SyncContext::ParseFlag(const core::Json& raw) const {
     try {
         return core::Flag::FromJson(raw, parse_options_);
     } catch (const std::exception& e) {
-        logger_.Error(std::string("Ignoring feature flag that could not be parsed: ") + e.what());
+        logger_.Error(std::string("Ignoring feature flag that could not be parsed") + NameSuffix(raw) + ": " +
+                      e.what());
         return std::nullopt;
     }
 }
@@ -80,19 +96,36 @@ std::optional<core::RuleBasedSegment> SyncContext::ParseRbs(const core::Json& ra
     try {
         return core::RuleBasedSegment::FromJson(raw, parse_options_);
     } catch (const std::exception& e) {
-        logger_.Error(std::string("Ignoring rule-based segment that could not be parsed: ") + e.what());
+        logger_.Error(std::string("Ignoring rule-based segment that could not be parsed") + NameSuffix(raw) + ": " +
+                      e.what());
         return std::nullopt;
     }
 }
 
 namespace {
 
-// The definitions of a page that parse; the others are skipped (the parser logs why).
+// The definitions of a page that parse. One that does not parse is replaced by an archived entry of the same
+// name, so the page's change number does not leave an older definition of it in service (the parser logs why);
+// without a name there is nothing to replace and it is skipped.
 template <typename T, typename Raw, typename Parse>
 std::vector<T> ParseAll(const std::vector<Raw>& raws, Parse&& parse) {
     std::vector<T> out;
     for (const auto& raw : raws) {
-        if (auto parsed = parse(raw)) out.push_back(std::move(*parsed));
+        if (auto parsed = parse(raw)) {
+            out.push_back(std::move(*parsed));
+            continue;
+        }
+        const auto name = raw.is_object() && raw.contains("name") && raw["name"].is_string()
+                              ? std::optional<std::string>(raw["name"].template get<std::string>())
+                              : std::nullopt;
+        if (!name) continue;
+        T archived;
+        archived.name = *name;
+        archived.status = core::Status::kArchived;
+        if (raw.contains("changeNumber") && raw["changeNumber"].is_number_integer()) {
+            archived.change_number = raw["changeNumber"].template get<std::int64_t>();
+        }
+        out.push_back(std::move(archived));
     }
     return out;
 }
@@ -171,9 +204,13 @@ void SyncContext::ReleaseFlagLock(std::unique_lock<std::mutex>& lock) {
         }
         NameSet killed;
         for (const auto& [name, kill] : kills) {
-            if (storage_->KillLocally(name, kill.default_treatment, kill.change_number)) killed.insert(name);
+            if (storage_->KillLocally(name, kill.default_treatment, kill.change_number)) {
+                killed.insert(name);
+                if (cache_) cache_->RecordKill(name, kill.default_treatment, kill.change_number);
+            }
         }
         lock.unlock();
+        if (cache_ && !killed.empty()) cache_->SaveIfDue(false, NowMs());
         if (!killed.empty()) Emit(InternalEvent::kFlagsUpdated, killed);
         {
             std::lock_guard<std::mutex> pending(pending_kills_mutex_);
@@ -294,30 +331,55 @@ private:
 
 void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& stop) {
     // Callers pass positive periods (RuntimeConfig::NormalizeRates); the floor only guards a direct caller.
-    flags_every = std::max(flags_every, Millis(1));
-    segments_every = std::max(segments_every, Millis(1));
+    flags_every = ClampDuration(std::max(flags_every, Millis(1)));
+    segments_every = ClampDuration(std::max(segments_every, Millis(1)));
     // Stops with `stop`, or when this function ends (normally or by an exception).
     const auto done = stop.Child();
-    ScopedThread segments(done, std::thread([this, done, segments_every] {
-                              while (!done->WaitFor(segments_every) && !stop_->StopRequested()) {
-                                  // Nothing may leave the thread: the next period tries again.
-                                  try {
-                                      segment_feed_->Synchronize(std::nullopt);
-                                  } catch (const std::exception&) {
-                                      logger_.Error("Unexpected exception while polling segments");
-                                  } catch (...) {
-                                      logger_.Error("Unexpected exception while polling segments");
-                                  }
-                              }
-                          }));
-    while (!stop.WaitFor(flags_every) && !stop_->StopRequested()) {
+    // Nothing may leave the segment polling: the next period tries again.
+    auto poll_segments = [this] {
+        try {
+            segment_feed_->Synchronize(std::nullopt);
+        } catch (const std::exception&) {
+            logger_.Error("Unexpected exception while polling segments");
+        } catch (...) {
+            logger_.Error("Unexpected exception while polling segments");
+        }
+    };
+    auto poll_flags = [this] {
         if (!synced_.load()) {
             SyncAll(false);
-            continue;
+            return;
         }
         try {
             SynchronizeSplits(std::nullopt, std::nullopt, true);
         } catch (const SyncError&) {
+        }
+    };
+    std::optional<ScopedThread> segments;
+    try {
+        segments.emplace(done, StartThread([done, segments_every, poll_segments, this] {
+                             while (!done->WaitFor(segments_every) && !stop_->StopRequested()) poll_segments();
+                         }));
+    } catch (const std::system_error&) {
+        logger_.Warning("Could not start the segments polling thread; polling segments on the flags thread.");
+    }
+    if (segments) {
+        while (!stop.WaitFor(flags_every) && !stop_->StopRequested()) poll_flags();
+        return;
+    }
+    // No thread for the segments: one loop runs both, each on its own period.
+    const auto tick = std::min(flags_every, segments_every);
+    auto next_flags = std::chrono::steady_clock::now() + flags_every;
+    auto next_segments = std::chrono::steady_clock::now() + segments_every;
+    while (!stop.WaitFor(tick) && !stop_->StopRequested()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= next_flags) {
+            poll_flags();
+            next_flags = std::chrono::steady_clock::now() + flags_every;
+        }
+        if (now >= next_segments) {
+            poll_segments();
+            next_segments = std::chrono::steady_clock::now() + segments_every;
         }
     }
 }

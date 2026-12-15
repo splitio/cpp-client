@@ -67,8 +67,8 @@ With a device cache and the cache-ready event, a typical start looks like this:
 ```cpp
 #include <split/client_side.hpp>
 
-split::Config config;
-config.device_cache = split::Config::DeviceCacheConfig{};     // persist state across restarts
+split::client_side::Config config;
+config.device_cache = split::client_side::Config::DeviceCacheConfig{};     // persist state across restarts
 config.device_cache->directory = "/var/lib/myapp/split";
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
@@ -100,7 +100,7 @@ Each difference is on purpose. `docs/client-side-docs-conformance.md` has the fu
 
 - **429 and 408 are retried** like a 5xx, as the Dart SDK does. The Thin clients spec lists 429 as not retried, but it is written for the remote-evaluator thin client; a local-evaluation SDK that gives up on "too many requests" leaves the device without data.
 - **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 s and no separate first-push window. JavaScript and mobile use 30,000 impressions, 500 (JS) or 10,000 (mobile) events and 60 s (JS, Dart) or 1800 s (mobile) pushes. The smaller bounds fit device memory; the short period sends data from short-lived sessions soon.
-- **Failed batches are kept until delivered**, not dropped after one retry as in Dart, and this includes 401 and 403 (the key may be accepted later). A full queue still drops data, and other 4xx responses drop the batch.
+- **A failed impressions or events batch is retried once, then dropped**, as in Dart and JavaScript. It is put back and sent again on the next scheduled run; if that fails too it is dropped with a warning. A permanent 4xx (other than 401, 403, 408 and 429) drops it at once; 401 and 403 follow the retry-once-then-drop path. A device that is offline for about two push or refresh periods loses the failed batch (the device default for events is a 10 s push, so about 20 s). `Destroy()` and `Flush()` still try the queued data and leave failures queued. A full queue also drops data.
 - **The NoOp client never fires `kSdkReadyTimedOut`** (Dart does after the timeout). A client for an invalid key or past the 100-key limit has nothing to wait for; its `BlockUntilReady()` throws `SdkError(kStart)` at once.
 - **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
 - **Keys are not trimmed.** Dart trims `"  a "` to `"a"`; the Harness documentation says nothing, so this SDK keeps keys exactly as given, and a whitespace-only key is rejected as empty. Trimming would silently change which user a key buckets as.
@@ -137,7 +137,7 @@ Consumer delivery is not exactly once. A failed write is retried once only when 
 Storage I/O limits in consumer mode:
 
 - `RedisConfig::socket_timeout` bounds each socket wait (the TLS handshake and each command), not a whole call. One call may connect, retry and follow Cluster `MOVED` or `ASK` redirections, so it can take several timeouts.
-- `Config::flush_timeout` limits the flush phase, not total shutdown time; it cannot cancel a backend call already in progress. Redis socket waits have their own timeouts. A `StorageWrapper` must bound its own I/O, because the SDK cannot interrupt it.
+- `Config::flush_timeout` applies to each of the two flush phases of `Destroy()` (the delivery thread ending, then the final flush), so `Destroy()` may take up to about twice `flush_timeout` plus the time to join threads; it is not a total shutdown limit; it cannot cancel a backend call already in progress. Redis socket waits have their own timeouts. A `StorageWrapper` must bound its own I/O, because the SDK cannot interrupt it.
 
 ### Configuration safeguards
 
@@ -154,6 +154,7 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 Optional, and off by default. Get it with `-DSPLIT_OPENFEATURE=ON` (CMake, needs an installed Abseil to be installable), the Conan option `-o 'split-commons/*:openfeature=True'`, the vcpkg feature `split-commons[openfeature]`, or the release archive made with `--with-openfeature` (see [`packaging/`](packaging)). The OpenFeature C++ SDK itself has no package; the provider bundles its pinned release. `split::SplitProvider` (`split/openfeature.hpp`) plugs the SDK into the [OpenFeature C++ SDK](https://github.com/open-feature/cpp-sdk) 0.1.4. The header documents how treatments map to OpenFeature values, reasons and error codes.
 
 ```cpp
+#include <split/server_side.hpp>
 #include <split/openfeature.hpp>
 #include <openfeature/openfeature_api.h>
 

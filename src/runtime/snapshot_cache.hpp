@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "core/json.hpp"
@@ -32,6 +33,9 @@ public:
 
     // Mirrors one applied `splitChanges` page. `clear` replaces everything recorded so far.
     virtual void RecordFlags(const SplitChanges& changes, bool clear) = 0;
+    // Mirrors a feature flag kill applied to the stored flag (SPLIT_KILL).
+    virtual void RecordKill(const std::string& name, const std::string& default_treatment,
+                            std::int64_t change_number) = 0;
     virtual void RecordMemberships(const MembershipState& memberships) = 0;
 
     // Writes what changed when it is time to; `force` writes now. Failures are logged and never thrown.

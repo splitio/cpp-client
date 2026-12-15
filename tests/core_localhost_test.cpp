@@ -91,6 +91,35 @@ SPLIT_TEST(localhost_yaml_stray_closer_in_flow_sequence_is_rejected) {
     CHECK(ThrowsParseError([] { split::core::ParseYamlDefinitions("[a, b }]\n"); }));
 }
 
+// A plain scalar made of digits, `+` and `-` is a number only when the whole text is one: `1-2` is text, and it
+// used to be read as 1 because std::stoll stops at the first character it cannot use.
+SPLIT_TEST(localhost_yaml_scalar_that_is_not_wholly_a_number_stays_text) {
+    const auto flags = split::core::ParseYamlDefinitions(
+        "- f:\n    treatment: on\n    config: {range: 1-2, plus: 1+2, dash: -, whole: 12, signed: -5}\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    if (flags.size() != 1) return;
+    const auto text = flags[0]["configurations"]["on"].get<std::string>();
+    const auto config = split::core::Json::parse(text);
+    CHECK(config["range"] == "1-2");
+    CHECK(config["plus"] == "1+2");
+    CHECK(config["dash"] == "-");
+    CHECK(config["whole"] == 12);
+    CHECK(config["signed"] == -5);
+}
+
+// The shared localhost conformance case (yaml-file) states that an integer whitelist key never matches, so `keys:`
+// keeps only the text entries. This pins that decision: a number in the list is dropped, not turned into text.
+SPLIT_TEST(localhost_yaml_numeric_whitelist_keys_are_dropped) {
+    const auto flags =
+        split::core::ParseYamlDefinitions("- f:\n    treatment: on\n    keys: [123, abc, 456]\n    config: x\n");
+    CHECK_EQ(flags.size(), static_cast<std::size_t>(1));
+    if (flags.size() != 1) return;
+    const std::string dumped = flags[0].dump();
+    CHECK(dumped.find("\"abc\"") != std::string::npos);
+    CHECK(dumped.find("\"123\"") == std::string::npos);
+    CHECK(dumped.find("\"456\"") == std::string::npos);
+}
+
 SPLIT_TEST(localhost_yaml_flow_mapping_unquotes_keys) {
     const auto flags = split::core::ParseYamlDefinitions(
         "- f:\n    treatment: on\n    config: {\"color\": \"blue\", 'mode': \"on\", plain: 1}\n");

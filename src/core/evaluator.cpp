@@ -217,8 +217,8 @@ bool LocalEvaluator::AnyConditionMatches(const Ctx& ctx, const std::vector<Condi
     return false;
 }
 
-// Python RuleBasedSegmentMatcher._match_dep_rb_segments, including its early false when the
-// key is excluded from a nested rule-based segment.
+// True when the key is in one of the excluded segments. A nested rule-based segment counts when the
+// key is a member of it (as in the JavaScript and Dart SDKs).
 bool LocalEvaluator::ExcludedBySegments(const Ctx& ctx, const std::vector<ExcludedSegment>& excluded,
                                         std::uint32_t depth) const {
     if (depth > kMaxDepth) throw Fault{};
@@ -227,13 +227,13 @@ bool LocalEvaluator::ExcludedBySegments(const Ctx& ctx, const std::vector<Exclud
             if (ctx.data.SegmentContains(segment.name, ctx.key)) return true;
             continue;
         }
-        const RuleBasedSegment* nested = ctx.data.rule_based_segment(segment.name);
-        if (nested == nullptr) throw Fault{};
-        if (nested->excluded_keys.count(std::string(ctx.key)) > 0) return false;
-        if (ExcludedBySegments(ctx, nested->excluded_segments, depth + 1) ||
-            AnyConditionMatches(ctx, nested->conditions, depth + 1)) {
-            return true;
+        if (segment.kind == ExcludedSegmentType::kLarge) {
+            if (ctx.data.HasLargeSegments() && ctx.data.LargeSegmentContains(segment.name, ctx.key)) return true;
+            continue;
         }
+        // Being in the nested segment's excluded keys only means "not in the nested segment": keep
+        // scanning, a later excluded segment can still exclude the key.
+        if (in_rule_based_segment(ctx, segment.name, depth + 1)) return true;
     }
     return false;
 }

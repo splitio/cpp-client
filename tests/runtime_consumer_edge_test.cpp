@@ -279,6 +279,15 @@ SPLIT_TEST(consumer_local_cache_serves_repeat_reads_expires_and_is_bounded) {
     CHECK((plain.FlagNames() == std::vector<std::string>{"f1"}));
 }
 
+// A TTL that is compared with a clock reading (steady_clock counts nanoseconds) must not wrap: Millis::max() means
+// "never expire", not "already expired".
+SPLIT_TEST(consumer_local_cache_ttl_of_the_maximum_never_expires_immediately) {
+    auto store = std::make_shared<TestStore>();
+    ConsumerStorage forever(std::make_shared<PluggableBackend>(store, std::nullopt), Millis::max(), {});
+    forever.CacheTrafficType("user", true);
+    CHECK(forever.CachedTrafficType("user").value_or(false));
+}
+
 SPLIT_TEST(consumer_payloads_match_what_the_synchronizer_reads) {
     Metadata m{SdkMetadata{"cpp-1.0", "host-a", "10.0.0.1"}};
     CHECK_EQ(m.Wrapper(), R"({"s": "cpp-1.0", "n": "host-a", "i": "10.0.0.1"})");

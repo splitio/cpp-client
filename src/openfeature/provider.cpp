@@ -190,10 +190,16 @@ bool Put(Attributes& out, const std::string& key, const std::any& value) {
                 out[key] = *b;
             } else if (auto s = v->AsString()) {
                 out[key] = *s;
-            } else if (auto i = v->AsInt()) {
-                out[key] = *i;
             } else if (auto d = v->AsDouble()) {
-                out[key] = *d;
+                // The vendored Value has no IsInt/IsDouble: AsInt() rounds a double and AsDouble()
+                // widens an int. A fractional (or out of int64 range) number can only be a double and
+                // is kept as is; a whole number in range is an integer attribute.
+                constexpr double kTwo63 = 9223372036854775808.0;
+                if (std::isfinite(*d) && *d == std::floor(*d) && *d >= -kTwo63 && *d < kTwo63) {
+                    out[key] = *v->AsInt();
+                } else {
+                    out[key] = *d;
+                }
             } else if (auto t = v->AsDateTime()) {
                 out[key] = static_cast<std::int64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(t->time_since_epoch()).count());

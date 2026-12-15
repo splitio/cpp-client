@@ -71,6 +71,23 @@ SPLIT_TEST(recorder_optimized_mode_dedupes_counts_and_tracks_disabled_flags) {
     CHECK(keys.count("g") == 1 && keys["g"].size() == 1);
 }
 
+// Declining consent discards the unique keys waiting to be sent. The "already seen" memory of those pairs goes with
+// them: a pair recorded after a later grant is new data again and is reported (the JS and Dart SDKs, whose trackers
+// hold no memory beyond what is waiting, report it too). The impressions observer keeps its memory, as in both SDKs.
+SPLIT_TEST(recorder_declined_consent_forgets_the_unique_keys_it_discarded) {
+    RuntimeConfig config = ServerRuntimeConfig("key");
+    auto t = std::make_shared<TelemetryStorage>();
+    Recorder recorder(config, t);
+    const auto op = Operation::Eval(Method::kTreatment);
+    recorder.RecordTreatment(op, 1, {Decorated("g", "k", true)});  // a disabled flag reports unique keys
+    recorder.set_consent(Consent::kDeclined);                      // the pair waiting to be sent is discarded
+    CHECK(recorder.PopUniqueKeys().empty());
+    recorder.set_consent(Consent::kGranted);
+    recorder.RecordTreatment(op, 1, {Decorated("g", "k", true)});  // the same pair, after the grant
+    auto keys = recorder.PopUniqueKeys();
+    CHECK(keys.count("g") == 1 && keys["g"].count("k") == 1);
+}
+
 SPLIT_TEST(recorder_full_queues_drop_count_and_signal) {
     RuntimeConfig config = ServerRuntimeConfig("key");
     config.impressions_mode = ImpressionsMode::kDebug;

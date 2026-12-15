@@ -208,6 +208,36 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     CHECK(!tried.ok() && tried.error);
 }
 
+// factory.hpp promises "control (or the configured fallback treatment)". A factory that failed to start
+// answers with the fallback treatments of its configuration, not with control.
+SPLIT_TEST(a_failed_factory_answers_with_the_configured_fallback_treatments) {
+    split::client_side::Config config;
+    config.fallback_treatments.global = split::FallbackTreatment{"off", std::nullopt};
+    config.fallback_treatments.by_flag["vip"] = split::FallbackTreatment{"on", std::string("{\"a\":1}")};
+
+    auto factory = split::client_side::SplitFactory::Create("", "device-1", config);
+    CHECK(factory.IsDestroyed());
+    auto client = factory.client();
+    CHECK_EQ(client.GetTreatment("vip"), "on");
+    CHECK_EQ(client.GetTreatment("other"), "off");
+    const auto with_config = client.GetTreatmentWithConfig("vip");
+    CHECK(with_config.treatment == "on" && with_config.config == std::optional<std::string>("{\"a\":1}"));
+    CHECK((client.GetTreatments({"vip", "other"}) == split::Treatments{{"vip", "on"}, {"other", "off"}}));
+    CHECK(split::detail::DetailsAccess::Get(client, "vip").error ==
+          std::optional<split::EvaluationError>(split::EvaluationError::kNotReady));
+    // A client for another key of the failed factory answers the same way.
+    CHECK_EQ(factory.client("other-key").GetTreatment("other"), "off");
+    factory.Destroy();
+
+    split::server_side::Config server_config;
+    server_config.fallback_treatments.global = split::FallbackTreatment{"off", std::nullopt};
+    auto server_factory = split::server_side::SplitFactory::Create("", server_config);
+    CHECK(server_factory.IsDestroyed());
+    CHECK_EQ(server_factory.client().GetTreatment("user-1", "vip"), "off");
+    CHECK((server_factory.client().GetTreatments("user-1", {"a"}) == split::Treatments{{"a", "off"}}));
+    server_factory.Destroy();
+}
+
 SPLIT_TEST(client_side_clients_are_bound_to_their_key) {
     Backend backend;
     backend.MakeVip("alice");

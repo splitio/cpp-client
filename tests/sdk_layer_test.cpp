@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -15,6 +16,8 @@
 #include "client_side/product_config.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "runtime/test_hooks.hpp"
+#include "runtime/thread_start.hpp"
 #include "sdk/inner.hpp"
 #include "split/client_side.hpp"
 #include "split/server_side.hpp"
@@ -210,6 +213,54 @@ SPLIT_TEST(sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goe
     factory.Destroy();
 }
 
+// A huge timeout means "never": the deadline arithmetic must not wrap into the past and time out at once.
+SPLIT_TEST(sdk_layer_a_huge_ready_timeout_never_fires) {
+    Backend backend;
+    backend.DelayFlags(1500);
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.ready_timeout = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    auto alice = factory.client();
+    auto events = std::make_shared<Events>();
+    Watch(alice, events);
+    std::this_thread::sleep_for(1s);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReady) == 1; }));
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_a_huge_flush_timeout_still_flushes_on_destroy) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.events_push_rate = std::chrono::hours(1);
+    config.flush_timeout = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    factory.Destroy();
+    CHECK_EQ(backend.server().Requests("/events/bulk").size(), 1u);
+}
+
+SPLIT_TEST(sdk_layer_a_huge_impressions_refresh_rate_does_not_spin) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.impressions_refresh_rate = std::chrono::milliseconds::max();
+    config.events_push_rate = std::chrono::milliseconds::max();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK_EQ(factory.client().GetTreatment("vip"), "off");
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    std::this_thread::sleep_for(700ms);
+    // Nothing is due before the factory is destroyed.
+    CHECK(backend.server().Requests("/testImpressions/bulk").empty());
+    CHECK(backend.server().Requests("/events/bulk").empty());
+    factory.Destroy();
+}
+
 SPLIT_TEST(sdk_layer_ready_timeout_does_not_fire_after_ready) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
@@ -329,6 +380,25 @@ SPLIT_TEST(sdk_layer_destroy_cancels_the_ready_timer_at_once) {
 }
 
 // ---- the shared NoOp client ----
+
+// The client of a refused key answers like the factory would for an unready key: with the configured fallback
+// treatments, not with control.
+SPLIT_TEST(sdk_layer_the_shared_noop_client_answers_with_the_configured_fallback_treatments) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    config.fallback_treatments.by_flag["vip"] = split::FallbackTreatment{"fb-vip", std::string("{\"a\":1}")};
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    auto invalid = factory.client("");
+    CHECK_EQ(invalid.GetTreatment("anything"), "fb");
+    const auto vip = invalid.GetTreatmentWithConfig("vip");
+    CHECK(vip.treatment == "fb-vip" && vip.config == std::optional<std::string>("{\"a\":1}"));
+    CHECK((invalid.GetTreatments({"vip", "other"}) == split::Treatments{{"vip", "fb-vip"}, {"other", "fb"}}));
+    CHECK(!invalid.IsReady());
+    factory.Destroy();
+}
 
 SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) {
     Backend backend;
@@ -549,4 +619,228 @@ SPLIT_TEST(sdk_layer_a_second_concurrent_destroy_waits_for_the_first_flush) {
     const auto again = std::chrono::steady_clock::now();
     factory.Destroy();
     CHECK(std::chrono::steady_clock::now() - again < 500ms);
+}
+
+// ---- a thread that cannot be started ----
+
+namespace {
+// Makes the next N thread starts of the runtime fail, and restores the normal behaviour on exit.
+struct FailThreadStarts {
+    explicit FailThreadStarts(int count) { split::runtime::ThreadStartFailures() = count; }
+    ~FailThreadStarts() { split::runtime::ThreadStartFailures() = 0; }
+};
+}  // namespace
+
+SPLIT_TEST(sdk_layer_flush_on_destroy_works_when_no_thread_can_be_started) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.events_push_rate = std::chrono::hours(1);
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(factory.client().Track("user", "checkout", 1.0));
+    {
+        FailThreadStarts fail(1000);
+        factory.Destroy();
+    }
+    CHECK_EQ(backend.server().Requests("/events/bulk").size(), 1u);
+}
+
+SPLIT_TEST(sdk_layer_polling_continues_on_one_thread_when_the_segments_thread_cannot_start) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    FailThreadStarts fail(1);
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 3u; }));
+    CHECK(logs->Contains("polling segments on the flags thread"));
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_a_key_whose_loading_thread_cannot_start_is_rolled_back_and_can_be_added_again) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    // The polling threads are running once alice's memberships are fetched again: they do not take the failure.
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 2u; }));
+    {
+        FailThreadStarts fail(1);
+        auto bob = factory.client("bob");
+        CHECK(!bob.IsReady());
+        CHECK_EQ(bob.GetTreatment("vip"), "control");
+    }
+    CHECK(logs->Contains("Could not start the thread that loads the memberships"));
+    auto bob = factory.client("bob");
+    CHECK(WaitUntil([&] { return bob.IsReady(); }));
+    factory.Destroy();
+}
+
+// ---- concurrent key operations ----
+
+SPLIT_TEST(sdk_layer_a_load_that_ends_after_its_key_was_removed_does_not_mark_a_new_registration_loaded) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    const auto config = backend.Config(logs);
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    bool first = true;
+    split::runtime::MembershipsStoredHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!first) return;
+        first = false;
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    // The first load of "bob" has stored its memberships and waits just before it reports them.
+    CHECK(inner->AddKey("bob"));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    CHECK(inner->RemoveKey("bob"));
+    // The key comes back, with a slow load of its own that has not finished.
+    backend.DelayMemberships("bob", 1500);
+    CHECK(inner->AddKey("bob"));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    std::this_thread::sleep_for(300ms);
+    // The stale report of the first load must not make the new registration look loaded.
+    CHECK(!inner->KeyReady("bob"));
+    CHECK(!inner->WaitReady("bob", 0ms));
+    CHECK(inner->WaitReady("bob", 10s));
+    CHECK(inner->KeyReady("bob"));
+    split::runtime::MembershipsStoredHook::Set(nullptr);
+    inner->Destroy();
+}
+
+// A fetch that has its result and is about to store it when its key is removed must not store it: removing the key
+// retires its feed (under the feed's commit lock) and then drops the stored memberships, and that has to be final.
+SPLIT_TEST(sdk_layer_a_fetch_that_is_about_to_store_when_its_key_is_removed_stores_nothing) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    const auto config = backend.Config(logs);
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    bool first = true;
+    split::runtime::MembershipsBeforeStoreHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!first) return;
+        first = false;
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    // The first fetch of "bob" has its memberships and waits just before it stores them.
+    CHECK(inner->AddKey("bob"));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    CHECK(inner->RemoveKey("bob"));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    std::this_thread::sleep_for(400ms);
+    // The late fetch stored nothing: the removed key has no memberships, so it is neither served nor ready.
+    CHECK(!inner->ServesKey("bob"));
+    CHECK(!inner->KeyReady("bob"));
+    split::runtime::MembershipsBeforeStoreHook::Set(nullptr);
+    inner->Destroy();
+}
+
+// AddKey and RemoveKey are one at a time. A RemoveKey that runs while an AddKey is between registering the key and
+// arming its ready timer must wait for it; otherwise the timer is armed for a key that is already gone and later
+// reports a ready timeout for it.
+SPLIT_TEST(sdk_layer_a_key_removed_while_it_is_being_added_leaves_no_ready_timer_behind) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto config = backend.Config(logs);
+    config.ready_timeout = 400ms;
+    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
+                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    CHECK(inner->WaitReady("alice", 10s));
+    // The factory's own deadline has passed, so a key added now gets a full window of its own.
+    std::this_thread::sleep_for(500ms);
+    const int warnings_before = logs->Count("Ready timeout reached");
+
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool entered = false;
+    bool release = false;
+    split::runtime::KeyRegisteredHook::Set([&](const std::string& key) {
+        if (key != "bob") return;
+        std::unique_lock<std::mutex> lock(mutex);
+        entered = true;
+        cv.notify_all();
+        cv.wait(lock, [&] { return release; });
+    });
+    std::thread adder([&] { CHECK(inner->AddKey("bob")); });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        CHECK(cv.wait_for(lock, 10s, [&] { return entered; }));
+    }
+    std::atomic<bool> removed{false};
+    std::thread remover([&] { removed = inner->RemoveKey("bob"); });
+    // Without the key operation lock the removal finishes now, while the add is still parked.
+    std::this_thread::sleep_for(300ms);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+    }
+    cv.notify_all();
+    adder.join();
+    remover.join();
+    split::runtime::KeyRegisteredHook::Set(nullptr);
+    CHECK(removed.load());
+    CHECK(!inner->ServesKey("bob"));
+    // Longer than the ready timeout: a timer left armed for the removed key would have fired by now.
+    std::this_thread::sleep_for(700ms);
+    CHECK_EQ(logs->Count("Ready timeout reached"), warnings_before);
+    inner->Destroy();
+}
+
+SPLIT_TEST(sdk_layer_adding_and_removing_one_key_concurrently_still_leaves_it_usable) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    std::atomic<bool> stop{false};
+    std::thread remover([&] {
+        while (!stop) factory.client("k").Destroy();
+    });
+    std::thread adder([&] {
+        while (!stop) factory.client("k");
+    });
+    std::this_thread::sleep_for(1500ms);
+    stop = true;
+    remover.join();
+    adder.join();
+    auto client = factory.client("k");
+    auto events = std::make_shared<Events>();
+    Watch(client, events);
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReady) >= 1; }));
+    CHECK(client.IsReady());
+    factory.Destroy();
 }

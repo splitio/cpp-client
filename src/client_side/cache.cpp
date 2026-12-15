@@ -126,6 +126,8 @@ std::int64_t IntegerAt(const core::Json& object, const char* name, std::int64_t 
 DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger)
     : config_(std::move(config)), logger_(std::move(logger)) {
     if (config_.expiration < std::chrono::hours(24)) config_.expiration = std::chrono::hours(24);
+    // Ten years: converting a larger duration (hours::max()) to milliseconds would overflow.
+    if (config_.expiration > std::chrono::hours(24 * 365 * 10)) config_.expiration = std::chrono::hours(24 * 365 * 10);
     fingerprint_ = Hex(Fnv1a(identity));
     const std::string prefix = SanitizePrefix(config_.prefix);
     path_ =
@@ -238,6 +240,17 @@ void DeviceCache::RecordFlags(const SplitChanges& changes, bool clear) {
     apply(rule_based_segments_, changes.rbs.d);
     if (changes.ff.t >= 0) flags_till_ = changes.ff.t;
     if (changes.rbs.t >= 0) rule_based_segments_till_ = changes.rbs.t;
+    dirty_ = true;
+}
+
+void DeviceCache::RecordKill(const std::string& name, const std::string& default_treatment,
+                             std::int64_t change_number) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = flags_.find(name);
+    if (it == flags_.end() || !it->second.is_object()) return;
+    it->second["killed"] = true;
+    it->second["defaultTreatment"] = default_treatment;
+    it->second["changeNumber"] = change_number;
     dirty_ = true;
 }
 

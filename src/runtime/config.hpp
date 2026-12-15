@@ -23,6 +23,12 @@ namespace split::runtime {
 
 using Millis = std::chrono::milliseconds;
 
+// Ceiling for a user-supplied duration that is added to a clock reading (ten years). A larger value, such as
+// `milliseconds::max()`, would wrap when converted to the clock's nanoseconds, so every such duration is clamped:
+// ten years is "effectively never" for a timeout or a polling period.
+inline constexpr Millis kMaxDuration{10LL * 365 * 24 * 3'600'000};
+constexpr Millis ClampDuration(Millis d) noexcept { return d > kMaxDuration ? kMaxDuration : d; }
+
 class Flavor;
 
 // Whether recorded impressions and events may leave the device (client-side user consent).
@@ -125,6 +131,11 @@ struct RuntimeConfig {
     Millis connect_timeout{5000};
     // Longest time without receiving a byte before a request fails.
     Millis read_timeout{5000};
+    // Longest a whole request may take, for a request that is not the streaming connection and has no
+    // ScopedRequestDeadline. Unset: the larger of five minutes and sixty times read_timeout, so a slow but
+    // steady download is never cut short while a server that drips bytes forever is. Internal (a test seam);
+    // the public configuration has no such field.
+    std::optional<Millis> request_timeout;
     Millis features_refresh_rate{60'000};
     Millis segments_refresh_rate{60'000};
     // Already validated and sorted flag sets; empty means no filter.

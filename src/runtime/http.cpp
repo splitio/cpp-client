@@ -86,10 +86,14 @@ struct Easy {
 
 }  // namespace
 
+// The least an ordinary request is given to finish, whatever the read timeout.
+constexpr Millis kDefaultRequestTimeout{5 * 60 * 1000};
+
 struct HttpClient::Settings {
     std::string sdk_key;
     long connect_timeout_ms = 0;
     long low_speed_seconds = 0;
+    long overall_timeout_ms = 0;
     std::size_t max_response_bytes = 0;
     std::optional<ProxyConfig> proxy;
     TlsConfig tls;
@@ -142,6 +146,10 @@ HttpClient::HttpClient(const RuntimeConfig& config) {
     s->connect_timeout_ms = static_cast<long>(config.connect_timeout.count());
     // curl has no per-read timeout; a transfer slower than 1 byte/s for this long is aborted.
     s->low_speed_seconds = std::max<long>(1, static_cast<long>((config.read_timeout.count() + 999) / 1000));
+    const Millis overall = config.request_timeout
+                               ? *config.request_timeout
+                               : std::max(kDefaultRequestTimeout, ClampDuration(config.read_timeout) * 60);
+    s->overall_timeout_ms = static_cast<long>(std::max(ClampDuration(overall), Millis(1)).count());
     s->proxy = config.proxy;
     s->tls = config.tls;
     s->hook = config.header_hook;
@@ -273,15 +281,37 @@ std::string HostOf(const std::string& url) {
 
 }  // namespace
 
-// libcurl's CURLOPT_PINNEDPUBLICKEY value (`;`-separated pins) for the URL's host, or empty.
-std::string PinsForUrl(const TlsConfig& tls, const std::string& url) {
-    if (tls.pinned_public_keys.empty()) return {};
-    const std::string host = HostOf(url);
-    if (host.empty()) return {};
-    std::string out;
+namespace {
+
+// Lowercase, without one trailing dot: `sdk.split.io.` is the same host as `sdk.split.io`.
+std::string NormalizeHostName(std::string name) {
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (!name.empty() && name.back() == '.') name.pop_back();
+    return name;
+}
+
+}  // namespace
+
+std::optional<std::string> PinConfigProblem(const TlsConfig& tls) {
     for (const auto& [pattern, pins] : tls.pinned_public_keys) {
-        std::string p = pattern;
-        for (auto& c : p) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const std::string where = "TLS public key pins for host \"" + pattern + "\": ";
+        if (pins.empty()) return where + "the pin list is empty";
+        for (const auto& pin : pins) {
+            if (pin.empty()) return where + "a pin is empty";
+            if (pin.find(';') != std::string::npos) return where + "the pin \"" + pin + "\" contains ';'";
+        }
+    }
+    return std::nullopt;
+}
+
+// libcurl's CURLOPT_PINNEDPUBLICKEY value (`;`-separated pins) for the URL's host.
+PinLookup PinsForUrl(const TlsConfig& tls, const std::string& url) {
+    PinLookup out;
+    if (tls.pinned_public_keys.empty()) return out;
+    const std::string host = NormalizeHostName(HostOf(url));
+    if (host.empty()) return out;
+    for (const auto& [pattern, pins] : tls.pinned_public_keys) {
+        const std::string p = NormalizeHostName(pattern);
         bool match = p == host;
         if (!match && p.rfind("*.", 0) == 0) {
             const std::string suffix = p.substr(1);  // ".example.com"
@@ -291,10 +321,11 @@ std::string PinsForUrl(const TlsConfig& tls, const std::string& url) {
             }
         }
         if (!match) continue;
+        out.matched = true;
         for (const auto& pin : pins) {
             if (pin.empty() || pin.find(';') != std::string::npos) continue;
-            if (!out.empty()) out += ';';
-            out += pin;
+            if (!out.pins.empty()) out.pins += ';';
+            out.pins += pin;
         }
     }
     return out;
@@ -442,16 +473,19 @@ void AddHeaderLines(Easy& easy, const Headers& headers) {
     }
 }
 
-// Only http and https, and a redirect never leaves https once the request started there.
+// Set at runtime for every request, not only at compile time: the request and every redirect target use https when
+// the URL is https (the SDK key is never sent in cleartext after a redirect), and http or https when the URL is
+// http (a localhost or test server). The _STR options need libcurl 7.85; older versions use the bitmask options.
 void RestrictProtocols(CURL* h, const std::string& url) {
+    const bool secure = url.rfind("https://", 0) == 0;
 #if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, url.rfind("https://", 0) == 0 ? "https" : "http,https");
+    curl_easy_setopt(h, CURLOPT_PROTOCOLS_STR, secure ? "https" : "http,https");
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, secure ? "https" : "http,https");
 #else
-    curl_easy_setopt(h, CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
-    curl_easy_setopt(
-        h, CURLOPT_REDIR_PROTOCOLS,
-        static_cast<long>(url.rfind("https://", 0) == 0 ? CURLPROTO_HTTPS : CURLPROTO_HTTP | CURLPROTO_HTTPS));
+    const long allowed =
+        secure ? static_cast<long>(CURLPROTO_HTTPS) : static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    curl_easy_setopt(h, CURLOPT_PROTOCOLS, allowed);
+    curl_easy_setopt(h, CURLOPT_REDIR_PROTOCOLS, allowed);
 #endif
 }
 
@@ -503,8 +537,13 @@ void ApplyCustomCa(CURL* h, const std::string& pem) {
 // Custom CA bundle, public key pins and the client certificate.
 void ApplyTls(CURL* h, const TlsConfig& tls, const std::string& url) {
     if (tls.ca_pem) ApplyCustomCa(h, *tls.ca_pem);
-    if (const std::string pins = PinsForUrl(tls, url); !pins.empty()) {
-        if (curl_easy_setopt(h, CURLOPT_PINNEDPUBLICKEY, pins.c_str()) != CURLE_OK) {
+    if (const PinLookup lookup = PinsForUrl(tls, url); lookup.matched) {
+        // A host with configured pins but none usable never connects unpinned.
+        if (lookup.pins.empty()) {
+            throw HttpError(HttpError::Kind::kConfig,
+                            "public key pins are configured for this host but none is usable");
+        }
+        if (curl_easy_setopt(h, CURLOPT_PINNEDPUBLICKEY, lookup.pins.c_str()) != CURLE_OK) {
             throw HttpError(HttpError::Kind::kConfig,
                             "public key pinning is not supported by this libcurl TLS backend or the pin is malformed");
         }
@@ -532,6 +571,29 @@ ScopedRequestDeadline::~ScopedRequestDeadline() { t_request_deadline = previous_
 
 std::optional<std::chrono::steady_clock::time_point> CurrentRequestDeadline() { return t_request_deadline; }
 
+namespace {
+
+// `limit_ms` (0 for none), cut to the time left until the flush deadline when one is active and sooner. Throws when
+// that deadline has already passed, before anything is sent.
+long TimeoutWithinDeadline(long limit_ms) {
+    const auto deadline = CurrentRequestDeadline();
+    if (!deadline) return limit_ms;
+    const auto left =
+        std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
+    if (left.count() <= 0)
+        throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
+    return limit_ms > 0 ? std::min(limit_ms, static_cast<long>(left.count())) : static_cast<long>(left.count());
+}
+
+// A curl failure as a transport error whose message carries neither the SDK key nor the query string.
+[[noreturn]] void ThrowTransportFailure(CURLcode rc, const char* errbuf, const std::string& sdk_key) {
+    std::string message = std::string("HTTP request failed: ") + curl_easy_strerror(rc);
+    if (errbuf[0] != '\0') message += std::string(": ") + errbuf;
+    throw HttpError(HttpError::Kind::kTransport, ScrubKey(ScrubQuery(message), sdk_key));
+}
+
+}  // namespace
+
 long HttpClient::Perform(const std::string& url, const std::string* body, const Headers& extra,
                          size_t (*write_fn)(char*, size_t, size_t, void*), void* write_data, long low_speed_seconds,
                          const std::function<bool()>* stop, bool compressed, void** handle_out) const {
@@ -552,8 +614,12 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, low_speed_seconds);
     if (compressed) curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
+    // A redirect on a POST would be followed as a GET (301/302/303) and its 200 taken for a delivery of the body,
+    // so a request with a body is never redirected: the 3xx is returned and the caller treats it as a failure.
+    if (body == nullptr) {
+        curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
+    }
     RestrictProtocols(h, url);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, write_fn);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, write_data);
@@ -566,24 +632,17 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
         curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, AbortRequested);
         curl_easy_setopt(h, CURLOPT_XFERINFODATA, &flags);
     }
-    if (const auto deadline = CurrentRequestDeadline()) {
-        const auto left =
-            std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - std::chrono::steady_clock::now());
-        if (left.count() <= 0)
-            throw HttpError(HttpError::Kind::kTransport, "HTTP request not sent: the flush deadline has passed");
-        curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, static_cast<long>(left.count()));
-    }
+    // The low-speed guard does not stop a server that keeps sending slowly, so an ordinary request also has an
+    // overall limit. The streaming connection (handle_out set) is meant to stay open and has none.
+    const long timeout_ms = TimeoutWithinDeadline(handle_out == nullptr ? s.overall_timeout_ms : 0);
+    if (timeout_ms > 0) curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, timeout_ms);
     if (body != nullptr) SetPostBody(h, *body);
     if (s.proxy) ApplyProxy(easy, *s.proxy);
     ApplyTls(h, s.tls, url);
 
     const std::int64_t start = NowMs();
     const CURLcode rc = curl_easy_perform(h);
-    if (rc != CURLE_OK) {
-        std::string message = std::string("HTTP request failed: ") + curl_easy_strerror(rc);
-        if (errbuf[0] != '\0') message += std::string(": ") + errbuf;
-        throw HttpError(HttpError::Kind::kTransport, ScrubKey(ScrubQuery(message), s.sdk_key));
-    }
+    if (rc != CURLE_OK) ThrowTransportFailure(rc, errbuf, s.sdk_key);
     long status = 0;
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
     if (observer_) {

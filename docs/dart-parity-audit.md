@@ -48,8 +48,8 @@ The summary counts are at the end, followed by the prioritised run-next list.
 |---|---|---|---|---|---|---|
 | B1 | Per-client READY = rules synced and that client's own memberships synced. A slow key does not block the others. | §8.3; `per_client_readiness` (a) | `Inner::OnFlagsReady`, `OnMembershipsLoaded`, `StateFor` (`flags_ready_` plus `loaded_keys_`) | `client_side_api_test: a_key_is_not_ready_until_its_own_memberships_arrive`, `a_key_that_never_loads_times_out_alone` | COVERED | none |
 | B2 | READY and TIMEOUT are latched. A handler added after the event fires at once. READY can follow TIMEOUT. Each fires once. | §8.2–8.4; `readiness_lifecycle` | `core::EventsManager`, `Dispatcher` | `core_events_test: events_ready_fires_once_and_a_late_handler_is_called_at_once`, `events_timeout_*` | COVERED | Add "READY after TIMEOUT" at SDK level on the client-side flavor. P3 |
-| B3 | `readyTimeout` (default 10 s) starts at factory creation. TIMEOUT fires without anyone waiting. It is cancelled on READY and destroy. Per client, the timer starts when the client is created. | §8.2; `readiness_lifecycle`, `noop_factory` | There is no `Config::ready_timeout`. `kSdkReadyTimedOut` fires only inside `Inner::WaitReady` when a `WaitUntilReady/BlockUntilReady` call times out. | `sdk_test: sdk_block_until_ready_timeout_is_recorded_and_fires_event` (covers the wait-driven variant only) | GAP | Add `Config::ready_timeout`. Start a timer in the factory constructor and in `AddKey`. Cancel it on READY and on destroy. Fire kSdkReadyTimedOut per scope. Keep `WaitUntilReady(timeout)` independent. Test: a handler registered with no waiter receives TIMEOUT against a dead mock. P1 |
-| B4 | A NoOp factory or client never fires READY. It fires TIMEOUT after `readyTimeout`. | §8.2, §16; `noop_factory` | `WaitUntilReady` returns false at once. `On()` is ignored. No TIMEOUT event. | `host_safety_test` (non-throw only) | GAP | Follows B3. A NoOp inner should also run the ready-timeout timer. P3 |
+| B3 | `readyTimeout` (default 10 s) starts at factory creation. TIMEOUT fires without anyone waiting. It is cancelled on READY and destroy. Per client, the timer starts when the client is created. | §8.2; `readiness_lifecycle`, `noop_factory` | `Config::ready_timeout` (default 10 s). `Inner::StartReadyTimer` starts it at factory creation and `Inner::ArmReadyTimer` arms a key added with `client(key)` (it gets the time left to the factory's deadline, or a full window). It fires `kSdkReadyTimedOut` per scope without a waiter, only for a key that is not ready and never after READY; `Destroy()` cancels it; zero or negative turns it off. `BlockUntilReady(timeout)` stays independent. | `sdk_layer_test: sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goes_on`, `sdk_layer_ready_timeout_does_not_fire_after_ready`, `sdk_layer_ready_timeout_is_per_key_on_a_client_side_factory`, `sdk_layer_ready_timeout_on_a_server_side_factory`, `sdk_layer_a_non_positive_ready_timeout_never_fires`; `sdk_test: sdk_block_until_ready_timeout_is_recorded_and_fires_event` (the wait-driven variant) | COVERED | none |
+| B4 | A NoOp factory or client never fires READY. It fires TIMEOUT after `readyTimeout`. | §8.2, §16; `noop_factory` | (`WaitUntilReady` was removed.) The wait is `BlockUntilReady`. `On()` is ignored. No TIMEOUT event. | `host_safety_test` (non-throw only) | GAP | Follows B3. A NoOp inner should also run the ready-timeout timer. P3 |
 | B5 | A failed initial sync becomes READY through later sync (poll or streaming). | §8.1, §10.5 | `SyncAll` retries with backoff (max 60 s, jitter). `RunSync` then goes to streaming or polling. | `runtime_delivery_test: delivery_failed_initial_sync_recovers_through_polling`; `runtime_push_test: push_failed_initial_sync_becomes_ready_when_streaming_syncs` | COVERED | none |
 | B6 | UPDATE: a flag, kill or rule-based-segment change goes to every client. A membership change goes only to clients with the affected key. | §8.5; `per_client_readiness` (b)(c), `segment_update_event` | `Dispatcher` sinks. `KeySink` routes `kSegmentsUpdated` to one scope. The flag and rbs sinks go to all. | `client_side_api_test: events_are_per_key` (membership only); `sdk_test: sdk_ready_event_and_impression_listener` | IMPL-ONLY | Add: a flag change via streaming or poll fires UPDATE on every key. Also assert that a membership change on key A leaves key B silent. P2 |
 | B7 | No UPDATE before READY. A fetch that changes nothing emits no UPDATE. | §8.4; `segment_update_event` | `core::EventsManager`; change sets come from `ReplaceMemberships` / storage diff | `core_events_test: events_update_needs_readiness_and_then_fires_every_time` | IMPL-ONLY | Add a no-op membership refetch (same `ms`) that must not emit UPDATE. P3 |
@@ -140,7 +140,7 @@ The summary counts are at the end, followed by the prioritised run-next list.
 | G6 | DECLINED drops a batch already retained for retry. | §7.2; `consent_declined_retained_batch` | `DiscardUserData` clears `failed_impressions_` and `failed_events_`. | none | IMPL-ONLY | Mock the server to fail one POST, decline consent, then re-grant and flush. Assert nothing is re-sent. P2 |
 | G7 | Events: flush when the queue reaches the bulk size (5000), and flush on destroy. | §13.5; `events` | `Recorder::AdmitEvent`, `RunPeriodic` | `runtime_delivery_test: delivery_full_queue_flushes_early*`, `delivery_destroy_flushes_everything_in_python_format` | COVERED | none |
 | G8 | Defaults: events push 60 s, events queue 500, impressions queue 30000. | §14; `config_defaults` | `Config`: events push 10 s, events queue 10000, impressions queue 10000. | `runtime_flavor_test` (recording limits) | GAP (by design) | `docs/client-side-parity.md` covers it. Confirm the numbers against the other client SDKs. P3 |
-| G9 | Recorder retry: retain the batch once, then drop it with a warning. A 4xx is dropped. | §13.7; `recorder_retry` | Failed bulks come back first and stay bounded, retried every cycle. A permanent 4xx is dropped. | `runtime_recorder_test: recorder_failed_bulks_come_back_first_and_are_bounded`; `runtime_delivery_test: delivery_permanently_rejected_bulk_is_dropped*` | GAP (by design) | C++ keeps more data than Dart. Document it. Optionally add a retry-count cap. P3 |
+| G9 | Recorder retry: retain the batch once, then drop it with a warning. A 4xx is dropped. | §13.7; `recorder_retry` | A failed bulk in a periodic run comes back first (bounded) and is retried once on the next run, then dropped with a warning. A permanent 4xx is dropped at once. Destroy/Flush keep failures queued. | `runtime_recorder_test: recorder_failed_bulks_come_back_first_and_are_bounded`; `runtime_delivery_test: delivery_permanently_rejected_bulk_is_dropped*` | COVERED | none (matches Dart and JS) |
 | G10 | Unique-keys (CS) payload `{"keys":[{"k","fs"}]}` goes to `/v1/keys/cs`. Count and key rates are 30 min and 15 min. | §13.4 | `ClientSideFlavor::ClientUniqueKeys`; `RuntimeConfig` rates | `runtime_flavor_test`; `runtime_delivery_test` | COVERED | none |
 
 ## 8. Lifecycle
@@ -182,13 +182,13 @@ The summary counts are at the end, followed by the prioritised run-next list.
 
 | Status | Rows |
 | --- | --- |
-| COVERED | 53 |
+| COVERED | 55 |
 | IMPL-ONLY | 12 |
-| GAP | 25 (6 of them "by design") |
+| GAP | 23 (5 of them "by design") |
 | N/A | 8 |
 | Total | 98 |
 
-P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
+P1 items: B13, A4, E3, E4, E8, F8, X1, X2.
 
 ---
 
@@ -210,7 +210,7 @@ P1 items: B3, B13, A4, E3, E4, E8, F8, X1, X2.
 
 ### 2. Real behaviour gaps to fix or decide on
 
-1. **B3 and B4, `readyTimeout`.** Add `Config::ready_timeout` (default 10 s). Start it at factory creation and at `client(key)`. Fire kSdkReadyTimedOut without a waiter. Cancel it on READY and destroy. A NoOp inner also fires TIMEOUT.
+1. **B4, `readyTimeout` for a NoOp factory or client.** `Config::ready_timeout` exists and works for real factories (B3, covered). A NoOp inner should also fire TIMEOUT after it.
 2. **E4, `Cache-Control`.** Send `no-cache` only on streaming-triggered or bypass fetches. `FlagOptions` currently sends it always, and `runtime_sync_test.cpp:117` asserts that.
 3. **F8, STREAMING_RESET.** Re-authenticate and reconnect instead of logging a parse error.
 4. **B13, by-flag-set before READY.** Return `{}` and record nothing when the client is not ready.

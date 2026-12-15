@@ -215,7 +215,7 @@ void FuzzUrlsAndScrubbers(std::string_view input) {
         TlsConfig tls;
         tls.pinned_public_keys[p[1]] = {p[2], p[3]};
         tls.pinned_public_keys["*.example.com"] = {"sha256//a;b", ""};
-        const std::string pins = PinsForUrl(tls, url);
+        const std::string pins = PinsForUrl(tls, url).pins;
         if (!pins.empty() && (pins.front() == ';' || pins.back() == ';' || pins.find(";;") != std::string::npos)) {
             Violation("pin list has an empty pin");
         }

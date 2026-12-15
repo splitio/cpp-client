@@ -146,7 +146,10 @@ constexpr std::size_t kLocalCacheMaxSize = 100;
 
 ConsumerStorage::ConsumerStorage(std::shared_ptr<ConsumerBackend> backend, std::optional<Millis> local_cache_ttl,
                                  Logger logger)
-    : backend_(std::move(backend)), ttl_(local_cache_ttl), logger_(std::move(logger)) {}
+    // The TTL is compared with a nanosecond clock reading, so an unbounded value is clamped, not left to wrap.
+    : backend_(std::move(backend)),
+      ttl_(local_cache_ttl ? std::optional<Millis>(ClampDuration(*local_cache_ttl)) : std::nullopt),
+      logger_(std::move(logger)) {}
 
 std::unique_ptr<ConsumerView> ConsumerStorage::View() const { return std::make_unique<ConsumerView>(*this); }
 
@@ -497,6 +500,8 @@ void Consumer::stop() {
         stopped_ = true;
     }
     stop_.RequestStop();
+    // Callers blocked waiting for readiness must not sleep to their timeout.
+    health_->Close();
     {
         std::lock_guard<std::mutex> lock(mutex_);
     }

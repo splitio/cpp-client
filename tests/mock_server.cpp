@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <stdexcept>
+#include <system_error>
 
 namespace split_test {
 
@@ -156,7 +157,7 @@ MockServer::~MockServer() {
     stop_ = true;
     acceptor_.join();
     CloseSocket(static_cast<Socket>(listen_fd_));
-    for (auto& w : workers_) w.join();
+    for (auto& w : workers_) w.thread.join();
 }
 
 std::vector<Request> MockServer::requests() const {
@@ -183,7 +184,26 @@ void MockServer::Serve() {
         if (s == kInvalid) continue;
         const auto fd = static_cast<std::intptr_t>(s);
         std::lock_guard<std::mutex> lock(mutex_);
-        workers_.emplace_back([this, fd] { Handle(fd); });
+        for (auto it = workers_.begin(); it != workers_.end();) {
+            if (it->done->load()) {
+                it->thread.join();
+                it = workers_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        try {
+            workers_.push_back({std::thread([this, fd, done] {
+                                    Handle(fd);
+                                    done->store(true);
+                                }),
+                                done});
+        } catch (const std::system_error&) {
+            // The process is out of threads: refuse this connection, as a saturated server would, rather than
+            // let the exception end the acceptor thread and the whole test run.
+            CloseSocket(s);
+        }
     }
 }
 

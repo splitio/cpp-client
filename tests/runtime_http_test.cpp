@@ -119,6 +119,56 @@ SPLIT_TEST(http_post_sends_the_json_body) {
     CHECK(!reqs.empty() && reqs[0].header("content-type") == "application/json");
 }
 
+// libcurl turns a followed 301/302/303 on a POST into a GET, and the 200 that answers it would count as delivered
+// while the body was never received. A POST is therefore never redirected: the 3xx is the result.
+SPLIT_TEST(http_post_is_not_redirected_but_get_is) {
+    MockServer server([](const split_test::Request& r) {
+        if (r.path == "/moved") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return split_test::Response{200, "{}"};
+    });
+    const HttpClient http(MakeConfig());
+    const auto posted = http.Post(server.Url(), "moved", "[{\"f\":\"x\"}]", {});
+    CHECK_EQ(posted.status, 302L);
+    CHECK(server.Requests("/target").empty());
+    CHECK_EQ(http.Get(server.Url(), "moved", {}, {}).status, 200L);
+    const auto targets = server.Requests("/target");
+    CHECK_EQ(targets.size(), static_cast<std::size_t>(1));
+    CHECK(!targets.empty() && targets[0].method == "GET");
+}
+
+// A followed GET redirect stays within http(s): a Location with another scheme is refused. (The https to http
+// refusal uses the same option, REDIR_PROTOCOLS, and cannot be shown here: the mock server speaks no TLS.)
+SPLIT_TEST(http_get_redirect_to_another_protocol_is_refused_and_same_scheme_redirect_works) {
+    MockServer server([](const split_test::Request& r) {
+        if (r.path == "/ftp" || r.path == "/file") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = r.path == "/ftp" ? "ftp://127.0.0.1:1/x" : "file:///etc/hosts";
+            return moved;
+        }
+        if (r.path == "/ok") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return split_test::Response{200, "{}"};
+    });
+    const HttpClient http(MakeConfig());
+    for (const char* path : {"ftp", "file"}) {
+        bool refused = false;
+        try {
+            http.Get(server.Url(), path, {}, {});
+        } catch (const HttpError& e) {
+            refused = e.kind() == HttpError::Kind::kTransport;
+        }
+        CHECK(refused);
+    }
+    CHECK_EQ(http.Get(server.Url(), "ok", {}, {}).status, 200L);
+}
+
 SPLIT_TEST(http_device_response_limit_accepts_boundary_and_rejects_oversized_response) {
     MockServer server([](const split_test::Request& request) {
         return split_test::Response{200, std::string(request.path == "/exact" ? 16 : 17, 'x')};
@@ -271,6 +321,67 @@ SPLIT_TEST(http_stream_contains_throwing_callbacks) {
     CHECK_EQ(result.status, 200L);
 }
 
+namespace {
+
+// Answers with one byte every 30 ms, for `count` bytes: always faster than the 1 byte/s low-speed guard.
+split_test::Response Dripping(int count) {
+    split_test::Response res{200};
+    res.stream = [count](const split_test::Writer& write) {
+        for (int i = 0; i < count; ++i) {
+            if (!write(" ")) return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        }
+    };
+    return res;
+}
+
+}  // namespace
+
+// The low-speed guard never fires on a server that keeps sending slowly; the overall limit ends the request.
+SPLIT_TEST(http_request_that_drips_forever_ends_at_the_overall_request_timeout) {
+    MockServer server([](const split_test::Request&) { return Dripping(100000); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(400);
+    const auto start = std::chrono::steady_clock::now();
+    bool failed = false;
+    try {
+        HttpClient(c).Get(server.Url(), "drip", {}, {});
+    } catch (const HttpError& e) {
+        failed = e.kind() == HttpError::Kind::kTransport;
+    }
+    const auto took = std::chrono::steady_clock::now() - start;
+    CHECK(failed);
+    CHECK(took < std::chrono::seconds(3));
+}
+
+// A transfer that finishes inside the limit is untouched, and the default limit is far above the read timeout.
+SPLIT_TEST(http_request_that_finishes_inside_the_overall_request_timeout_succeeds) {
+    MockServer server([](const split_test::Request&) { return Dripping(10); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(5000);
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "drip", {}, {}).status, 200L);
+    c.request_timeout.reset();
+    CHECK_EQ(HttpClient(c).Get(server.Url(), "drip", {}, {}).status, 200L);
+}
+
+// The streaming connection is meant to stay open, so the overall limit does not apply to it.
+SPLIT_TEST(http_stream_is_not_cut_by_the_overall_request_timeout) {
+    MockServer server([](const split_test::Request&) { return Dripping(40); });
+    auto c = MakeConfig();
+    c.request_timeout = Millis(300);
+    std::size_t bytes = 0;
+    const auto start = std::chrono::steady_clock::now();
+    const auto result = HttpClient(c).Stream(server.Url(), "stream", {}, {}, Millis(2000),
+                                             [&](std::string_view chunk) {
+                                                 bytes += chunk.size();
+                                                 return true;
+                                             },
+                                             {});
+    CHECK(result.reason == StreamEnd::Reason::kClosed);
+    CHECK_EQ(bytes, std::size_t(40));
+    CHECK(std::chrono::steady_clock::now() - start > std::chrono::milliseconds(900));
+}
+
 SPLIT_TEST(http_client_supports_concurrent_requests) {
     MockServer server([](const split_test::Request&) { return split_test::Response{200, "{}"}; });
     const HttpClient http(MakeConfig());
@@ -324,6 +435,19 @@ SPLIT_TEST(auth_errors_never_echo_response_bodies) {
             CHECK(std::string(e.what()).find("fixture-private-data") == std::string::npos);
         }
     }
+}
+
+// A host whose pins are all unusable fails the request; it never connects unpinned.
+SPLIT_TEST(http_request_to_a_host_with_unusable_pins_fails_instead_of_going_unpinned) {
+    auto c = MakeConfig();
+    c.tls.pinned_public_keys["127.0.0.1"] = {"", "a;b"};
+    bool refused = false;
+    try {
+        HttpClient(c).Get("https://127.0.0.1:9/api", "x", {}, {});
+    } catch (const HttpError& e) {
+        refused = e.kind() == HttpError::Kind::kConfig;
+    }
+    CHECK(refused);
 }
 
 // A custom CA bundle is either enforced or refused, never silently ignored: the Secure Transport backend

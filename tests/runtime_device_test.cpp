@@ -351,6 +351,20 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
     no_limit.device_max_response_bytes = 0;
     const auto zero_limit = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", no_limit);
     CHECK(!zero_limit.ok() && zero_limit.error->kind() == split::SdkError::Kind::kStart);
+
+    // A pin that cannot be applied is rejected at creation instead of leaving the host unpinned.
+    for (const std::vector<std::string>& pins : std::vector<std::vector<std::string>>{{}, {""}, {"sha256//a;b"}}) {
+        DeviceConfig pinned = config;
+        pinned.tls.pinned_public_keys["sdk.split.io"] = pins;
+        const auto bad_pins = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", pinned);
+        CHECK(!bad_pins.ok() && bad_pins.error->kind() == split::SdkError::Kind::kStart);
+        CHECK(std::string(bad_pins.error->what()).find("sdk.split.io") != std::string::npos);
+    }
+    DeviceConfig good_pins = config;
+    good_pins.tls.pinned_public_keys["other.example.com"] = {"sha256//AAAA"};
+    const auto pinned_ok = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", good_pins);
+    CHECK(pinned_ok.ok() && !pinned_ok.error);
+    if (pinned_ok.value) pinned_ok.value->Destroy();
 }
 
 SPLIT_TEST(device_factory_reads_numeric_and_date_attributes_like_the_browser_sdk) {
@@ -762,17 +776,53 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
 SPLIT_TEST(pins_apply_to_exact_and_single_label_wildcard_hosts) {
     using split::runtime::PinsForUrl;
     split::runtime::TlsConfig tls;
-    CHECK(PinsForUrl(tls, "https://sdk.split.io/api/splitChanges").empty());
+    CHECK(!PinsForUrl(tls, "https://sdk.split.io/api/splitChanges").matched);
     tls.pinned_public_keys["sdk.split.io"] = {"sha256//AAAA", "sha256//BBBB"};
     tls.pinned_public_keys["*.example.com"] = {"sha256//CCCC"};
-    CHECK_EQ(PinsForUrl(tls, "https://sdk.split.io/api/x?y=1"), "sha256//AAAA;sha256//BBBB");
-    CHECK_EQ(PinsForUrl(tls, "https://SDK.split.io:443/api"), "sha256//AAAA;sha256//BBBB");
-    CHECK_EQ(PinsForUrl(tls, "https://user:pw@sdk.split.io/api"), "sha256//AAAA;sha256//BBBB");
-    CHECK(PinsForUrl(tls, "https://events.split.io/api").empty());
-    CHECK_EQ(PinsForUrl(tls, "https://a.example.com/"), "sha256//CCCC");
-    CHECK(PinsForUrl(tls, "https://a.b.example.com/").empty());
-    CHECK(PinsForUrl(tls, "https://example.com/").empty());
-    CHECK(PinsForUrl(tls, "not a url").empty());
+    CHECK(!split::runtime::PinConfigProblem(tls));
+    CHECK_EQ(PinsForUrl(tls, "https://sdk.split.io/api/x?y=1").pins, "sha256//AAAA;sha256//BBBB");
+    CHECK_EQ(PinsForUrl(tls, "https://SDK.split.io:443/api").pins, "sha256//AAAA;sha256//BBBB");
+    CHECK_EQ(PinsForUrl(tls, "https://user:pw@sdk.split.io/api").pins, "sha256//AAAA;sha256//BBBB");
+    CHECK(!PinsForUrl(tls, "https://events.split.io/api").matched);
+    CHECK_EQ(PinsForUrl(tls, "https://a.example.com/").pins, "sha256//CCCC");
+    CHECK(!PinsForUrl(tls, "https://a.b.example.com/").matched);
+    CHECK(!PinsForUrl(tls, "https://example.com/").matched);
+    CHECK(!PinsForUrl(tls, "not a url").matched);
+
+    // A fully qualified host name (trailing dot) is the same host.
+    CHECK_EQ(PinsForUrl(tls, "https://sdk.split.io./api").pins, "sha256//AAAA;sha256//BBBB");
+    CHECK_EQ(PinsForUrl(tls, "https://A.Example.com.:8443/").pins, "sha256//CCCC");
+    tls.pinned_public_keys["fqdn.split.io."] = {"sha256//DDDD"};
+    CHECK_EQ(PinsForUrl(tls, "https://fqdn.split.io/").pins, "sha256//DDDD");
+    CHECK_EQ(PinsForUrl(tls, "https://fqdn.split.io./").pins, "sha256//DDDD");
+}
+
+SPLIT_TEST(unusable_pins_are_reported_and_never_leave_a_matching_host_unpinned) {
+    using split::runtime::PinConfigProblem;
+    using split::runtime::PinsForUrl;
+    const auto problem = [](const std::vector<std::string>& pins) {
+        split::runtime::TlsConfig tls;
+        tls.pinned_public_keys["sdk.split.io"] = pins;
+        return PinConfigProblem(tls);
+    };
+    CHECK(!problem({"sha256//AAAA"}));
+    CHECK(problem({}).has_value());
+    CHECK(problem({""}).has_value());
+    CHECK(problem({"sha256//AAAA", ""}).has_value());
+    const auto semicolon = problem({"sha256//AAAA;sha256//BBBB"});
+    CHECK(semicolon.has_value());
+    CHECK(semicolon->find("sdk.split.io") != std::string::npos);
+    CHECK(semicolon->find("sha256//AAAA;sha256//BBBB") != std::string::npos);
+
+    // Matched but nothing usable: distinguishable from "no pattern matched".
+    split::runtime::TlsConfig tls;
+    tls.pinned_public_keys["sdk.split.io"] = {"", "a;b"};
+    const auto lookup = PinsForUrl(tls, "https://sdk.split.io/api");
+    CHECK(lookup.matched);
+    CHECK(lookup.pins.empty());
+    tls.pinned_public_keys["sdk.split.io"] = {};
+    CHECK(PinsForUrl(tls, "https://sdk.split.io/api").matched);
+    CHECK(!PinsForUrl(tls, "https://events.split.io/api").matched);
 }
 
 #include <filesystem>
@@ -1233,4 +1283,28 @@ SPLIT_TEST(device_cache_expires_after_ten_days_by_default_and_never_below_one_da
     CHECK(loads(short_lived, 23 * kHourMs));
     CHECK(loads(short_lived, 24 * kHourMs));
     CHECK(!loads(short_lived, 25 * kHourMs));
+}
+
+// An expiry of hours::max() means "never": converting it to milliseconds must not overflow into a negative
+// limit that expires a fresh file.
+SPLIT_TEST(device_cache_with_a_huge_expiration_does_not_expire_a_fresh_file) {
+    using namespace split::runtime;
+    constexpr std::int64_t kSavedAt = 1'000'000'000LL;
+    TempDir dir;
+    CacheConfig config;
+    config.directory = dir.Str();
+    config.expiration = std::chrono::hours::max();
+    {
+        DeviceCache writer(config, {"sdk", "dev", ""}, Logger{});
+        SplitChanges page;
+        page.ff.d = {Json{{"name", "a"}, {"status", "ACTIVE"}}};
+        page.ff.t = 5;
+        writer.RecordFlags(page, false);
+        MembershipState m;
+        m.segments = {"s1"};
+        writer.RecordMemberships(m);
+        writer.SaveIfDue(true, kSavedAt);
+    }
+    DeviceCache reader(config, {"sdk", "dev", ""}, Logger{});
+    CHECK(reader.Load(kSavedAt + 1000).has_value());
 }

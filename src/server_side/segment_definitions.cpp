@@ -4,9 +4,11 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #include "runtime/sync.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -40,7 +42,13 @@ public:
         const std::size_t threads = std::min(kMaxSegmentWorkers, work.size());
         std::vector<std::thread> pool;
         pool.reserve(threads > 0 ? threads - 1 : 0);
-        for (std::size_t t = 1; t < threads; ++t) pool.emplace_back(worker);
+        for (std::size_t t = 1; t < threads; ++t) {
+            try {
+                pool.push_back(runtime::StartThread(worker));
+            } catch (const std::system_error&) {
+                break;  // The threads that did start and this one share the queue: nothing is left undone.
+            }
+        }
         worker();
         for (auto& t : pool) t.join();
         if (all_ok) sync_.health().RecordSuccess(Resource::kSegments);

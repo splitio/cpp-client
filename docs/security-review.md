@@ -23,7 +23,9 @@ consumer, OpenFeature, the build and the dependency pins, the live-check and soa
 - Certificate and host verification are libcurl's defaults: no `CURLOPT_SSL_VERIFYPEER` or `VERIFYHOST` override exists in
   the source.
 - Custom CA replaces the default trust (the compiled-in file and directory are cleared), and Secure Transport, which would
-  ignore it, is refused. A pin that the backend cannot apply fails the request instead of being skipped.
+  ignore it, is refused. A pin that the backend cannot apply fails the request instead of being skipped, and a pin
+  entry that is unusable (an empty list, an empty pin, or a pin containing `;`) is rejected when the factory is created.
+  Host patterns ignore case and one trailing dot, so `sdk.split.io.` is pinned like `sdk.split.io`.
 - Redirects are limited to http and https, and never leave https once a request started there.
 - Base URLs reject embedded credentials, query strings, fragments and control characters. Header names and values reject
   CR, LF and NUL, including from the header hook and the proxy token. Hook headers cannot replace the SDK's own.

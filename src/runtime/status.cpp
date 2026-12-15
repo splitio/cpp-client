@@ -30,7 +30,16 @@ bool Health::IsReady() const {
 
 bool Health::WaitReady(std::chrono::milliseconds timeout) const {
     std::unique_lock<std::mutex> lock(mutex_);
-    return ready_changed_.wait_for(lock, timeout, [&] { return state_.ready; });
+    ready_changed_.wait_for(lock, timeout, [&] { return state_.ready || closed_; });
+    return state_.ready;
+}
+
+void Health::Close() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+    }
+    ready_changed_.notify_all();
 }
 
 Status Health::status() const {

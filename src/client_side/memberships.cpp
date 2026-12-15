@@ -4,9 +4,12 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <system_error>
 #include <thread>
 
 #include "runtime/sync.hpp"
+#include "runtime/test_hooks.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -43,7 +46,7 @@ public:
             for (const auto& name : added) names.insert(name);
             for (const auto& name : removed) names.erase(name);
             cn = change_number;
-            Store(std::move(next), changed);
+            if (!StoreIfLive(std::move(next), changed)) return false;
         }
         Finish(changed);
         return true;
@@ -57,7 +60,11 @@ public:
     }
 
     // After this the feed stores nothing more: a fetch already under way ends without writing.
-    void Retire() noexcept { retired_.store(true); }
+    // Waits only for a store that is under way, so the caller can remove the stored memberships afterwards.
+    void Retire() {
+        std::lock_guard<std::mutex> lock(commit_mutex_);
+        retired_.store(true);
+    }
     bool retired() const noexcept { return retired_.load(); }
 
 private:
@@ -87,13 +94,24 @@ private:
             next.large_segments.insert(fetched.large_segments.begin(), fetched.large_segments.end());
             next.segments_change_number = fetched.segments_change_number;
             next.large_segments_change_number = fetched.large_segments_change_number;
-            Store(std::move(next), changed);
+            MembershipsBeforeStoreHook::Run(key_);
+            if (!StoreIfLive(std::move(next), changed)) return false;
             sync_.health().RecordSuccess(Resource::kSegments);
             first = !loaded_;
             loaded_ = true;
         }
         Finish(changed);
+        MembershipsStoredHook::Run(key_);
         if (first && on_loaded_) on_loaded_(key_);
+        return true;
+    }
+
+    // Stores unless the feed was retired, and does so atomically with Retire: a store that has begun is finished
+    // before Retire returns, and none begins afterwards, so removing the key's memberships after Retire is final.
+    bool StoreIfLive(MembershipState next, NameSet& changed) {
+        std::lock_guard<std::mutex> lock(commit_mutex_);
+        if (retired_.load()) return false;
+        Store(std::move(next), changed);
         return true;
     }
 
@@ -119,6 +137,8 @@ private:
     const bool persist_;
     const std::function<void(const std::string&)> on_loaded_;
     std::atomic<bool> retired_{false};
+    // Serializes the stores with Retire. Never held while waiting for the network.
+    std::mutex commit_mutex_;
     // Keeps a fetch and its application together.
     std::mutex mutex_;
     bool loaded_ = false;
@@ -170,11 +190,20 @@ public:
         auto feed = Make(key, false);
         feeds_[key] = feed;
         auto done = std::make_shared<std::atomic<bool>>(false);
-        starters_.push_back({std::thread([this, feed, done] {
-                                 Start(feed);
-                                 done->store(true);
-                             }),
-                             done});
+        try {
+            starters_.push_back({StartThread([this, feed, done] {
+                                     Start(feed);
+                                     done->store(true);
+                                 }),
+                                 done});
+        } catch (const std::system_error&) {
+            // Nothing will ever fetch this key: forget it, so a later AddKey can try again and the caller
+            // (which removes the events scope it added) is not left with a key that is served but never loads.
+            feeds_.erase(key);
+            keys_->Remove(key);
+            sync_.logger().Error("Could not start the thread that loads the memberships of a new key.");
+            return false;
+        }
         return true;
     }
 

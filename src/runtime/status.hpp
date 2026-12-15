@@ -35,14 +35,17 @@ public:
     void SetMode(SyncMode mode);
     void SetReady();
     bool IsReady() const;
-    // Blocks until ready or `timeout` elapses. Returns readiness.
+    // Blocks until ready, closed or `timeout` elapses. Returns readiness.
     bool WaitReady(std::chrono::milliseconds timeout) const;
+    // Wakes the WaitReady callers (now and later) without making the backend ready: it is shutting down.
+    void Close();
     Status status() const;
 
 private:
     mutable std::mutex mutex_;
     mutable std::condition_variable ready_changed_;
     Status state_;
+    bool closed_ = false;
 };
 
 // A stop request that interruptible sleeps observe. Shared by the background threads.

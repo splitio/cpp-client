@@ -92,8 +92,10 @@ struct TlsConfig {
     // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
     std::optional<std::string> client_identity_pem;
     // Public-key pins by host, each in libcurl syntax `sha256//<base64 SHA-256 of the SPKI>`.
-    // A host matches exactly, or `*.example.com` matches one subdomain label. A connection to a
-    // pinned host that presents a key matching no pin fails. Keep a spare pin for rotation. Not
+    // A host matches exactly, or `*.example.com` matches one subdomain label; case and one trailing dot
+    // (`sdk.split.io.`) are ignored. A connection to a pinned host that presents a key matching no pin
+    // fails. Keep a spare pin for rotation. An entry with an empty list, an empty pin or a pin that
+    // contains ';' is rejected when the factory is created (SdkError, kStart), never skipped. Not
     // every libcurl TLS backend supports pinning; an unsupported one fails the request with a
     // configuration error instead of silently skipping the pin.
     std::map<std::string, std::vector<std::string>> pinned_public_keys;
@@ -175,7 +177,10 @@ struct CommonConfig {
     bool sync_enabled = true;
     // Retry the initial synchronization in the background until it succeeds.
     bool retry_enabled = true;
-    // How long `Destroy()` may spend flushing impressions, events and telemetry.
+    // How long each flush phase of `Destroy()` may take. There are two phases: the delivery thread ends (a request it
+    // has in flight is cut after this long), then the final flush of impressions, events and telemetry gets a full
+    // timeout of its own. `Destroy()` may therefore take up to about twice `flush_timeout`, plus the time to join
+    // the SDK's threads.
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the

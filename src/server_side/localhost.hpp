@@ -94,6 +94,8 @@ private:
     std::atomic<std::thread::id> worker_id_{};
 
     // Last content applied, so unchanged files are skipped (Python compares digests).
+    // Default seed for flags that have none. Fixed per instance so an unchanged file keeps the same content.
+    const std::int64_t default_seed_ = NowMs() / 1000;
     std::mutex applied_mutex_;
     std::optional<std::string> applied_definitions_;
     std::map<std::string, std::string> applied_segments_;

@@ -383,6 +383,33 @@ SPLIT_TEST(localhost_background_refresh_picks_up_file_changes) {
     CHECK(localhost.status().mode == SyncMode::kIdle);
 }
 
+// A flag without `seed`/`trafficAllocationSeed` gets a default one. It must not change from one refresh to the
+// next, or every refresh would look like a change and re-bucket the flag.
+SPLIT_TEST(localhost_json_flag_without_a_seed_is_not_reported_as_changed_by_every_refresh) {
+    Setup s;
+    Json flag = MakeFlag("f1");
+    flag.erase("seed");
+    flag.erase("trafficAllocationSeed");
+    s.Write("flags.json", Definitions({flag}, 10));
+    LocalhostConfig config = s.Config("flags.json");
+    config.refresh_enabled = true;
+    config.features_refresh_rate = 100ms;
+    config.segments_refresh_rate = 100ms;
+    Localhost localhost(config, s.MakeSink(), s.MakeLogger());
+    localhost.Start();
+    CHECK(localhost.BlockUntilReady(5s));
+    const auto first = s.EventCount(InternalEvent::kFlagsUpdated);
+    std::this_thread::sleep_for(1500ms);
+    CHECK_EQ(s.EventCount(InternalEvent::kFlagsUpdated), first);
+
+    Json other = MakeFlag("f2");
+    other.erase("seed");
+    other.erase("trafficAllocationSeed");
+    s.Write("flags.json", Definitions({flag, other}, 20));
+    CHECK(WaitUntil([&] { return s.EventCount(InternalEvent::kFlagsUpdated) == first + 1; }));
+    localhost.stop();
+}
+
 // A refresh period that is not positive falls back to the default (30 s) instead of spinning at 1 ms.
 SPLIT_TEST(localhost_non_positive_refresh_periods_fall_back_to_the_default) {
     Setup s;

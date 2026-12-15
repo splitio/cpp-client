@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -21,6 +22,7 @@
 #include "core/push.hpp"
 #include "runtime/api.hpp"
 #include "runtime/flavor.hpp"
+#include "runtime/thread_start.hpp"
 
 namespace split::runtime {
 
@@ -541,24 +543,39 @@ bool WaitUnlessCancelled(Context& ctx, Millis wait, const std::function<bool()>&
     return false;
 }
 
+// A failed streaming authentication: reports it and tells the supervisor whether to try again. A request that
+// Destroy() aborted in flight is not an error to report.
+void OnAuthFailure(Context& ctx, std::uint64_t generation, const ApiError& e, const std::function<bool()>& cancelled) {
+    if (cancelled()) return;
+    const bool client_error = e.status() && *e.status() >= 400 && *e.status() < 500;
+    if (client_error) ctx.Record(PushTelemetry::Kind::kAuthRejection);
+    // A 4xx other than 408 (timeout) and 429 (rate limit) means the request itself is refused, typically a wrong
+    // SDK key: retrying the same request cannot succeed. Streaming stays off and polling goes on (like pushEnabled
+    // false); the error is logged once, because no retry follows.
+    if (client_error && *e.status() != 408 && *e.status() != 429) {
+        ctx.logger.Error("Streaming authentication was rejected with HTTP status " + std::to_string(*e.status()) +
+                         "; streaming is disabled and the SDK continues with polling. Check the SDK key.");
+        ctx.Feedback(generation, core::PushStatus::kNonRetryableError);
+        return;
+    }
+    if (!e.status()) ctx.logger.Error("Exception raised while authenticating");
+    ctx.logger.Error("error performing sse auth request.");
+    ctx.logger.Debug(std::string("auth error: ") + e.what());
+    if (!cancelled()) ctx.Feedback(generation, core::PushStatus::kRetryableError);
+}
+
 // One round of the connection flow: authenticate, connect, read events. True when the token is to be
 // refreshed and the flow goes on; false when the connection thread is done.
 bool ConnectOnce(const std::shared_ptr<Context>& ctx, std::uint64_t generation, const std::atomic<bool>& cancel,
                  core::PushStatusTracker& tracker, RefreshPacer& pacer) {
-    const auto cancelled = [&] { return cancel.load() || ctx->stop->StopRequested(); };
+    const std::function<bool()> cancelled = [&] { return cancel.load() || ctx->stop->StopRequested(); };
     core::Token token;
     // Read first: a key added while the token is being fetched is not in it.
     const std::uint64_t keys_version = ctx->sync->segment_feed().keys_version();
     try {
         token = ctx->auth.Authenticate();
     } catch (const ApiError& e) {
-        // Destroy() aborts a request in flight; that is not an error to report.
-        if (cancelled()) return false;
-        if (e.status() && *e.status() >= 400 && *e.status() < 500) ctx->Record(PushTelemetry::Kind::kAuthRejection);
-        if (!e.status()) ctx->logger.Error("Exception raised while authenticating");
-        ctx->logger.Error("error performing sse auth request.");
-        ctx->logger.Debug(std::string("auth error: ") + e.what());
-        if (!cancelled()) ctx->Feedback(generation, core::PushStatus::kRetryableError);
+        OnAuthFailure(*ctx, generation, e, cancelled);
         return false;
     }
     if (!token.push_enabled) {
@@ -622,6 +639,20 @@ struct AppliedUpdate {
     bool changed_rbs = false;
 };
 
+// Mirrors a stored instant update into the device cache, as a fetch does, so a restart does not read an older
+// definition under a newer change number. Runs under the flag fetch lock; the cache is saved after it is released.
+void RecordInstantUpdate(SyncContext& sync, const core::Json& definition, const core::DefinitionUpdate& update,
+                         UpdateFromSse kind) {
+    const auto& cache = sync.cache();
+    if (!cache) return;
+    SplitChanges changes;
+    Changes& page = kind == UpdateFromSse::kSplit ? changes.ff : changes.rbs;
+    page.d.push_back(definition);
+    page.s = update.previous_change_number.value_or(-1);
+    page.t = update.change_number;
+    cache->RecordFlags(changes, false);
+}
+
 // Stores an instant update when it is the next one. False when a fetch is needed instead. Throws
 // core::ParseError or std::runtime_error for a payload that cannot be applied. Runs under the flag
 // fetch lock, so a fetch or proxy spec reset cannot interleave with the check and the write.
@@ -642,6 +673,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
         std::vector<core::Flag> flags;
         flags.push_back(std::move(*flag));
         std::tie(applied.segments, applied.changed_flags) = sync.storage().UpdateFlags(std::move(flags), cn, false);
+        RecordInstantUpdate(sync, *definition, update, kind);
     } else {
         auto rbs = sync.ParseRbs(*definition);
         if (!rbs) throw std::runtime_error("invalid rule-based segment definition");
@@ -649,6 +681,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
         list.push_back(std::move(*rbs));
         std::tie(applied.segments, applied.changed_rbs) =
             sync.storage().UpdateRuleBasedSegments(std::move(list), cn, false);
+        RecordInstantUpdate(sync, *definition, update, kind);
     }
     return true;
 }
@@ -688,6 +721,7 @@ bool ApplyInstantUpdate(Context& ctx, const core::DefinitionUpdate& update, Upda
     SyncContext& sync = *ctx.sync;
     AppliedUpdate applied;
     if (!sync.WithFlagLock([&] { return StoreInstantUpdate(sync, update, kind, applied); })) return false;
+    if (sync.cache()) sync.cache()->SaveIfDue(false, NowMs());
     // Event callbacks must not run under the fetch lock.
     if (!applied.changed_flags.empty()) sync.Emit(InternalEvent::kFlagsUpdated, applied.changed_flags);
     if (applied.changed_rbs) sync.Emit(InternalEvent::kRuleBasedSegmentsUpdated, {});
@@ -902,15 +936,32 @@ public:
 
     // Runs until a stop is requested, then joins everything it started.
     void Run() {
-        std::thread flags([ctx = ctx_] { FlagWorker(ctx); });
-        std::thread segments([ctx = ctx_] { SegmentWorker(ctx); });
-        std::thread memberships([ctx = ctx_] { MembershipWorker(ctx); });
+        std::vector<std::thread> workers;
+        try {
+            workers.push_back(StartThread([ctx = ctx_] { FlagWorker(ctx); }));
+            workers.push_back(StartThread([ctx = ctx_] { SegmentWorker(ctx); }));
+            workers.push_back(StartThread([ctx = ctx_] { MembershipWorker(ctx); }));
+        } catch (const std::system_error&) {
+            // Without all three workers the pushed updates cannot be applied: stop the ones that started and
+            // let the caller fall back to polling.
+            ctx_->flags.Close();
+            ctx_->segments.Close();
+            ctx_->memberships.Close();
+            for (auto& t : workers) t.join();
+            throw HttpError(HttpError::Kind::kTransport, "could not start the streaming worker threads");
+        }
         Guarded(ctx_->logger, "the streaming supervisor", [&] { StartStream(); });
         while (!stop_->StopRequested() && !terminal_) {
             const auto message = ctx_->status.Recv(Millis(100));
             if (message && message->first == generation_) {
                 Guarded(ctx_->logger, "the streaming supervisor", [&] { Handle(message->second); });
             }
+        }
+        if (terminal_ && !polling_ && !stop_->StopRequested()) {
+            // No thread could be started for the polling: this one polls, so synchronization does not stop.
+            ctx_->logger.Info("polling on the streaming supervisor thread");
+            ReportPolling();
+            RunPolling(ctx_, features_rate_, segments_rate_, *stop_);
         }
         while (terminal_ && !stop_->WaitFor(Millis(3'600'000))) {
         }
@@ -921,9 +972,7 @@ public:
         ctx_->segments.Close();
         ctx_->memberships.Close();
         for (auto& t : retired_) t.join();
-        flags.join();
-        segments.join();
-        memberships.join();
+        for (auto& t : workers) t.join();
     }
 
 private:
@@ -985,8 +1034,18 @@ private:
         ++generation_;
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         const std::uint64_t generation = generation_;
-        stream_ = Connection{
-            cancel, std::thread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); })};
+        try {
+            // The thread starts first and the aggregate is built after: when the start throws, GCC 11 does not destroy
+            // an already initialized member of a braced initializer (it leaked `cancel`).
+            std::thread thread =
+                StartThread([ctx = ctx_, generation, cancel] { HandleConnection(ctx, generation, cancel); });
+            stream_ = Connection{cancel, std::move(thread)};
+        } catch (const std::system_error&) {
+            ctx_->logger.Error("Could not start the streaming connection thread; switching to polling.");
+            ctx_->workers_enabled.store(false);
+            terminal_ = true;
+            SetPolling();
+        }
     }
 
     void StopStream() {
@@ -1003,13 +1062,25 @@ private:
         polling_.reset();
     }
 
+    // Polling mode is reported only while something polls. When the polling thread cannot be started, the mode is
+    // left as it was, and a terminal supervisor polls on its own thread (see Run).
     void SetPolling() {
         if (!polling_) {
             auto child = stop_->Child();
-            polling_ = Polling{child, std::thread([ctx = ctx_, child, f = features_rate_, s = segments_rate_] {
-                                   RunPolling(ctx, f, s, *child);
-                               })};
+            try {
+                // Started before the aggregate is built, for the same reason as in StartStream.
+                std::thread thread = StartThread(
+                    [ctx = ctx_, child, f = features_rate_, s = segments_rate_] { RunPolling(ctx, f, s, *child); });
+                polling_ = Polling{child, std::move(thread)};
+            } catch (const std::system_error&) {
+                ctx_->logger.Error("Could not start the polling thread; synchronization is paused.");
+                return;
+            }
         }
+        ReportPolling();
+    }
+
+    void ReportPolling() {
         sync_->health().SetMode(SyncMode::kPolling);
         ctx_->RecordEvent(StreamingEventType::kSyncModeUpdate, event_data::kSyncModePolling);
     }

@@ -93,8 +93,8 @@ Verdicts: **MATCH**, **INTENTIONAL-DIFFERENCE** (a reason is written in the note
 | 65 | No retry for 4xx; Thin spec lists 400/401/403/404/405/413/422/429 | Thin spec, "Retry policies" | `runtime/api.hpp:38` (`IsClientErrorStatus` = 4xx except 408 and 429) | `sync_client_errors_are_not_retried_by_the_initial_sync` (retries 408/429/5xx) | INTENTIONAL-DIFFERENCE | 429 and 408 are retried, like Dart `classifyStatus` (transient). The Thin spec is written for the remote-evaluator thin client. The reason is documented in the README, `client_side.hpp` and `api.hpp`. |
 | 66 | 414 (URI too long) stops sync with an error and is not retried | Dart `classifyStatus` | `runtime.cpp:152-157` | `sync_uri_too_long_is_not_retried`; `delivery_uri_too_long_stops_synchronization_with_an_error` | MATCH | |
 | 67 | Impression and event posts: 4xx drops the batch; transient errors are retried | Dart `BatchSubmitter` | `runtime/delivery.cpp:62-66,132,164,194` | `delivery_client_error_statuses_drop_the_batch_and_transient_ones_are_retried` | MATCH | |
-| 68 | Dart retries a failed batch once on the next flush, then drops it | Dart `BatchSubmitter` | `runtime/recorder.cpp` keeps failed bulks, bounded by queue size | `recorder_failed_bulks_come_back_first_and_are_bounded`; `delivery_destroy_retries_every_failed_post_until_delivered` | INTENTIONAL-DIFFERENCE | C++ keeps a failed batch until it is delivered or the queue bound drops it. Better for flaky device networks. Not documented. Now documented in the README and `client_side.hpp`. |
-| 69 | 401/403 on impressions and events | Dart (`authFailure`) | `delivery.cpp:62-66` keeps the batch and posts once per flush | `delivery_destroy_does_not_retry_when_the_key_is_refused` | INTENTIONAL-DIFFERENCE | The key may be accepted later. Code comment only. Now documented in the README and `client_side.hpp`. |
+| 68 | Dart retries a failed batch once on the next flush, then drops it | Dart `BatchSubmitter` | `runtime/delivery.cpp` and `runtime/recorder.cpp`: a failed bulk in a periodic run is requeued and retried once on the next run, then dropped with a warning; Destroy/Flush keep failures queued | `recorder_failed_bulks_come_back_first_and_are_bounded`; `delivery_destroy_retries_every_failed_post_until_delivered` | MATCH | Same as Dart `BatchSubmitter` and JS `submitter.ts` (JS events are not retried at all). A device offline for about two push periods (about 20 s with the 10 s device default) loses the failed bulk. Documented in the README and `client_side.hpp`. |
+| 69 | 401/403 on impressions and events | Dart (`authFailure`) | `delivery.cpp` `IsPermanent` excludes 401/403, so they follow the retry-once-then-drop path of row 68 | `delivery_destroy_does_not_retry_when_the_key_is_refused` | MATCH | Not kept: a refused key is retried once on the next run, then dropped. Destroy/Flush post once and keep it queued. |
 | 70 | SDK sends `SplitSDKVersion: cpp_st-<ver>` (`cpp_mt-` server-side) | SDK Basics; task brief | `src/version.cpp:13,15`; `runtime/http.cpp:109` | `client_side_flavor_sends_cpp_st_version`; `server_side_flavor_sends_cpp_mt_version`; `the_two_flavors_report_different_versions_on_the_wire`; `each_flavor_has_its_own_well_formed_sdk_version` | MATCH | |
 | 71 | `Authorization: Bearer <sdk key>` | SDK Basics | `runtime/http.cpp` | `http_sends_sdk_headers_and_keeps_reserved_ones` | MATCH | |
 | 72 | IP and hostname are server-side only | HDH; SDK Basics | `src/sdk/config.cpp:238-240`; `flavor.cpp:120` `ReportsHost() == false`; `http.cpp:111-112` | `http_device_rejects_zero_response_limit_and_never_sends_machine_identifiers`; `http_metadata_skips_machine_when_ip_unknown` | MATCH | `Config::ip_addresses_enabled` defaults to true but the client-side flavor ignores it. |
@@ -134,8 +134,8 @@ Run `awk` on the table to recount if you edit it. After the fixes of branch `fea
 
 | Verdict | Rows |
 |---|---|
-| MATCH | 78 |
-| INTENTIONAL-DIFFERENCE | 16 |
+| MATCH | 80 |
+| INTENTIONAL-DIFFERENCE | 14 |
 | GAP | 0 |
 
 ## 3. Gaps, with suggested fixes
@@ -160,7 +160,7 @@ Status: all five are closed. Gaps 1 to 4 were fixed in code with tests (rows 36,
 | Keys are not trimmed (7) | Yes, with the reason (`client_side.hpp` Keys, README). Decision: keep no trim; Dart differs. |
 | 429 and 408 are retried (65) | Yes: README, `client_side.hpp`, `api.hpp` |
 | `impressions_queue_size` 10000, `events_queue_size` 10000, `events_push_rate` 10 s, first-push window 0 (58-60) | Yes: `config.hpp` and README give the rationale and the JS/mobile figures |
-| Failed batches are kept until delivered or bounded (68), 401/403 batches kept (69) | Yes: README and `client_side.hpp` |
+| Failed batches are retried once, then dropped (68), 401/403 follow the same path (69) | Yes: README and `client_side.hpp` |
 | NoOp client never fires TIMED_OUT (42) | Yes: README, `client_side.hpp`, `docs/dart-parity-audit.md` B4 |
 | `SplitSDKClientKey` sent on the SSE stream only (72b) | Yes: README and `client_side.hpp` (verified in `push.cpp`, `flavor.cpp`; not against the live service) |
 | Timeout unit is `std::chrono` (30) | Implicit in the type |

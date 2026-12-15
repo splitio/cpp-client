@@ -212,6 +212,10 @@ void CopyNetwork(const CommonConfig& config, runtime::RuntimeConfig& rc) {
     rc.tls.ca_pem = config.tls.ca_pem;
     rc.tls.client_identity_pem = config.tls.client_identity_pem;
     rc.tls.pinned_public_keys = config.tls.pinned_public_keys;
+    // A pin that cannot be applied would leave its host unpinned: refuse it here, before anything starts.
+    if (const auto problem = runtime::PinConfigProblem(rc.tls)) {
+        throw SdkError(SdkError::Kind::kStart, "factory instantiation: " + *problem);
+    }
     rc.header_hook = config.header_hook;
 }
 
@@ -284,6 +288,10 @@ Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const Pro
     ApplyFlagSets(config, rc, logs, consumer);
     DescribeForTelemetry(config, rc);
     return Sanitized{std::move(rc), SanitizedFallbacks(config, logs)};
+}
+
+core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonConfig& config, core::Logs& logs) {
+    return SanitizedFallbacks(config, logs);
 }
 
 }  // namespace detail

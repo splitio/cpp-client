@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -501,6 +502,41 @@ SPLIT_TEST(sdk_block_until_ready_timeout_is_recorded_and_fires_event) {
     CHECK_EQ(stats["nR"].get<std::int64_t>(), 1);
     CHECK(!inner->status().ready);
     inner->Destroy();
+}
+
+// Destroy() wakes a caller blocked in BlockUntilReady() at once, instead of leaving it to wait out its timeout.
+SPLIT_TEST(sdk_destroy_wakes_a_caller_blocked_in_block_until_ready) {
+    split::server_side::Config config = MakeLocalhostConfig();
+    config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:9");
+    config.streaming_enabled = false;
+    config.flush_timeout = 100ms;
+    auto inner = split::detail::Inner::Create(split::detail::ServerSideEdition(), "wake-test-key", config,
+                                              split::detail::ServerProductConfig(config), std::nullopt);
+    std::atomic<bool> started{false};
+    std::atomic<bool> returned{false};
+    std::optional<split::SdkError::Kind> kind;
+    std::thread waiter([&] {
+        started = true;
+        try {
+            // Long enough that only a wake-up from Destroy() ends it within the 5 seconds checked below; short
+            // enough that a failing run does not hang.
+            inner->BlockUntilReady(8s);
+        } catch (const split::SdkError& e) {
+            kind = e.kind();
+        }
+        returned = true;
+    });
+    CHECK(WaitUntil([&] { return started.load(); }));
+    std::this_thread::sleep_for(200ms);
+    CHECK(!returned.load());
+    const auto before = std::chrono::steady_clock::now();
+    inner->Destroy();
+    const bool woke = WaitUntil([&] { return returned.load(); });
+    const auto took = std::chrono::steady_clock::now() - before;
+    waiter.join();
+    CHECK(woke);
+    CHECK(took < 5s);
+    CHECK(kind == std::optional<split::SdkError::Kind>(split::SdkError::Kind::kStart));
 }
 
 SPLIT_TEST(sdk_ready_event_and_impression_listener) {

@@ -290,6 +290,97 @@ SPLIT_TEST(delivery_flush_on_destroy_is_bounded_by_timeout) {
     CHECK(!lines.empty() && lines[0].find("2 impressions, 3 events") != std::string::npos);
 }
 
+// The delivery thread can be inside the init-config post and its retry waits (0.5 s, then 1 s) when the
+// factory is destroyed. Stopping ends those at once, and the final flush has a full timeout of its own, so
+// the queued impressions still reach the server.
+SPLIT_TEST(delivery_destroy_during_a_failing_config_post_still_flushes_the_queued_impressions) {
+    Harness h;
+    h.Fail("/api/v1/metrics/config", 503, 1000);
+    RuntimeConfig c = h.config();
+    c.flush_timeout = Millis(1000);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
+    // Let the delivery thread enter the config post and its first wait.
+    CHECK(h.WaitFor([&] { return !h.Posts("/api/v1/metrics/config").empty(); }, std::chrono::milliseconds(3000)));
+    const Millis took = Stop(*rt);
+    CHECK(took < Millis(2500));
+    const auto imps = h.Posts("/api/testImpressions/bulk");
+    CHECK_EQ(imps.size(), static_cast<std::size_t>(1));
+    CHECK(h.Lines("timed out").empty());
+}
+
+// A full queue signals a flush on every record. With a failing backend that must not turn into one failed
+// POST per recorded item: the failed bulk waits for its one retry on the next scheduled run.
+SPLIT_TEST(delivery_full_queue_with_a_failing_backend_does_not_post_once_per_record) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100000);
+    h.Fail("/api/events/bulk", 503, 100000);
+    RuntimeConfig c = h.config();
+    c.impressions_queue_size = 10;
+    c.impressions_bulk_size = 5;
+    c.events_queue_size = 10;
+    c.events_bulk_size = 5;
+    c.flush_timeout = Millis(200);
+    auto rt = Start(c);
+    for (int i = 0; i < 1000; ++i) {
+        rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k" + std::to_string(i))});
+        rt->recorder()->RecordEvent(MakeEvent("e" + std::to_string(i)), 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    // One failed post per kind so far, and no retry before the next scheduled run (an hour away).
+    CHECK(h.Posts("/api/testImpressions/bulk").size() <= 3);
+    CHECK(h.Posts("/api/events/bulk").size() <= 3);
+    CHECK(!h.Posts("/api/testImpressions/bulk").empty());
+    CHECK(!h.Posts("/api/events/bulk").empty());
+    Stop(*rt);
+}
+
+SPLIT_TEST(delivery_consent_discard_clears_scheduled_retries_before_fresh_data) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100);
+    h.Fail("/api/events/bulk", 503, 100);
+    RuntimeConfig config = h.config();
+    auto telemetry = std::make_shared<TelemetryStorage>();
+    auto recorder = std::make_shared<Recorder>(config, telemetry);
+    const HttpClient http(config);
+    DataSync data(recorder, Senders(http, *telemetry, config, SdkMetadata::FromConfig(config)),
+                  std::make_shared<InMemoryStorage>(), config, Clock::now());
+    recorder->RecordTreatment(kTreatment, 1, {MakeImpression("old")});
+    CHECK(recorder->RecordEvent(MakeEvent("old"), 1));
+    CHECK(!data.SyncImpressions(true));
+    CHECK(!data.SyncEvents(true));
+    recorder->set_consent(Consent::kDeclined);
+    recorder->set_consent(Consent::kGranted);
+    CHECK(data.SyncImpressions(true) == std::optional<std::size_t>(0));
+    CHECK(data.SyncEvents(true) == std::optional<std::size_t>(0));
+
+    recorder->RecordTreatment(kTreatment, 1, {MakeImpression("fresh")});
+    CHECK(recorder->RecordEvent(MakeEvent("fresh"), 1));
+    CHECK(!data.SyncImpressions(true));
+    CHECK(!data.SyncEvents(true));
+    CHECK(recorder->Pending() == std::make_pair(std::size_t{1}, std::size_t{1}));
+    CHECK_EQ(telemetry->counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
+}
+
+// A failed bulk is retried once on the next scheduled run and then dropped, with a warning.
+SPLIT_TEST(delivery_a_bulk_failing_on_its_scheduled_retry_is_dropped) {
+    Harness h;
+    h.Fail("/api/testImpressions/bulk", 503, 100000);
+    RuntimeConfig c = h.config();
+    c.impressions_refresh_rate = Millis(300);
+    c.flush_timeout = Millis(200);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    CHECK(h.WaitFor([&] { return h.Posts("/api/testImpressions/bulk").size() >= 2; }, Millis(3000)));
+    CHECK(h.WaitFor([&] { return !h.Lines("were dropped: the retry").empty(); }, Millis(3000)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    CHECK_EQ(h.Posts("/api/testImpressions/bulk").size(), static_cast<std::size_t>(2));
+    CHECK(rt->recorder()->Pending() == std::make_pair(std::size_t{0}, std::size_t{0}));
+    Stop(*rt);
+}
+
 SPLIT_TEST(delivery_destroy_retries_every_failed_post_until_delivered) {
     Harness h;
     for (const char* p : {"/api/testImpressions/bulk", "/api/events/bulk", "/api/testImpressions/count"})
@@ -369,6 +460,45 @@ SPLIT_TEST(delivery_client_error_statuses_drop_the_batch_and_transient_ones_are_
         CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(2));
         CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
     }
+}
+
+// A redirect on a POST must not turn the batch into a GET that "succeeds": the batch is not delivered, the
+// redirect target is never contacted, and the batch is posted again (a 3xx is not a client error).
+SPLIT_TEST(delivery_a_redirected_post_is_not_counted_as_delivered) {
+    std::atomic<int> redirected{0};
+    std::atomic<int> target_hits{0};
+    MockServer server([&](const Request& r) -> Response {
+        if (r.path == "/target") {
+            ++target_hits;
+            return {200, ""};
+        }
+        if (r.method == "GET") return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+        if (r.path == "/api/events/bulk" && redirected.fetch_add(1) == 0) {
+            Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return {200, ""};
+    });
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.streaming_enabled = false;
+    c.impressions_mode = ImpressionsMode::kDebug;
+    c.features_refresh_rate = Millis(3'600'000);
+    c.segments_refresh_rate = Millis(3'600'000);
+    c.impressions_refresh_rate = Millis(3'600'000);
+    c.events_push_rate = Millis(3'600'000);
+    c.metrics_refresh_rate = Millis(3'600'000);
+    c.flush_timeout = Millis(5000);
+    auto rt = Start(c);
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    const auto telemetry = rt->telemetry();
+    CHECK(rt->stop());
+    std::size_t posts = 0;
+    for (const auto& r : server.requests()) posts += r.method == "POST" && r.path == "/api/events/bulk" ? 1 : 0;
+    CHECK_EQ(posts, static_cast<std::size_t>(2));  // the redirected post failed and was sent again
+    CHECK_EQ(target_hits.load(), 0);
+    CHECK_EQ(telemetry->counter(Counter::kEventsDropped), static_cast<std::int64_t>(0));
 }
 
 SPLIT_TEST(delivery_destroy_posts_kinds_concurrently) {

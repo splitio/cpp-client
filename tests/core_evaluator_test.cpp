@@ -320,6 +320,9 @@ namespace {
 
 class SegmentData : public Data {
 public:
+    bool SegmentContains(std::string_view name, std::string_view key) const override {
+        return name == "blocked" && key == "bad";
+    }
     std::unordered_map<std::string, RuleBasedSegment> segments;
 
     const RuleBasedSegment* rule_based_segment(std::string_view name) const override {
@@ -344,20 +347,9 @@ RuleBasedSegment MakeSegment(const std::string& name, const Json& excluded) {
                                            {"excluded", excluded}});
 }
 
-}  // namespace
-
-// A key listed in a nested segment's excluded keys makes the outer segment stop looking at its
-// excluded segments (the reference implementation returns early here); any other key that the
-// nested segment matches is excluded from the outer one.
-SPLIT_TEST(evaluator_nested_rule_based_segment_excluded_keys_end_the_exclusion_check) {
-    SegmentData data;
-    data.segments.emplace("inner",
-                          MakeSegment("inner", Json{{"keys", Json::array({"bad"})}, {"segments", Json::array()}}));
-    data.segments.emplace(
-        "outer", MakeSegment("outer", Json{{"keys", Json::array()},
-                                           {"segments", Json::array({{{"name", "inner"}, {"type", "rule-based"}}})}}));
-    data.Add(Flag::FromJson(Json{
-        {"name", "f"},
+Flag RuleBasedSegmentFlag(const std::string& flag, const std::string& segment) {
+    return Flag::FromJson(Json{
+        {"name", flag},
         {"trafficTypeName", "user"},
         {"seed", 1},
         {"status", "ACTIVE"},
@@ -371,12 +363,37 @@ SPLIT_TEST(evaluator_nested_rule_based_segment_excluded_keys_end_the_exclusion_c
                         {{"combiner", "AND"},
                          {"matchers", Json::array({{{"matcherType", "IN_RULE_BASED_SEGMENT"},
                                                     {"negate", false},
-                                                    {"userDefinedSegmentMatcherData", {{"segmentName", "outer"}}}}})}}},
+                                                    {"userDefinedSegmentMatcherData", {{"segmentName", segment}}}}})}}},
                        {"partitions", Json::array({{{"treatment", "on"}, {"size", 100}}})},
-                       {"label", "rule"}}})}}));
+                       {"label", "rule"}}})}});
+}
+
+}  // namespace
+
+// A key in a nested segment's excluded keys is simply not in that nested segment (as in the JavaScript
+// and Dart SDKs): the outer segment keeps scanning its other excluded segments. Any other key that the
+// nested segment matches is excluded from the outer one.
+SPLIT_TEST(evaluator_nested_rule_based_segment_excluded_keys_mean_not_in_the_nested_segment) {
+    SegmentData data;
+    data.segments.emplace("inner",
+                          MakeSegment("inner", Json{{"keys", Json::array({"bad"})}, {"segments", Json::array()}}));
+    data.segments.emplace(
+        "outer", MakeSegment("outer", Json{{"keys", Json::array()},
+                                           {"segments", Json::array({{{"name", "inner"}, {"type", "rule-based"}}})}}));
+    // The standard segment "blocked" comes after the nested one and holds "bad".
+    data.segments.emplace(
+        "outer_later",
+        MakeSegment("outer_later", Json{{"keys", Json::array()},
+                                        {"segments", Json::array({{{"name", "inner"}, {"type", "rule-based"}},
+                                                                  {{"name", "blocked"}, {"type", "standard"}}})}}));
+    data.Add(RuleBasedSegmentFlag("f", "outer"));
+    data.Add(RuleBasedSegmentFlag("g", "outer_later"));
     LocalEvaluator evaluator;
     CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("on"));
     CHECK_EQ(evaluator.Evaluate(data, "good", std::nullopt, "f", nullptr).treatment, std::string("off"));
+    // "bad" is not in the nested segment, so the later excluded standard segment still excludes it.
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "g", nullptr).treatment, std::string("off"));
+    CHECK_EQ(evaluator.Evaluate(data, "other", std::nullopt, "g", nullptr).treatment, std::string("off"));
 }
 
 // A single partition is only taken for free when it covers everything; a smaller one still has to
@@ -399,6 +416,42 @@ SPLIT_TEST(evaluator_single_partition_smaller_than_the_whole_does_not_always_win
                                      {"partitions", Json::array({{{"treatment", "on"}, {"size", 0}}})},
                                      {"label", "rule"}}})}}));
     CHECK_EQ(LocalEvaluator().Evaluate(data, "k", std::nullopt, "f", nullptr).treatment, std::string("control"));
+}
+
+namespace {
+
+// Client-side data: the key "bad" is in the large segment "big".
+class LargeSegmentData : public SegmentData {
+public:
+    bool LargeSegmentContains(std::string_view name, std::string_view key) const override {
+        return name == "big" && key == "bad";
+    }
+    bool HasLargeSegments() const override { return true; }
+};
+
+Json LargeExclusion() {
+    return Json{{"keys", Json::array()}, {"segments", Json::array({{{"name", "big"}, {"type", "large"}}})}};
+}
+
+}  // namespace
+
+// A key in an excluded large segment is excluded client-side, as in the JavaScript SDK (Dart ignores them).
+SPLIT_TEST(evaluator_client_side_large_excluded_segment_excludes_its_members) {
+    LargeSegmentData data;
+    data.segments.emplace("outer", MakeSegment("outer", LargeExclusion()));
+    data.Add(RuleBasedSegmentFlag("f", "outer"));
+    LocalEvaluator evaluator;
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("off"));
+    CHECK_EQ(evaluator.Evaluate(data, "good", std::nullopt, "f", nullptr).treatment, std::string("on"));
+}
+
+// Server-side data has no large segments: the exclusion excludes nobody and does not fail the evaluation.
+SPLIT_TEST(evaluator_server_side_large_excluded_segment_excludes_nobody) {
+    SegmentData data;
+    data.segments.emplace("outer", MakeSegment("outer", LargeExclusion()));
+    data.Add(RuleBasedSegmentFlag("f", "outer"));
+    LocalEvaluator evaluator;
+    CHECK_EQ(evaluator.Evaluate(data, "bad", std::nullopt, "f", nullptr).treatment, std::string("on"));
 }
 
 SPLIT_TEST(evaluator_nested_evaluations_do_not_use_fallback_treatments) {

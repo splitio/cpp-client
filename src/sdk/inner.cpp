@@ -4,6 +4,7 @@
 
 #include "core/labels.hpp"
 #include "runtime/http.hpp"
+#include "runtime/test_hooks.hpp"
 
 namespace split::detail {
 
@@ -82,9 +83,10 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     inner->device_key_ = device_key;
     if (device_key) inner->flavor_ = rc.flavor;
     inner->logger_ = logger;
+    inner->fallback_config_ = sanitized.fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(sanitized.fallback));
     inner->options_ = core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile};
-    inner->flush_timeout_ = config.flush_timeout;
+    inner->flush_timeout_ = runtime::ClampDuration(config.flush_timeout);
     const auto [active, redundant] = RegisterFactory(sdk_key, logger);
     inner->registered_ = true;
     rc.telemetry_init.active_factories = active;
@@ -108,11 +110,23 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) { return CreateNoOp(MakeLogger(config.logger)); }
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) {
+    core::FallbackTreatmentsConfig fallback;
+    try {
+        // Warnings are dropped: the failed Create already reported what it could.
+        core::Logs logs;
+        fallback = SanitizeFallbacks(config, logs);
+    } catch (...) {
+        fallback = {};  // the configuration is what failed: answer control
+    }
+    return CreateNoOp(MakeLogger(config.logger), std::move(fallback));
+}
 
-std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger) {
+std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback) {
     std::shared_ptr<Inner> inner(new Inner());
     inner->logger_ = std::move(logger);
+    inner->fallback_config_ = fallback;
+    inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(fallback));
     inner->noop_ = true;
     inner->destroyed_ = true;
     return inner;
@@ -236,6 +250,7 @@ void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds ti
 }
 
 bool Inner::WaitReady(const std::string& key, std::chrono::milliseconds timeout) {
+    timeout = runtime::ClampDuration(timeout);
     if (noop_ || IsDestroyed() || Forked()) return false;
     const bool another_key = runtime_ && device_key_ && key != *device_key_;
     if (another_key && !flavor_->Serves(key)) return false;
@@ -290,6 +305,10 @@ void Inner::OnFlagsReady() {
 void Inner::OnMembershipsLoaded(const std::string& key) {
     bool ready = false;
     {
+        // A load that finishes after its key was removed (or removed and added again) is stale: the key counts
+        // as loaded only while it is served and its memberships are stored, which is what KeyReady reads.
+        std::lock_guard<std::mutex> key_lock(keys_mutex_);
+        if (!ServesKey(key) || !runtime_ || !runtime_->snapshot()->MembershipsLoaded(key)) return;
         std::lock_guard<std::mutex> lock(ready_mutex_);
         loaded_keys_.insert(key);
         ready = flags_ready_;
@@ -300,7 +319,7 @@ void Inner::OnMembershipsLoaded(const std::string& key) {
 
 std::shared_ptr<Inner> Inner::SharedNoOp() {
     std::lock_guard<std::mutex> lock(noop_mutex_);
-    if (!shared_noop_) shared_noop_ = CreateNoOp(logger_);
+    if (!shared_noop_) shared_noop_ = CreateNoOp(logger_, fallback_config_);
     return shared_noop_;
 }
 
@@ -311,23 +330,30 @@ bool Inner::AddKey(const std::string& key, const std::optional<std::string>& buc
         logger_.Error("client: the key is invalid; no client was created for it");
         return false;
     }
+    // One key operation at a time (never held while waiting or calling user code), so a key being added and
+    // removed together cannot be left half-served.
+    std::lock_guard<std::mutex> key_lock(keys_mutex_);
     if (flavor_->Serves(key)) return true;
     // The scope goes first so the events of the key's memberships find it.
     dispatcher_->AddScope(key);
     if (runtime_->AddKey(key)) {
+        runtime::KeyRegisteredHook::Run(key);
         ArmReadyTimer(key);
         return true;
     }
     if (flavor_->Serves(key)) return true;
     dispatcher_->RemoveScope(key);
-    logger_.Error("client: this factory already serves " + std::to_string(runtime::kMaxClientKeys) +
-                  " keys; destroy a client you no longer need first");
+    logger_.Error("client: the key could not be added: this factory serves at most " +
+                  std::to_string(runtime::kMaxClientKeys) +
+                  " keys (destroy a client you no longer need first), or a thread could not be started");
     return false;
 }
 
 bool Inner::RemoveKey(const std::string& key) {
     if (noop_ || !device_key_ || !runtime_ || IsDestroyed() || Forked()) return false;
-    if (key == *device_key_ || !runtime_->RemoveKey(key)) return false;
+    if (key == *device_key_) return false;
+    std::lock_guard<std::mutex> key_lock(keys_mutex_);
+    if (!runtime_->RemoveKey(key)) return false;
     {
         std::lock_guard<std::mutex> lock(ready_mutex_);
         loaded_keys_.erase(key);
@@ -345,6 +371,7 @@ bool Inner::DestroyKey(const std::string& key) {
 
 void Inner::StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created) {
     if (timeout <= std::chrono::milliseconds::zero()) return;
+    timeout = runtime::ClampDuration(timeout);
     ready_timeout_ = timeout;
     ready_deadline_ = created + timeout;
     ready_timer_ = std::make_unique<ReadyTimer>([this](const std::string& scope) { OnReadyTimeout(scope); });

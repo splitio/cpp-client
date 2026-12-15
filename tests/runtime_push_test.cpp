@@ -15,6 +15,7 @@
 #include "core/push.hpp"
 #include "mock_server.hpp"
 #include "runtime/runtime.hpp"
+#include "runtime/thread_start.hpp"
 #include "server_config.hpp"
 
 using namespace split::runtime;
@@ -419,6 +420,145 @@ SPLIT_TEST(push_updates_without_payload_fetch_and_kill_and_segment_updates_apply
     CHECK(Until([&] { return env.rt->snapshot()->SegmentChangeNumber("s1") == std::optional<std::int64_t>(7); }));
 }
 
+namespace {
+
+// A definition that cannot be parsed: the required "seed" is missing.
+Json MalformedFlag(const std::string& name, std::int64_t cn) {
+    Json flag = MakeFlag(name, cn, "bad");
+    flag.erase("seed");
+    return flag;
+}
+
+Json RuleBasedSegmentDefinition(std::int64_t cn, bool malformed) {
+    Json rbs{{"name", "r1"},
+             {"trafficTypeName", "user"},
+             {"changeNumber", cn},
+             {"status", "ACTIVE"},
+             {"excluded", {{"keys", Json::array()}, {"segments", Json::array()}}},
+             {"conditions",
+              Json::array({Json{{"conditionType", "WHITELIST"},
+                                {"label", "r"},
+                                {"matcherGroup",
+                                 {{"combiner", "AND"},
+                                  {"matchers", Json::array({Json{{"matcherType", "ALL_KEYS"}, {"negate", false}}})}}},
+                                {"partitions", Json::array()}}})}};
+    if (malformed) rbs.erase("trafficTypeName");
+    return rbs;
+}
+
+}  // namespace
+
+// A flag whose newer definition cannot be parsed is not served from its older definition: the change
+// number advances, so it is never refetched, and the flag reads as not found (control).
+SPLIT_TEST(push_flag_that_fails_to_parse_stops_serving_its_old_definition) {
+    std::vector<std::string> logs;
+    std::mutex log_mutex;
+    Env env(TokenOk(), [&](RuntimeConfig& c, SyncTimings&) {
+        c.logger = Logger([&](LogLevel, const std::string& m) {
+            std::lock_guard<std::mutex> lock(log_mutex);
+            logs.push_back(m);
+        });
+    });
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Treatment("f"), "v1");
+    env.Route("/api/splitChanges?since=1", Page({MalformedFlag("f", 3)}, 1, 3));
+    env.hub.Send(Message("xxxx_xxxx_splits", Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 3}}, 2));
+    CHECK(Until([&] { return env.rt->snapshot()->flag_change_number() == 3; }));
+    CHECK_EQ(env.Treatment("f"), "control");
+    std::lock_guard<std::mutex> lock(log_mutex);
+    bool warned = false;
+    for (const auto& m : logs)
+        warned |= m.find("\"f\"") != std::string::npos && m.find("could not be parsed") != std::string::npos;
+    CHECK(warned);
+}
+
+// Same for an instant update whose payload cannot be parsed (it falls back to a fetch).
+SPLIT_TEST(push_instant_update_that_fails_to_parse_stops_serving_the_old_definition) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    CHECK_EQ(env.Treatment("f"), "v1");
+    env.Route("/api/splitChanges?since=1", Page({MalformedFlag("f", 2)}, 1, 2));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "SPLIT_UPDATE"},
+                              {"changeNumber", 2},
+                              {"pcn", 1},
+                              {"c", 0},
+                              {"d", Base64(MalformedFlag("f", 2).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->flag_change_number() == 2; }));
+    CHECK_EQ(env.Treatment("f"), "control");
+}
+
+// A rule-based segment that fails to parse is dropped rather than kept at its older definition.
+SPLIT_TEST(push_rule_based_segment_that_fails_to_parse_is_dropped) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 5},
+                              {"pcn", -1},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(5, false).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 5; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") != nullptr);
+    env.Route(
+        "/api/splitChanges?since=1",
+        Response{200, Json{{"ff", {{"d", Json::array()}, {"s", 1}, {"t", 1}}},
+                           {"rbs", {{"d", Json::array({RuleBasedSegmentDefinition(6, true)})}, {"s", 5}, {"t", 6}}}}
+                          .dump()});
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 6},
+                              {"pcn", 5},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(6, true).dump())}},
+                         3));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 6; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") == nullptr);
+}
+
+// A flag that refers to a rule-based segment which was dropped because its new definition cannot be parsed: the
+// segment no longer exists, and the evaluator treats a missing rule-based segment as an exception (as the Python SDK
+// does; see evaluator_missing_rule_based_segment_is_an_exception), so the flag reads as control. It does not keep
+// serving what the old segment definition gave.
+SPLIT_TEST(push_flag_referring_to_a_dropped_rule_based_segment_reads_as_control) {
+    Env env(TokenOk());
+    CHECK(env.Connect(1));
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 5},
+                              {"pcn", -1},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(5, false).dump())}},
+                         2));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 5; }));
+    Json f2 = MakeFlag("f2", 20, "in-rbs");
+    f2["conditions"][0]["matcherGroup"]["matchers"][0] =
+        Json{{"matcherType", "IN_RULE_BASED_SEGMENT"},
+             {"negate", false},
+             {"userDefinedSegmentMatcherData", {{"segmentName", "r1"}}}};
+    env.hub.Send(Message(
+        "xxxx_xxxx_splits",
+        Json{{"type", "SPLIT_UPDATE"}, {"changeNumber", 20}, {"pcn", 1}, {"c", 0}, {"d", Base64(f2.dump())}}, 3));
+    CHECK(Until([&] { return env.Treatment("f2") == "in-rbs"; }));
+    env.Route(
+        "/api/splitChanges?since=20",
+        Response{200, Json{{"ff", {{"d", Json::array()}, {"s", 20}, {"t", 20}}},
+                           {"rbs", {{"d", Json::array({RuleBasedSegmentDefinition(6, true)})}, {"s", 5}, {"t", 6}}}}
+                          .dump()});
+    env.hub.Send(Message("xxxx_xxxx_splits",
+                         Json{{"type", "RB_SEGMENT_UPDATE"},
+                              {"changeNumber", 6},
+                              {"pcn", 5},
+                              {"c", 0},
+                              {"d", Base64(RuleBasedSegmentDefinition(6, true).dump())}},
+                         4));
+    CHECK(Until([&] { return env.rt->snapshot()->RuleBasedSegmentChangeNumber() == 6; }));
+    CHECK(env.rt->snapshot()->rule_based_segment("r1") == nullptr);
+    CHECK_EQ(env.Treatment("f2"), "control");
+}
+
 SPLIT_TEST(push_instant_updates_fetch_missing_segments_and_mismatches_fetch) {
     Env env(TokenOk());
     env.Route("/api/segmentChanges/s1?since=-1", MakeSegment({"k"}, -1, 7));
@@ -653,12 +793,48 @@ SPLIT_TEST(push_disabled_falls_back_to_polling_for_good) {
     CHECK(env.Requests("/splitChanges") >= 3);
 }
 
-SPLIT_TEST(push_rejected_auth_polls_and_retries) {
-    Env env(Response{401, ""});
+// When neither the streaming connection thread nor the polling thread can be started, the supervisor thread polls
+// itself: reporting the polling mode while nothing synchronizes would be false.
+SPLIT_TEST(push_polls_on_the_supervisor_thread_when_no_thread_can_be_started_for_streaming_or_polling) {
+    struct Restore {
+        ~Restore() {
+            ThreadStartSkips() = 0;
+            ThreadStartFailures() = 0;
+        }
+    } restore;
+    ThreadStartSkips() = 3;  // the three push workers start; the connection and polling threads do not
+    ThreadStartFailures() = 1000;
+    Env env(TokenOk());
     CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
-    CHECK(Until([&] { return env.Requests("/v2/auth") >= 3; }));
-    CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= 3; }));
+    const std::size_t settled = env.Requests("/splitChanges");
+    CHECK(Until([&] { return env.Requests("/splitChanges") >= settled + 3; }));
     CHECK_EQ(env.hub.Connections(), 0u);
+}
+
+// A 4xx from /v2/auth (the SDK key is rejected) is not retried: streaming stays off and polling goes on.
+SPLIT_TEST(push_auth_client_errors_are_not_retried_and_polling_continues) {
+    for (const int status : {400, 401, 403, 404}) {
+        Env env(Response{status, ""});
+        CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+        CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= 1; }));
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));  // many backoff periods
+        CHECK_EQ(env.Requests("/v2/auth"), 1u);
+        CHECK_EQ(env.Count(PushTelemetry::Kind::kAuthRejection), 1u);
+        CHECK_EQ(env.hub.Connections(), 0u);
+        CHECK(env.Mode() == SyncMode::kPolling);
+        CHECK(env.Requests("/splitChanges") >= 3);  // polling keeps going at the normal rate
+    }
+}
+
+// Transient auth failures (408, 429, 5xx) keep the backoff and retry.
+SPLIT_TEST(push_auth_transient_errors_are_retried) {
+    for (const int status : {408, 429, 500, 503}) {
+        Env env(Response{status, ""});
+        CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
+        CHECK(Until([&] { return env.Requests("/v2/auth") >= 3; }));
+        CHECK(Until([&] { return env.Count(PushTelemetry::Kind::kAuthRejection) >= (status < 500 ? 3u : 0u); }));
+        CHECK_EQ(env.hub.Connections(), 0u);
+    }
 }
 
 SPLIT_TEST(push_streaming_disabled_in_config_only_polls) {

@@ -41,6 +41,7 @@ public:
 
     // Mirrors one applied `splitChanges` page. `clear` replaces everything recorded so far.
     void RecordFlags(const SplitChanges& changes, bool clear) override;
+    void RecordKill(const std::string& name, const std::string& default_treatment, std::int64_t change_number) override;
     void RecordMemberships(const MembershipState& memberships) override;
 
     // Writes the file when something changed and flags and memberships are both present.

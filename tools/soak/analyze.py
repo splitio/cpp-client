@@ -48,7 +48,8 @@ def main():
     limit_slope = float(os.environ.get("RSS_SLOPE_MB_PER_HOUR", "0"))
     limit_threads = int(os.environ.get("THREADS_GROWTH", "8"))
     limit_fds = int(os.environ.get("FDS_GROWTH", "8"))
-    warmup = int(os.environ.get("WARMUP_SECONDS", str(max(600, duration // 10))))
+    default_warmup = min(max(600, duration // 10), duration // 2)
+    warmup = int(os.environ.get("WARMUP_SECONDS", str(default_warmup)))
 
     with open(os.path.join(out, "samples.csv"), newline="") as handle:
         rows = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(handle) if row.get("rss_kb")]

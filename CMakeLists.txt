@@ -305,10 +305,11 @@ add_executable(split_tests
     tests/sdk_test.cpp
     tests/sdk_try_create_test.cpp
     tests/core_model_test.cpp
+    tests/runtime_telemetry_cache_test.cpp
     # Listed last (history: with this file earlier, the fork test hung under AddressSanitizer on GCC 11; that test
     # is now skipped there, see docs/qualification-results.md, "the ASan fork test hangs on GCC 11").
     tests/core_attribute_rules_test.cpp)
-target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB)
+target_link_libraries(split_tests PRIVATE Threads::Threads ZLIB::ZLIB CURL::libcurl)
 # version_test reads each library's version back out of its file in versions/ to check the compiled-in one against it.
 set_source_files_properties(tests/version_test.cpp PROPERTIES COMPILE_DEFINITIONS
     "SPLIT_TEST_VERSIONS_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/versions\"")

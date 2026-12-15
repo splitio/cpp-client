@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
 namespace split::runtime {
@@ -32,6 +33,13 @@ std::size_t Index(HttpResource r) { return static_cast<std::size_t>(r); }
 
 std::int64_t Secs(Millis m) { return static_cast<std::int64_t>(m.count() / 1000); }
 
+std::int64_t MillisToMicros(std::int64_t ms) {
+    constexpr auto kLimit = std::numeric_limits<std::int64_t>::max() / 1000;
+    if (ms > kLimit) return std::numeric_limits<std::int64_t>::max();
+    if (ms < -kLimit) return std::numeric_limits<std::int64_t>::min();
+    return ms * 1000;
+}
+
 bool EnvSet(const char* name) {
     const char* v = std::getenv(name);
     return v != nullptr;
@@ -39,8 +47,8 @@ bool EnvSet(const char* name) {
 
 }  // namespace
 
-std::size_t LatencyBucket(std::int64_t latency_ms) {
-    const auto it = std::lower_bound(kBuckets.begin(), kBuckets.end(), latency_ms);
+std::size_t LatencyBucket(std::int64_t latency_us) {
+    const auto it = std::lower_bound(kBuckets.begin(), kBuckets.end(), latency_us);
     return std::min<std::size_t>(static_cast<std::size_t>(it - kBuckets.begin()), kLatencyBuckets - 1);
 }
 
@@ -56,7 +64,7 @@ std::int64_t TelemetryStorage::counter(Counter counter) const {
 
 void TelemetryStorage::RecordLatency(Operation operation, std::int64_t latency_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ++method_latencies_[Index(operation)][LatencyBucket(latency_ms)];
+    ++method_latencies_[Index(operation)][LatencyBucket(MillisToMicros(latency_ms))];
 }
 
 void TelemetryStorage::RecordException(Operation operation) {
@@ -66,7 +74,7 @@ void TelemetryStorage::RecordException(Operation operation) {
 
 void TelemetryStorage::RecordSyncLatency(HttpResource resource, std::int64_t latency_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ++http_latencies_[Index(resource)][LatencyBucket(latency_ms)];
+    ++http_latencies_[Index(resource)][LatencyBucket(MillisToMicros(latency_ms))];
 }
 
 void TelemetryStorage::RecordSuccessfulSync(HttpResource resource, std::int64_t timestamp_ms) {

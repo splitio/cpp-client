@@ -25,7 +25,7 @@ Both share the same evaluator, sync, impressions and delivery internals. These t
 #include <split/server_side.hpp>
 
 auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");  // never throws
-factory.WaitUntilReady(std::chrono::seconds(10));                          // false on timeout
+factory.BlockUntilReady(std::chrono::seconds(10));                         // throws SdkError(kTimeout)
 auto client = factory.client();
 
 split::Attributes attributes{{"plan", std::string("premium")}};
@@ -36,9 +36,9 @@ client.Track("user-1", "user", "checkout", 42.0);
 factory.Destroy();  // flushes impressions, events and telemetry
 ```
 
-**Attributes, options and properties.** Every evaluation call (and `GetConfig`/`GetAiConfig`) takes `const Attributes&` and `const EvaluationOptions&`, and `Track` takes `const Properties&`, all optional: pass a variable or an inline `{{"plan", "pro"}}`, or omit the argument (`{}` says the same). There is no pointer form, so `nullptr` and `&attributes` do not compile.
+**Attributes, options and properties.** Every evaluation call takes `const Attributes&` and `const EvaluationOptions&`, and `Track` takes `const Properties&`, all optional: pass a variable or an inline `{{"plan", "pro"}}`, or omit the argument (`{}` says the same). There is no pointer form, so `nullptr` and `&attributes` do not compile.
 
-**Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `WaitUntilReady` returns false on timeout; `BlockUntilReady` throws `split::SdkError(kTimeout)`. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
+**Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` (on the factory and on a client-side client, as in the Go, Java, Python and Ruby SDKs) throws `split::SdkError(kTimeout)` when the SDK is not ready in time; a host that wants no exception uses `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
 
 The SDK key `localhost` reads definitions from `Config::split_file` (JSON, YAML or the legacy `.split` format) and sends nothing. Evaluation uses local memory in standalone and localhost modes. Redis and pluggable consumers perform storage I/O during evaluation, so their latency depends on the backend. Evaluation errors return control or a configured fallback rather than throwing.
 
@@ -51,12 +51,13 @@ The same treatments, configs, details, attributes, flag sets and tracking API, w
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1");
 auto client = factory.client();
-client.WaitUntilReady(std::chrono::seconds(10));
+client.BlockUntilReady(std::chrono::seconds(10));
 auto treatment = client.GetTreatment("new_checkout");
 
 // Another identity on the same factory, connection and streaming channel.
 auto guest = factory.client("guest-7");
-if (guest.WaitUntilReady(std::chrono::seconds(10))) { auto t = guest.GetTreatment("new_checkout"); }
+guest.BlockUntilReady(std::chrono::seconds(10));   // this key's memberships are loaded
+auto t = guest.GetTreatment("new_checkout");
 guest.Destroy();     // stop serving guest-7
 factory.Destroy();
 ```
@@ -73,7 +74,7 @@ config.device_cache->directory = "/var/lib/myapp/split";
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 auto client = factory.client();
 client.On(split::SdkEvent::kSdkReadyFromCache, [](auto, auto) { /* serve flags from the last session */ });
-client.WaitUntilReady(std::chrono::seconds(10));
+client.BlockUntilReady(std::chrono::seconds(10));
 split::Attributes attributes{{"firmware", std::string("2.4.1")}};
 auto treatment = client.GetTreatment("new_checkout", attributes);   // attributes are passed per call
 client.Track("user", "checkout", 42.0);
@@ -81,7 +82,7 @@ client.Flush();                                               // push impression
 factory.Destroy();
 ```
 
-- **Several keys, one factory** (as in the Dart, JavaScript and Java client SDKs). `factory.client()` is the key the factory was created with; `factory.client(key)` starts serving another key and returns at once. Flags, connection and streaming channel are shared; memberships, readiness and events are per key (at most 100 keys). A key is ready when the flags and **its own** memberships are loaded; before that its client returns control and records an impression labeled `not ready`, and `client.WaitUntilReady(timeout)` waits for it. `kSdkReady`, `kSdkReadyTimedOut` and `kSdkUpdate` are delivered per key: a membership change of one key does not wake another key's `kSdkUpdate`; a flag change wakes all. The first key is the one the factory waits for and the only one persisted in the device cache; `factory.client().Destroy()` is a no-op, while `Destroy()` on another key's client stops serving it. Streaming renews its token whenever the set of keys changes. A key's memberships are fetched in the background with a retry, so a key whose fetch fails does not hold the others back.
+- **Several keys, one factory** (as in the Dart, JavaScript and Java client SDKs). `factory.client()` is the key the factory was created with; `factory.client(key)` starts serving another key and returns at once. Flags, connection and streaming channel are shared; memberships, readiness and events are per key (at most 100 keys). A key is ready when the flags and **its own** memberships are loaded; before that its client returns control and records an impression labeled `not ready`, and `client.BlockUntilReady(timeout)` waits for it (throwing `SdkError(kTimeout)` on a timeout). `kSdkReady`, `kSdkReadyTimedOut` and `kSdkUpdate` are delivered per key: a membership change of one key does not wake another key's `kSdkUpdate`; a flag change wakes all. The first key is the one the factory waits for and the only one persisted in the device cache; `factory.client().Destroy()` is a no-op, while `Destroy()` on another key's client stops serving it. Streaming renews its token whenever the set of keys changes. A key's memberships are fetched in the background with a retry, so a key whose fetch fails does not hold the others back.
 - The first key is `factory.client().key()`. A client evaluates and tracks for its own key only.
 - To end an identity completely, destroy its client (any key but the first) or the factory; a handle to a destroyed key returns control.
 - Flags come from `/splitChanges`; regular and large-segment memberships come from `/memberships/{encoded-key}`. Device mode never requests `/segmentChanges` or `/largeSegmentDefinition`. Readiness requires successful flag and membership synchronization.
@@ -100,7 +101,7 @@ Each difference is on purpose. `docs/client-side-docs-conformance.md` has the fu
 - **429 and 408 are retried** like a 5xx, as the Dart SDK does. The Thin clients spec lists 429 as not retried, but it is written for the remote-evaluator thin client; a local-evaluation SDK that gives up on "too many requests" leaves the device without data.
 - **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 s and no separate first-push window. JavaScript and mobile use 30,000 impressions, 500 (JS) or 10,000 (mobile) events and 60 s (JS, Dart) or 1800 s (mobile) pushes. The smaller bounds fit device memory; the short period sends data from short-lived sessions soon.
 - **Failed batches are kept until delivered**, not dropped after one retry as in Dart, and this includes 401 and 403 (the key may be accepted later). A full queue still drops data, and other 4xx responses drop the batch.
-- **The NoOp client never fires `kSdkReadyTimedOut`** (Dart does after the timeout). A client for an invalid key or past the 100-key limit has nothing to wait for; its `WaitUntilReady()` returns false at once.
+- **The NoOp client never fires `kSdkReadyTimedOut`** (Dart does after the timeout). A client for an invalid key or past the 100-key limit has nothing to wait for; its `BlockUntilReady()` throws `SdkError(kStart)` at once.
 - **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
 - **Keys are not trimmed.** Dart trims `"  a "` to `"a"`; the Harness documentation says nothing, so this SDK keeps keys exactly as given, and a whitespace-only key is rejected as empty. Trimming would silently change which user a key buckets as.
 - **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones. The JavaScript documentation says a listener attached afterwards is never called; the SDK events specification and Dart replay, and this SDK follows them.
@@ -180,7 +181,7 @@ find_package(split-server-side CONFIG REQUIRED)   # or split-client-side; finds 
 target_link_libraries(my_service PRIVATE split::server_side)   # or split::client_side
 ```
 
-The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions and the Configs client. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
+The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
 
 Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. Like the Dart SDK's three packages, each library is its own CMake package with its own version (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices, and the optional `openfeature` component), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
 

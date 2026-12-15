@@ -20,8 +20,8 @@ SPLIT_TEST(once_only_events_replay_to_a_handler_registered_after_they_fired) {
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     auto alice = factory.client();
     auto bob = factory.client("bob");
-    CHECK(alice.WaitUntilReady(10s));
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK(split_test::Ready(bob, 10s));
     Settle();
 
     // Both keys, registered after readiness: each handler is called once.
@@ -112,7 +112,7 @@ SPLIT_TEST(sdk_update_does_not_replay_to_a_late_handler_but_is_delivered_afterwa
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     auto alice = factory.client();
-    CHECK(alice.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
 
     // An update happens (seen by an early handler on another event path: the flag itself changes).
     backend.ChangeFlag(20);
@@ -138,8 +138,8 @@ SPLIT_TEST(handlers_run_in_registration_order_and_a_throwing_handler_does_not_st
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     auto alice = factory.client();
     auto bob = factory.client("bob");
-    CHECK(alice.WaitUntilReady(10s));
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK(split_test::Ready(bob, 10s));
     Settle();
 
     // The late handlers of one key replay in the order they were registered, and the first one throws.
@@ -184,8 +184,8 @@ SPLIT_TEST(registering_a_handler_after_destroy_is_a_no_op) {
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     auto alice = factory.client();
     auto bob = factory.client("bob");
-    CHECK(alice.WaitUntilReady(10s));
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK(split_test::Ready(bob, 10s));
     factory.Destroy();
 
     Heard heard;
@@ -198,7 +198,7 @@ SPLIT_TEST(registering_a_handler_after_destroy_is_a_no_op) {
     Backend other_backend;
     auto other = split::client_side::SplitFactory::Create("client-sdk-key", "alice", other_backend.Config(logs));
     auto other_bob = other.client("bob");
-    CHECK(other_bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(other_bob, 10s));
     other_bob.Destroy();
     other_bob.On(SdkEvent::kSdkReady, heard.Recorder());
     other.Destroy();

@@ -29,8 +29,8 @@ SPLIT_TEST(debug_mode_sends_every_impression_attributed_to_its_own_key) {
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto bob = factory.client("bob");
-    CHECK(alice.WaitUntilReady(10s));
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK(split_test::Ready(bob, 10s));
 
     const split::Attributes attributes{{"plan", std::string("gold")}};
     for (int i = 0; i < 3; ++i) CHECK_EQ(alice.GetTreatment("vip", attributes), "on");
@@ -80,8 +80,8 @@ SPLIT_TEST(optimized_mode_dedupes_per_key_and_counts_the_repeats) {
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto bob = factory.client("bob");
-    CHECK(alice.WaitUntilReady(10s));
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK(split_test::Ready(bob, 10s));
 
     // The same flag and treatment for two keys: the second key's first evaluation is not a repeat.
     for (int i = 0; i < 3; ++i) CHECK_EQ(alice.GetTreatment("vip"), "on");
@@ -114,7 +114,7 @@ SPLIT_TEST(optimized_mode_treats_a_changed_treatment_of_a_key_as_a_new_impressio
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
-    CHECK(alice.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
 
     CHECK_EQ(alice.GetTreatment("vip"), "off");
     CHECK_EQ(alice.GetTreatment("vip"), "off");
@@ -141,7 +141,7 @@ SPLIT_TEST(none_mode_not_ready_key_sends_no_impression_but_counts_and_tracks_its
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kNone);
     config.impression_listener = listened.Listener();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     auto slow = factory.client("slow");
     CHECK(!slow.IsReady());
 
@@ -164,7 +164,7 @@ SPLIT_TEST(none_mode_not_ready_key_sends_no_impression_but_counts_and_tracks_its
     CHECK((posted.unique_keys["alice"] == std::set<std::string>{"vip"}));
 
     // Once the key is ready its evaluations behave the same way: still no impressions.
-    CHECK(slow.WaitUntilReady(10s));
+    CHECK(split_test::Ready(slow, 10s));
     CHECK_EQ(slow.GetTreatment("vip"), "on");
     CHECK(factory.client().Flush(5s));
     posted = backend.Posts();

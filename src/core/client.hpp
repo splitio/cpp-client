@@ -44,9 +44,6 @@ enum class Method {
     kTreatmentsByFlagSets,
     kTreatmentsWithConfigByFlagSet,
     kTreatmentsWithConfigByFlagSets,
-    // Harness Configs: the same evaluation, named for log messages.
-    kConfig,
-    kAiConfig,
 };
 
 const char* MethodName(Method method) noexcept;
@@ -68,8 +65,6 @@ struct Impression {
     // Set by the dedupe observer to the time this impression was last seen. Not part of the wire form.
     std::optional<std::int64_t> previous_time;
     std::optional<std::string> properties;
-    // "config" or "ai-config" for Harness Configs (wire field `et`); empty for feature flags.
-    std::string entity_type;
 };
 
 struct DecoratedImpression {

@@ -301,7 +301,7 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
         CHECK((client.GetTreatments("k9", {"f1", "f2", "nope"}) ==
                split::Treatments{{"f1", "off"}, {"f2", "v2"}, {"nope", "control"}}));
         CHECK(client.Track("k1", "user", "click", 3.5));
-        auto names = factory.manager().SplitNames();
+        auto names = factory.manager().Names();
         std::sort(names.begin(), names.end());
         CHECK((names == std::vector<std::string>{"f1", "f2"}));
         CHECK_EQ(factory.manager().Splits().size(), 2u);

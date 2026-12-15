@@ -11,3 +11,7 @@ service. Requires `split-commons`.
 - `split::client_side::SplitFactory` (`client()`, `client(key)`), `SplitClient` (bound to its key), `Config`.
 - Headers in `split/client_side.hpp` and `split/client_side/config.hpp`.
 - `Create` never throws; an invalid key gives a client that does nothing.
+- `SplitClient::BlockUntilReady(timeout)` waits for the client's own key and throws `SdkError(kTimeout)` on a
+  timeout (`kStart` for a client that could not be created, a destroyed factory or a key no longer served), as the
+  Go and Ruby clients do. There is no non-throwing `WaitUntilReady`: no other SDK has one. A host without
+  exceptions polls `IsReady()` or waits for `kSdkReady`.

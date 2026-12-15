@@ -48,11 +48,6 @@ install(DIRECTORY include/split DESTINATION ${CMAKE_INSTALL_INCLUDEDIR} COMPONEN
     PATTERN openfeature.hpp EXCLUDE)
 
 # --- the products ---------------------------------------------------------------------------------------------
-# A header whose implementation is not built is not installed.
-set(SPLIT_SERVER_HEADER_EXCLUDES "")
-if(NOT SPLIT_CONFIGS)
-    list(APPEND SPLIT_SERVER_HEADER_EXCLUDES PATTERN configs.hpp EXCLUDE)
-endif()
 
 if(SPLIT_SERVER_SIDE)
     install(TARGETS split_server_side
@@ -67,7 +62,7 @@ if(SPLIT_SERVER_SIDE)
     endif()
     install(FILES include/split/server_side.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split COMPONENT server_side)
     install(DIRECTORY include/split/server_side DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/split
-        COMPONENT server_side ${SPLIT_SERVER_HEADER_EXCLUDES})
+        COMPONENT server_side)
 endif()
 
 if(SPLIT_CLIENT_SIDE)

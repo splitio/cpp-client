@@ -454,7 +454,7 @@ SPLIT_TEST(sdk_destroyed_factory_returns_control) {
     CHECK(split::detail::DetailsAccess::Get(client, "user-1", "f1").error == split::EvaluationError::kNotReady);
     for (const auto& [_, t] : client.GetTreatments("user-1", {"f1"})) CHECK_EQ(t, "control");
     CHECK(!client.Track("user-1", "user", "checkout"));
-    CHECK(factory.manager().SplitNames().empty());
+    CHECK(factory.manager().Names().empty());
     CHECK(!factory.manager().Split("f1"));
 }
 
@@ -555,7 +555,7 @@ SPLIT_TEST(sdk_attributes_and_options_can_be_passed_by_reference) {
         seen.push_back(data);
     };
     split::server_side::SplitFactory factory("localhost", config);
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     const auto client = factory.client();
 
     CHECK_EQ(client.GetTreatment("user-1", "f1", {{"plan", "pro"}}), "on");
@@ -632,7 +632,7 @@ SPLIT_TEST(sdk_localhost_refresh_fires_sdk_update_with_the_changed_flags) {
 SPLIT_TEST(sdk_manager_exposes_split_views) {
     auto factory = ReadyLocalhost(MakeLocalhostConfig());
     auto manager = factory.manager();
-    CHECK((manager.SplitNames() == std::vector<std::string>{"f1", "f2"}));
+    CHECK((manager.Names() == std::vector<std::string>{"f1", "f2"}));
     CHECK_EQ(manager.Splits().size(), 2u);
     const auto view = manager.Split("f1");
     CHECK(view.has_value());
@@ -794,7 +794,7 @@ SPLIT_TEST(sdk_standalone_syncs_evaluates_and_flushes_on_destroy) {
         CHECK((client.GetTreatmentsByFlagSet("user-1", "s1") == split::Treatments{{"f1", "on"}}));
         CHECK(client.Track("user-1", "user", "checkout", 2.0));
         CHECK(client.Track("user-1", "nope", "checkout"));
-        CHECK((factory.manager().SplitNames() == std::vector<std::string>{"f1"}));
+        CHECK((factory.manager().Names() == std::vector<std::string>{"f1"}));
         factory.Destroy();
     }
     const auto impressions = server.Requests("/api/testImpressions/bulk");

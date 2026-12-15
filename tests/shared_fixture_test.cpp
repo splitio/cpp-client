@@ -311,7 +311,7 @@ void RunSuite(const std::string& suite) {
 
     // Dart creates the factory for user_c, whose memberships carry the segment cases.
     auto factory = split::client_side::SplitFactory::Create("fake-api-key", "user_c", config);
-    if (!factory.WaitUntilReady(10s)) {
+    if (!split_test::Ready(factory, 10s)) {
         split_test::RecordFailure(__FILE__, __LINE__, suite + ": the factory did not become ready");
         factory.Destroy();
         return;
@@ -332,7 +332,7 @@ void RunSuite(const std::string& suite) {
         ++tally.cases;
 
         auto client = factory.client(key);
-        if (!client.WaitUntilReady(5s)) {
+        if (!split_test::Ready(client, 5s)) {
             Differ(suite, i, name, "client for key " + key.matching_key + " did not become ready");
             continue;
         }

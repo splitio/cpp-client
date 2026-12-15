@@ -20,8 +20,6 @@ const char* MethodName(Method method) noexcept {
         case Method::kTreatmentsByFlagSets: return "get_treatments_by_flag_sets";
         case Method::kTreatmentsWithConfigByFlagSet: return "get_treatments_with_config_by_flag_set";
         case Method::kTreatmentsWithConfigByFlagSets: return "get_treatments_with_config_by_flag_sets";
-        case Method::kConfig: return "get_config";
-        case Method::kAiConfig: return "get_ai_config";
     }
     return "";
 }

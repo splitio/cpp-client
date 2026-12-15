@@ -8,7 +8,7 @@
 //    evaluated and the key is passed on every call.
 //
 //        auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
-//        factory.WaitUntilReady(std::chrono::seconds(10));
+//        factory.BlockUntilReady(std::chrono::seconds(10));
 //        auto client = factory.client();
 //        if (client.GetTreatment("user-1", "new_checkout") == "on") { ... }
 //        client.Track("user-1", "user", "checkout", 42.0);
@@ -19,7 +19,7 @@
 //
 //        auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_KEY", "device-1");
 //        auto client = factory.client();
-//        client.WaitUntilReady(std::chrono::seconds(10));
+//        client.BlockUntilReady(std::chrono::seconds(10));
 //        if (client.GetTreatment("new_checkout") == "on") { ... }
 //        auto other = factory.client("user-2");  // another identity, same factory and connection
 //
@@ -68,7 +68,7 @@ struct DetailsAccess {
 class SplitManager {
 public:
     // Names of the stored flags; empty after destroy.
-    std::vector<std::string> SplitNames() const;
+    std::vector<std::string> Names() const;
     // Every stored flag; empty after destroy.
     std::vector<SplitView> Splits() const;
     // One flag, or nullopt when it does not exist, the name is invalid or after destroy.
@@ -97,7 +97,7 @@ private:
 // Names. The Dart SDK names everything in lowerCamelCase (client(), manager(), isReady); in C++ the same
 // split is by what the member is: a handle or value the factory just hands back is a snake_case noun
 // (manager(), status(), user_consent()), and anything that does work or answers a question is PascalCase
-// (WaitUntilReady(), IsReady(), IsDestroyed(), Destroy()).
+// (BlockUntilReady(), IsReady(), IsDestroyed(), Destroy()).
 class Factory {
 public:
     // Read-only view of the stored flags.
@@ -109,13 +109,11 @@ public:
     void SetUserConsent(UserConsent consent) const;
     UserConsent user_consent() const;
 
-    // Blocks until ready or `timeout` elapses. A timeout is recorded in telemetry, fires
-    // kSdkReadyTimedOut and throws SdkError(kTimeout).
+    // Blocks until ready or `timeout` elapses, as BlockUntilReady does in the Go, Java, Python and Ruby SDKs.
+    // A timeout is recorded in telemetry, fires kSdkReadyTimedOut and throws SdkError(kTimeout); the SDK keeps
+    // trying in the background. A factory that could not be created, or was destroyed, throws SdkError(kStart). For a
+    // client-side factory this is the readiness of its first key; see client_side::SplitClient::BlockUntilReady.
     void BlockUntilReady(std::chrono::milliseconds timeout) const;
-    // The same without throwing: true when ready, false on timeout (the SDK keeps trying in the
-    // background), after Destroy() and on a factory that could not be created. For a client-side
-    // factory this is the readiness of its first key; see client_side::SplitClient::WaitUntilReady.
-    bool WaitUntilReady(std::chrono::milliseconds timeout) const;
     // True once the first sync completed, or immediately in localhost and consumer modes.
     bool IsReady() const;
     // True after Destroy().

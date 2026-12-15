@@ -57,6 +57,19 @@
 #include "split/client_side.hpp"
 
 namespace {
+// True when `target` (a factory or a client) became ready within `timeout`; BlockUntilReady throws on a timeout.
+template <typename Target>
+bool Ready(const Target& target, std::chrono::milliseconds timeout) {
+    try {
+        target.BlockUntilReady(timeout);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+}  // namespace
+
+namespace {
 
 using Clock = std::chrono::steady_clock;
 using std::chrono::milliseconds;
@@ -339,7 +352,7 @@ int MultiKey(split::client_side::SplitFactory& factory) {
     for (const Case& c : cases) {
         const auto started = Clock::now();
         auto client = factory.client(c.key);
-        const bool ready = client.WaitUntilReady(seconds(10));
+        const bool ready = Ready(client, seconds(10));
         const long ms = static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - started).count());
         expect("key " + c.key + " ready (" + std::to_string(ms) + " ms)", ready);
         clients.emplace_back(c.key, std::move(client));
@@ -367,7 +380,7 @@ int MultiKey(split::client_side::SplitFactory& factory) {
     std::vector<split::client_side::SplitClient> extra;
     const auto started = Clock::now();
     for (int i = 0; i < 20; ++i) extra.push_back(factory.client("mk-extra-" + std::to_string(i)));
-    for (auto& client : extra) ready_count += client.WaitUntilReady(seconds(20)) ? 1 : 0;
+    for (auto& client : extra) ready_count += Ready(client, seconds(20)) ? 1 : 0;
     Say("20 extra keys ready: " + std::to_string(ready_count) + " in " +
         std::to_string(static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - started).count())) + " ms");
     expect("20 extra keys all ready", ready_count == 20);
@@ -447,7 +460,7 @@ int Validate(split::client_side::SplitFactory& factory, const std::string& devic
     {
         size_t log = LogMark();
         const auto ok = factory.client(std::string(250, 'k'));
-        expect("V-3 250-char key: ready", ok.WaitUntilReady(seconds(15)));
+        expect("V-3 250-char key: ready", Ready(ok, seconds(15)));
         expect("V-3 250-char key: real treatment", ok.GetTreatment(flag) != "control");
         expect("V-3 250-char key: nothing at error level", LoggedAtLeast(log, LogLevel::kError) == 0, LastLog(log));
         ok.Destroy();
@@ -551,7 +564,7 @@ int Validate(split::client_side::SplitFactory& factory, const std::string& devic
     // V-19: after Destroy every call answers with the safe value.
     {
         const auto doomed = factory.client(device + "-doomed");
-        doomed.WaitUntilReady(seconds(15));
+        Ready(doomed, seconds(15));
         doomed.Destroy();
         const size_t log = LogMark();
         expect("V-19 destroyed client: GetTreatment control", doomed.GetTreatment(flag) == "control");
@@ -649,7 +662,7 @@ int Impressions(const std::string& key, const std::string& device, const std::st
                                          {device, "rsdk_no_such_flag", ""}};
         for (const Case& c : cases) {
             const auto bound = factory->client(c.key);
-            bound.WaitUntilReady(seconds(15));
+            Ready(bound, seconds(15));
             const size_t from = ImpressionMark();
             const auto details = split::detail::DetailsAccess::Get(bound, c.flag);
             const auto got = heard(from);
@@ -761,7 +774,7 @@ int Parity(split::client_side::SplitFactory& factory, int argc, char** argv) {
     for (int n = 1; n <= keys; ++n) {
         const std::string key = "parity-key-" + std::to_string(n);
         const auto client = factory.client(key);
-        if (!client.WaitUntilReady(seconds(30))) {
+        if (!Ready(client, seconds(30))) {
             Say("key " + key + " not ready");
             return 1;
         }
@@ -1100,7 +1113,7 @@ int SoakKeys(split::client_side::SplitFactory& factory, int argc, char** argv) {
     const auto add_key = [&] {
         const std::string key = "soak-key-" + std::to_string(next_key++);
         auto client = factory.client(key);
-        if (!client.WaitUntilReady(seconds(30))) ++not_ready;
+        if (!Ready(client, seconds(30))) ++not_ready;
         std::lock_guard<std::mutex> lock(mutex);
         clients.emplace_back(key, std::move(client));
     };

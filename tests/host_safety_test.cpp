@@ -241,7 +241,7 @@ SPLIT_TEST(host_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { client.Flush(100ms); });
     thrown += Throws([&] { client.On(split::SdkEvent::kSdkUpdate, [](auto, auto) {}); });
     thrown += Throws([&] { client.Destroy(); });
-    thrown += Throws([&] { manager.SplitNames(); });
+    thrown += Throws([&] { manager.Names(); });
     thrown += Throws([&] { manager.Splits(); });
     thrown += Throws([&] { manager.Split("f1"); });
     thrown += Throws([&] { factory.status(); });
@@ -391,7 +391,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { client.Flush(100ms); });
     thrown += Throws([&] { client.On(split::SdkEvent::kSdkUpdate, [](auto, auto) {}); });
     thrown += Throws([&] { client.IsReady(); });
-    thrown += Throws([&] { client.WaitUntilReady(10ms); });
+    thrown += Throws([&] { split_test::Ready(client, 10ms); });
     thrown += Throws([&] { client.key(); });
     thrown += Throws([&] { client.Destroy(); });
     thrown += Throws([&] { factory.SetUserConsent(split::UserConsent::kDeclined); });
@@ -399,7 +399,7 @@ SPLIT_TEST(host_client_every_method_is_safe_after_destroy) {
     thrown += Throws([&] { factory.IsReady(); });
     thrown += Throws([&] { factory.status(); });
     thrown += Throws([&] { factory.client("other"); });
-    thrown += Throws([&] { manager.SplitNames(); });
+    thrown += Throws([&] { manager.Names(); });
     thrown += Throws([&] { manager.Splits(); });
     thrown += Throws([&] { manager.Split("f1"); });
     thrown += Throws([&] { factory.Destroy(); });
@@ -486,7 +486,7 @@ SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     CHECK(!client.IsReady());
     CHECK(!Throws([&] { client.Track("user", "checkout", 1.0); }));  // queued or refused, never thrown
     // The call that waits reports a timeout by returning false (the factory's variant throws).
-    CHECK(!client.WaitUntilReady(300ms));
+    CHECK(!split_test::Ready(client, 300ms));
     bool timed_out = false;
     try {
         factory.BlockUntilReady(300ms);

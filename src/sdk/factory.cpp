@@ -4,7 +4,7 @@
 
 namespace split {
 
-std::vector<std::string> SplitManager::SplitNames() const { return inner_->SplitNames(); }
+std::vector<std::string> SplitManager::Names() const { return inner_->Names(); }
 
 std::vector<SplitView> SplitManager::Splits() const { return inner_->Splits(); }
 
@@ -19,10 +19,6 @@ void Factory::SetUserConsent(UserConsent consent) const { inner_->SetUserConsent
 UserConsent Factory::user_consent() const { return inner_->user_consent(); }
 
 void Factory::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
-
-bool Factory::WaitUntilReady(std::chrono::milliseconds timeout) const {
-    return inner_->WaitReady(inner_->device_key().value_or(""), timeout);
-}
 
 bool Factory::IsReady() const { return inner_->IsReady(); }
 

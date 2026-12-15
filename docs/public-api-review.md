@@ -24,9 +24,9 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 ## Fix before the headers are frozen
 
 1. **`[[nodiscard]]` is missing everywhere.** Nothing in the headers is marked, so `SplitFactory::TryCreate(...)`,
-   `client.WaitUntilReady(...)`, `client.IsReady()`, `client.Track(...)` and `client.Flush(...)` can have their
-   result dropped without a warning. The dangerous ones are `TryCreate` (the error is lost), `WaitUntilReady` and
-   `Flush` (a timeout is lost). Add it to those five, and to `Create`. This is source-compatible except for callers
+   `client.IsReady()`, `client.Track(...)` and `client.Flush(...)` can have their result dropped without a
+   warning. The dangerous ones are `TryCreate` (the error is lost) and `Flush` (a timeout is lost). Add it to
+   those, to `IsReady` and `Track`, and to `Create`. (`WaitUntilReady`, which was in this list, was removed.) This is source-compatible except for callers
    built with `-Werror`.
 2. **`SdkError::Kind` can grow, and a `switch` over it will then break.** `kStart` already stands for several
    causes. Say in the header that the list may be extended and that callers need a `default:`, or add a
@@ -79,7 +79,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 |---|---|---|---|
 | 1 | Add `[[nodiscard]]` | maintainer | open |
 | 2 | `SdkError::Kind` is extensible; add `default:` note | maintainer | open |
-| 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`) and to `GetConfig`/`GetAiConfig` on the configs client. The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on Comcast's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
+| 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`). The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on Comcast's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
 | 4 | Rename `last_segments_sync_ms` | maintainer | open |
 | 5 | Clamp / reject / log table for config fields | maintainer | open |
 | 6-9 | Comment fixes (also the same stale "redis / storage_wrapper" wording in `client_side.hpp`) | anyone | done, 18 Nov 2026 |

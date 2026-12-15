@@ -14,7 +14,7 @@ packages `splitio_commons`, `splitio_server_side` and `splitio_client_side`.
 include/split/*.hpp      public API (server_side::SplitFactory, client_side::SplitFactory, SplitClient, Config, Key ...)
 src/openfeature          optional OpenFeature provider (links split_commons only; takes a server_side or client_side factory through `EvaluationTarget`)
 src/server_side          split_server_side: localhost, consumer (Redis, storage wrapper), segment definitions,
-                         the server flavor and edition, the Configs client
+                         the server flavor and edition
 src/client_side          split_client_side: memberships per key, key registry, persistent cache, the client flavor
                          and edition
 ------------------------ the two products do not include each other, and nothing below includes them
@@ -47,7 +47,7 @@ auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "de
 
 Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
 
-The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `WaitUntilReady(timeout)` (or `BlockUntilReady`, which throws on timeout).
+The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `BlockUntilReady(timeout)`, which throws `SdkError(kTimeout)` on timeout.
 
 `Inner::create`, in order:
 1. `ChooseRolloutPlanSource`: one of three rollout plan sources (`kFmeCloud`, `kLocalFile`, `kSharedStore`; standalone, localhost and consumer mode in the other SDKs), picked once. All three evaluate locally.
@@ -257,8 +257,8 @@ The Dart SDK was read from `split_factory.dart`, `dependency_container.dart`, `s
 | Bad SDK key or key | logs an error, returns a NoOp factory, never throws | `Create` does the same (`Inner::CreateNoOp`); the constructor throws `SdkError`, `TryCreate` returns it as a value |
 | Constructor work | builds the object graph; startup runs in a fire-and-forget `Future` | builds the graph and starts two real threads |
 | First sync | `initialSync()`, then streaming (unawaited), then recorders | `SyncAll` with backoff, then streaming or polling; delivery thread starts alongside |
-| Waiting for ready | `whenReady()` Future | blocking `WaitUntilReady(timeout)` (false on timeout) or `BlockUntilReady(timeout)` (throws); per key on `client_side::SplitClient` |
-| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | only inside `WaitUntilReady` / `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and, for `BlockUntilReady`, throws |
+| Waiting for ready | `whenReady()` Future | blocking `BlockUntilReady(timeout)` (throws on timeout); per key on `client_side::SplitClient` |
+| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | `Config::ready_timeout` timer armed at factory creation, and inside `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and `BlockUntilReady` throws |
 | Readiness | per client (`ClientReadiness`) | per key on a client-side factory (flags plus that key's memberships); one state per server-side factory |
 
 Not checked: whether Dart's `syncAll` retries internally, and whether C++ has any timer armed at creation beyond the wait calls.
@@ -270,25 +270,3 @@ Localhost and consumer modes, and the Redis and storage-wrapper code, have no co
 Read in detail (C++): `inner.cpp`, `runtime.cpp`, `sync.cpp`, `segment_feed.cpp`, `storage.*`, `core/client.cpp`, `evaluator.cpp`, most of `matcher.cpp`, `hash.cpp` (the bucket function), `delivery.cpp`, `senders.cpp`, `impressions.cpp`, `cache.cpp`, `dispatcher.cpp`, `sdk/factory.cpp`, `server_side/client.cpp`, `api.cpp`, `recorder.cpp` (record_treatment, put_impressions), and `HandleEvent` in `push.cpp`.
 
 Described from structure and earlier work, not re-read line by line this time: the localhost, consumer, Redis, pluggable and OpenFeature sources, `core/validation.cpp`, `core/model.cpp`, the HTTP/curl layer, and the supervisor and SSE session internals.
-
-## 16. Harness Configs and AI config (optional, `SPLIT_CONFIGS`)
-
-A separate client, `split::ConfigsClient` (`include/split/configs.hpp`), that reuses the evaluator but not the factory or the runtime above. The protocol is in beta, so it is isolated behind a CMake option and its own classes.
-
-```
-ConfigsClient (include/split/configs.hpp)              public handle, shared_ptr to ConfigsInner
-  -> detail::ConfigsInner (src/sdk/configs.cpp)        validates, builds the evaluator, maps results
-       -> runtime::ConfigsRuntime (src/runtime/configs.cpp)   2 threads: poll /v1/configs, push impressions
-            -> core::configs (src/core/configs.cpp)          wire JSON -> core::Flag, LlmCall parsing
-            -> InMemoryStorage / Snapshot                    reused unchanged
-       -> core::Client::GetTreatmentDetails                reused unchanged (validation, evaluation, impressions)
-```
-
-Flow of `GetAiConfig("bot", "user-1")`:
-1. `ConfigsInner::evaluate` takes a storage snapshot and builds a `core::Client` over it, exactly as `Inner::evaluate` does.
-2. `GetTreatmentDetails` runs the normal evaluator. A config is stored as a `core::Flag`, so bucketing, matchers, fallbacks and the `not ready` impression all behave as for flags.
-3. The impressions get `entity_type` (`config` or `ai-config`) from the stored flag. If the config is not an `llm_call` AI config, the result becomes control and the impression label becomes `exception`.
-4. The result is turned into `{variant, value}`, and for an `llm_call` the value is parsed field by field into `LlmCall`.
-5. Impressions go to `ConfigsRuntime::record` (a bounded queue). The push thread posts them to `/testImpressions/bulk`; `ImpressionsBulk` writes the `et` field and omits `b` and `pt` for these.
-
-Flow of a sync (`ConfigsRuntime::SyncLoop`): `GET /v1/configs?since=<change number>&rbSince=-1` with `Authorization: Bearer <sdk key>`, repeated until `till` stops moving. `core::configs::ToFlag` converts each config (a config with no targeting becomes one "all keys" rule serving the default variant; segment matchers are rejected so the flag evaluates to control). Removed names become archived flags, which storage drops. The first success marks the client ready; later cycles run every `polling_interval`.

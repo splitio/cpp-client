@@ -23,8 +23,8 @@ struct Setup {
         config.user_consent = consent;
         config.impression_listener = listened.Listener();
         auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
-        CHECK(factory.WaitUntilReady(10s));
-        CHECK(factory.client("bob").WaitUntilReady(10s));
+        CHECK(split_test::Ready(factory, 10s));
+        CHECK(split_test::Ready(factory.client("bob"), 10s));
         return factory;
     }
 };

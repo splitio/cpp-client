@@ -25,9 +25,6 @@ std::size_t Index(Operation op) {
         case core::Method::kTreatmentsByFlagSets: return 5;
         case core::Method::kTreatmentsWithConfigByFlagSet: return 6;
         case core::Method::kTreatmentsWithConfigByFlagSets: return 7;
-        // Configs report no telemetry; this only keeps the switch complete.
-        case core::Method::kConfig:
-        case core::Method::kAiConfig: return 2;
     }
     return 0;
 }

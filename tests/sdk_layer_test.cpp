@@ -197,7 +197,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goe
     auto events = std::make_shared<Events>();
     Watch(alice, events);
 
-    // Nobody calls WaitUntilReady: the timer alone fires it.
+    // Nobody calls BlockUntilReady: the timer alone fires it.
     CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1; }, 1200ms));
     CHECK(!alice.IsReady());
     CHECK_EQ(events->Count(split::SdkEvent::kSdkReady), 0);
@@ -219,7 +219,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_does_not_fire_after_ready) {
     auto alice = factory.client();
     auto events = std::make_shared<Events>();
     Watch(alice, events);
-    CHECK(alice.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
     std::this_thread::sleep_for(700ms);
     CHECK_EQ(events->Count(split::SdkEvent::kSdkReady), 1);
     CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
@@ -238,7 +238,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_is_per_key_on_a_client_side_factory) {
     auto alice = factory.client();
     auto alice_events = std::make_shared<Events>();
     Watch(alice, alice_events);
-    CHECK(alice.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
 
     // Added before the factory's deadline: it gets the time that is left.
     std::this_thread::sleep_for(600ms);
@@ -308,7 +308,7 @@ SPLIT_TEST(sdk_layer_the_default_ready_timeout_is_ten_seconds) {
     from_backend.ready_timeout = split::CommonConfig{}.ready_timeout;
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", from_backend);
     auto alice = factory.client();
-    CHECK(alice.WaitUntilReady(10s));
+    CHECK(split_test::Ready(alice, 10s));
     factory.Destroy();
     CHECK(!logs->Contains("Ready timeout reached"));
 }
@@ -342,7 +342,7 @@ SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) 
     inner->Destroy();
 
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     for (const char* key : {"", "  "}) {
         auto invalid = factory.client(key);
         CHECK_EQ(invalid.GetTreatment("vip"), "control");
@@ -360,7 +360,7 @@ SPLIT_TEST(sdk_layer_client_validates_the_matching_and_the_bucketing_key) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
 
     const split::Key empty_bucketing("bob", "");
     const split::Key long_bucketing("bob", std::string(251, 'b'));
@@ -369,12 +369,12 @@ SPLIT_TEST(sdk_layer_client_validates_the_matching_and_the_bucketing_key) {
         const int before = logs->Count("client: the key is invalid");
         auto client = factory.client(key);
         CHECK_EQ(logs->Count("client: the key is invalid"), before + 1);
-        CHECK(!client.WaitUntilReady(10ms));
+        CHECK(!split_test::Ready(client, 10ms));
         CHECK_EQ(client.GetTreatment("vip"), "control");
     }
     // The limit itself is valid, for both keys.
     auto limit = factory.client(split::Key(std::string(250, 'm'), std::string(250, 'b')));
-    CHECK(limit.WaitUntilReady(10s));
+    CHECK(split_test::Ready(limit, 10s));
     CHECK_EQ(limit.GetTreatment("vip"), "off");
     factory.Destroy();
 }
@@ -403,7 +403,7 @@ SPLIT_TEST(sdk_layer_a_key_over_250_characters_evaluates_to_control_and_records_
     auto impressions = std::make_shared<Impressions>();
     auto factory =
         split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs, impressions));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     CHECK_EQ(factory.client(key).GetTreatment("vip"), "control");
     CHECK_EQ(factory.client(split::Key("alice", key)).GetTreatment("vip"), "control");
     CHECK(logs->Contains("bucketing_key too long"));
@@ -416,7 +416,7 @@ SPLIT_TEST(sdk_layer_a_key_over_250_characters_evaluates_to_control_and_records_
     auto server_impressions = std::make_shared<Impressions>();
     auto server = split::server_side::SplitFactory::Create(
         "server-sdk-key", backend.Config<split::server_side::Config>(server_logs, server_impressions));
-    CHECK(server.WaitUntilReady(10s));
+    CHECK(split_test::Ready(server, 10s));
     CHECK_EQ(server.client().GetTreatment(key, "vip"), "control");
     CHECK(server_logs->Contains("key too long"));
     server.Destroy();
@@ -432,7 +432,7 @@ SPLIT_TEST(sdk_layer_flag_set_calls_before_ready_return_nothing_and_record_nothi
     auto impressions = std::make_shared<Impressions>();
     auto factory =
         split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs, impressions));
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     auto slow = factory.client("slow");
     CHECK(!slow.IsReady());
 
@@ -447,7 +447,7 @@ SPLIT_TEST(sdk_layer_flag_set_calls_before_ready_return_nothing_and_record_nothi
     CHECK((slow.GetTreatments({"vip"}) == split::Treatments{{"vip", "control"}}));
     std::this_thread::sleep_for(100ms);
 
-    CHECK(slow.WaitUntilReady(10s));
+    CHECK(split_test::Ready(slow, 10s));
     CHECK((slow.GetTreatmentsByFlagSet("s1") == split::Treatments{{"vip", "off"}}));
     factory.Destroy();
     const auto seen = impressions->For("slow");
@@ -470,7 +470,7 @@ SPLIT_TEST(sdk_layer_server_side_flag_set_calls_before_ready_record_nothing) {
     CHECK(client.GetTreatmentsByFlagSet("user-1", "s1").empty());
     CHECK(client.GetTreatmentsWithConfigByFlagSets("user-1", {"s1"}).empty());
     CHECK_EQ(client.GetTreatment("user-1", "vip"), "control");
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     factory.Destroy();
     const auto seen = impressions->For("user-1");
     CHECK_EQ(seen.size(), 1u);
@@ -487,7 +487,7 @@ SPLIT_TEST(sdk_layer_destroying_a_non_first_client_flushes_its_pending_data_firs
     config.impressions_refresh_rate = std::chrono::hours(1);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto bob = factory.client("bob");
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(bob, 10s));
     CHECK_EQ(bob.GetTreatment("vip"), "off");
     CHECK(bob.Track("user", "checkout", 1.0));
     CHECK(backend.server().Requests("/events/bulk").empty());
@@ -507,13 +507,13 @@ SPLIT_TEST(sdk_layer_a_destroyed_key_asked_for_again_is_served_again) {
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
     auto bob = factory.client("bob");
-    CHECK(bob.WaitUntilReady(10s));
+    CHECK(split_test::Ready(bob, 10s));
     bob.Destroy();
     CHECK_EQ(bob.GetTreatment("vip"), "control");
     CHECK(!bob.IsReady());
 
     auto again = factory.client("bob");
-    CHECK(again.WaitUntilReady(10s));
+    CHECK(split_test::Ready(again, 10s));
     CHECK_EQ(again.GetTreatment("vip"), "off");
     // Handles of one key share the registration, so the old one is live again too.
     CHECK_EQ(bob.GetTreatment("vip"), "off");
@@ -527,7 +527,7 @@ SPLIT_TEST(sdk_layer_a_second_concurrent_destroy_waits_for_the_first_flush) {
     split::client_side::Config config = backend.Config(logs);
     config.events_push_rate = std::chrono::hours(1);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
-    CHECK(factory.WaitUntilReady(10s));
+    CHECK(split_test::Ready(factory, 10s));
     CHECK(factory.client().Track("user", "checkout", 1.0));
 
     std::chrono::steady_clock::time_point first_end, second_end;

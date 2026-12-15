@@ -62,10 +62,6 @@ struct Flag {
     std::vector<Prerequisite> prerequisites;
     // True when an unsupported matcher replaced the conditions with the fallback template.
     bool unsupported_matcher = false;
-    // Harness Configs only (see core/configs.hpp): "standard" or "ai", and the kind of AI config.
-    // Empty for feature flags.
-    std::string config_type;
-    std::string config_subtype;
 
     // Throw ParseError.
     static Flag FromJson(const Json& raw, const ParseOptions& options = {});

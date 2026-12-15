@@ -64,10 +64,11 @@ using std::chrono::seconds;
 
 std::string g_secret;  // redacted from every log line
 std::mutex g_out;
-// Every SDK log line and every impression the listener heard, for the checks that assert on them.
+// SDK log lines and impressions are retained only by the modes that assert on them.
 std::mutex g_seen;
 std::vector<std::pair<split::LogLevel, std::string>> g_logs;
 std::vector<split::ImpressionData> g_impressions;
+bool g_capture_logs = false;
 // Only the modes that assert on impressions keep them: a long soak must not grow with every evaluation.
 bool g_capture_impressions = false;
 const Clock::time_point g_start = Clock::now();
@@ -124,7 +125,7 @@ split::client_side::Config BaseConfig() {
     }
     config.logger = [](split::LogLevel level, const std::string& message) {
         static const char* names[] = {"debug", "info", "warn", "error"};
-        {
+        if (g_capture_logs) {
             std::lock_guard<std::mutex> lock(g_seen);
             g_logs.emplace_back(level, message);
         }
@@ -195,15 +196,25 @@ int Discover(split::client_side::SplitFactory& factory, [[maybe_unused]] const s
 
 int Evaluate(split::client_side::SplitFactory& factory, [[maybe_unused]] const std::string& device, int argc, char** argv) {
     int failures = 0;
+    int checked = 0;
     for (int i = 4; i < argc; ++i) {
         const std::string arg = argv[i];
         const size_t eq = arg.find('=');
-        if (eq == std::string::npos) continue;
+        if (eq == std::string::npos) {
+            ++failures;
+            Say("FAIL malformed expectation (want FLAG=EXPECTED): " + arg);
+            continue;
+        }
+        ++checked;
         const std::string flag = arg.substr(0, eq), expected = arg.substr(eq + 1);
         const std::string actual = factory.client().GetTreatment(flag);
         const bool ok = actual == expected;
         failures += ok ? 0 : 1;
         Say(std::string(ok ? "PASS " : "FAIL ") + flag + ": expected " + expected + ", got " + actual);
+    }
+    if (checked == 0) {
+        Say("FAIL no FLAG=EXPECTED pairs supplied");
+        return 2;
     }
     return failures == 0 ? 0 : 1;
 }
@@ -1272,6 +1283,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     g_capture_impressions = mode == "validate" || mode == "impressions" || mode == "flagsets" || mode == "events";
+    g_capture_logs = mode == "validate" || mode == "flagsets";
     try {
         Say("environment: " + std::string(Urls().sdk.find("split-stage") != std::string::npos ? "staging" : "prod") +
             ", streaming " + (BaseConfig().streaming_enabled ? "on" : "off"));

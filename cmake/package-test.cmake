@@ -1,0 +1,106 @@
+# Installs the built SDK into PREFIX, then configures, builds and runs examples/offline against it
+# with find_package alone. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
+# and optionally -DCONFIG, -DGENERATOR, -DOPENFEATURE=ON and -DEXTRA_PREFIX_PATH (where the
+# consumer finds dependencies such as Abseil).
+
+foreach(var BUILD_DIR PREFIX SAMPLE_DIR WORK_DIR)
+    if(NOT ${var})
+        message(FATAL_ERROR "package-test: ${var} is not set")
+    endif()
+endforeach()
+if(NOT CONFIG)
+    set(CONFIG Release)
+endif()
+
+function(split_run)
+    execute_process(COMMAND ${ARGN} RESULT_VARIABLE result)
+    if(NOT result EQUAL 0)
+        string(REPLACE ";" " " command "${ARGN}")
+        message(FATAL_ERROR "package-test: failed (${result}): ${command}")
+    endif()
+endfunction()
+
+string(RANDOM LENGTH 16 ALPHABET 0123456789abcdef run_id)
+set(PREFIX "${PREFIX}/split-package-${run_id}")
+set(WORK_DIR "${WORK_DIR}/split-package-${run_id}")
+if(EXISTS "${PREFIX}" OR EXISTS "${WORK_DIR}")
+    message(FATAL_ERROR "package-test: generated test directories already exist")
+endif()
+file(MAKE_DIRECTORY "${PREFIX}" "${WORK_DIR}")
+split_run(${CMAKE_COMMAND} --install ${BUILD_DIR} --prefix ${PREFIX} --config ${CONFIG})
+
+# The installed layout: headers, the package config, and a non-empty licence directory for every
+# bundled dependency (NOTICES, comma-separated) listed in THIRD-PARTY.txt.
+function(split_expect path)
+    if(NOT EXISTS ${PREFIX}/${path})
+        message(FATAL_ERROR "package-test: ${path} is not installed")
+    endif()
+endfunction()
+file(GLOB config_files ${PREFIX}/lib*/cmake/split-sdk/split-sdk-config.cmake)
+if(NOT config_files)
+    message(FATAL_ERROR "package-test: split-sdk-config.cmake is not installed")
+endif()
+split_expect(include/split/split.hpp)
+if(PROJECT_LICENSE)
+    split_expect(${PROJECT_LICENSE})
+    file(SHA256 "${PREFIX}/${PROJECT_LICENSE}" installed_license_hash)
+    file(SHA256 "${PROJECT_LICENSE_SOURCE}" source_license_hash)
+    if(NOT installed_license_hash STREQUAL source_license_hash)
+        message(FATAL_ERROR "package-test: the installed project licence differs from LICENSE")
+    endif()
+endif()
+if(OPENFEATURE)
+    split_expect(include/split/openfeature.hpp)
+    split_expect(include/openfeature/provider.h)
+elseif(EXISTS ${PREFIX}/include/split/openfeature.hpp)
+    message(FATAL_ERROR "package-test: openfeature.hpp is installed without the provider")
+endif()
+if(NOTICE_DIR)
+    split_expect(${NOTICE_DIR}/THIRD-PARTY.txt)
+    file(READ ${PREFIX}/${NOTICE_DIR}/THIRD-PARTY.txt listing)
+    string(REPLACE "," ";" notices "${NOTICES}")
+    foreach(name IN LISTS notices)
+        file(GLOB licence_files ${PREFIX}/${NOTICE_DIR}/${name}/*)
+        if(NOT licence_files)
+            message(FATAL_ERROR "package-test: no licence files installed for ${name}")
+        endif()
+        foreach(file IN LISTS licence_files)
+            file(SIZE ${file} size)
+            if(size EQUAL 0)
+                message(FATAL_ERROR "package-test: ${file} is empty")
+            endif()
+        endforeach()
+        if(NOT listing MATCHES "(^|\n)${name} [^\n]*bundled")
+            message(FATAL_ERROR "package-test: THIRD-PARTY.txt does not list ${name} as bundled")
+        endif()
+    endforeach()
+endif()
+
+set(generator_args "")
+if(GENERATOR)
+    set(generator_args -G ${GENERATOR})
+endif()
+if(NOT OPENFEATURE)
+    set(OPENFEATURE OFF)
+endif()
+# Passed through the environment: a list does not survive as one command-line argument.
+set(prefix_path ${PREFIX} ${EXTRA_PREFIX_PATH})
+if(NOT CMAKE_HOST_WIN32)
+    string(REPLACE ";" ":" prefix_path "${prefix_path}")
+endif()
+set(ENV{CMAKE_PREFIX_PATH} "${prefix_path}")
+split_run(${CMAKE_COMMAND} -S ${SAMPLE_DIR} -B ${WORK_DIR} ${generator_args}
+    -DCMAKE_BUILD_TYPE=${CONFIG}
+    -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
+split_run(${CMAKE_COMMAND} --build ${WORK_DIR} --config ${CONFIG})
+split_run(${CMAKE_CTEST_COMMAND} --test-dir ${WORK_DIR} -C ${CONFIG} --output-on-failure)
+
+# Compile the native networked device consumer against the same installed package.
+# Never run it here: it needs an approved client-side credential and writes impressions.
+get_filename_component(sample_parent "${SAMPLE_DIR}" DIRECTORY)
+split_run(${CMAKE_COMMAND} -S "${sample_parent}/device" -B "${WORK_DIR}/device" ${generator_args}
+    -DCMAKE_BUILD_TYPE=${CONFIG} -DSPLIT_SAMPLE_OPENFEATURE=${OPENFEATURE})
+split_run(${CMAKE_COMMAND} --build "${WORK_DIR}/device" --config ${CONFIG})
+
+# These unique directories were created by this run; never erase the configured parent paths.
+file(REMOVE_RECURSE "${PREFIX}" "${WORK_DIR}")

@@ -131,7 +131,10 @@ std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
     if (!send_lock.owns_lock()) return std::nullopt;
     const bool retrying = periodic && impressions_retry_pending_.load();
     auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1), retrying);
-    if (batch.empty()) return 0;
+    if (batch.empty()) {
+        impressions_retry_pending_.store(false);
+        return 0;
+    }
     const std::size_t n = batch.size();
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -173,7 +176,10 @@ std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
     if (!send_lock.owns_lock()) return std::nullopt;
     const bool retrying = periodic && events_retry_pending_.load();
     auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1), retrying);
-    if (batch.empty()) return 0;
+    if (batch.empty()) {
+        events_retry_pending_.store(false);
+        return 0;
+    }
     const std::size_t n = batch.size();
     {
         std::lock_guard<std::mutex> lock(mutex_);

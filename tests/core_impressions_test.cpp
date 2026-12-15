@@ -128,6 +128,15 @@ SPLIT_TEST(impressions_unique_keys_tracker_dedupes_pairs) {
     CHECK_EQ(tracker.PopAll().second, static_cast<std::size_t>(2));
 }
 
+SPLIT_TEST(impressions_unique_keys_do_not_recount_pending_keys_after_filter_clear) {
+    split::core::UniqueKeysTracker tracker(100);
+    CHECK_EQ(tracker.Restore("f", {"k1"}), static_cast<std::size_t>(0));
+    tracker.ClearFilter();
+    CHECK(tracker.Track("k1", "f"));
+    CHECK_EQ(tracker.Size(), static_cast<std::size_t>(1));
+    CHECK_EQ(tracker.PopAll().second, static_cast<std::size_t>(1));
+}
+
 SPLIT_TEST(impressions_bloom_filter_has_no_false_negatives) {
     split::core::BloomFilter filter(1000, 0.01);
     for (int i = 0; i < 1000; ++i) filter.Add("key" + std::to_string(i));

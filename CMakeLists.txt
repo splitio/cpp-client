@@ -68,9 +68,11 @@ include(cmake/dependencies.cmake)
 
 add_library(split_sdk
     src/version.cpp
+    src/core/client.cpp
     src/core/evaluator.cpp
     src/core/fallback.cpp
     src/core/hash.cpp
+    src/core/impressions.cpp
     src/core/input.cpp
     src/core/int128.cpp
     src/core/json.cpp
@@ -120,6 +122,7 @@ add_executable(split_tests
     tests/core_evaluator_test.cpp
     tests/core_fallback_test.cpp
     tests/core_hash_test.cpp
+    tests/core_impressions_test.cpp
     tests/core_pycompat_test.cpp
     tests/core_regex_test.cpp
     tests/core_semver_test.cpp

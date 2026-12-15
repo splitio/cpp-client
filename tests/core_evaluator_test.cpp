@@ -2,7 +2,10 @@
 #include <unordered_map>
 
 #include "check.hpp"
+#include "core/client.hpp"
+#include "core/error.hpp"
 #include "core/evaluator.hpp"
+#include "core/input.hpp"
 
 using namespace split::core;
 
@@ -21,6 +24,13 @@ public:
     void Add(Flag flag) { flags.emplace(flag.name, std::move(flag)); }
 };
 
+class DeviceData : public Data {
+public:
+    bool LargeSegmentContains(std::string_view name, std::string_view key) const override {
+        return name == "members" && key == "device-1";
+    }
+};
+
 Flag MakeFlag(const std::string& name, const Json& matcher) {
     return Flag::FromJson(
         Json{{"name", name},
@@ -31,19 +41,236 @@ Flag MakeFlag(const std::string& name, const Json& matcher) {
              {"defaultTreatment", "off"},
              {"changeNumber", 7},
              {"algo", 2},
+             {"configurations", {{"on", "{\"a\":1}"}}},
              {"conditions", Json::array({{{"conditionType", "ROLLOUT"},
                                           {"matcherGroup", {{"combiner", "AND"}, {"matchers", Json::array({matcher})}}},
                                           {"partitions", Json::array({{{"treatment", "on"}, {"size", 100}}})},
                                           {"label", "rule"}}})}});
 }
 
-Json Dependency(const std::string& target) {
+Json Dep(const std::string& target) {
     return Json{{"matcherType", "IN_SPLIT_TREATMENT"},
                 {"negate", false},
                 {"dependencyMatcherData", {{"split", target}, {"treatments", Json::array({"on"})}}}};
 }
 
+Json Dependency(const std::string& target) { return Dep(target); }
+
+bool ParseFails(const Json& raw) {
+    try {
+        Flag::FromJson(raw);
+        return false;
+    } catch (const ParseError&) {
+        return true;
+    }
+}
+
 }  // namespace
+
+SPLIT_TEST(evaluator_computed_result_carries_config_and_change_number) {
+    Data d;
+    d.Add(MakeFlag("f", Json{{"matcherType", "ALL_KEYS"}, {"negate", false}}));
+    const auto r = LocalEvaluator().Evaluate(d, "k", std::nullopt, "f", nullptr);
+    CHECK_EQ(r.treatment, std::string("on"));
+    CHECK(r.config == std::optional<std::string>("{\"a\":1}"));
+    CHECK(r.label == std::optional<std::string>("rule"));
+    CHECK(r.change_number == std::optional<std::int64_t>(7));
+    CHECK(!r.error);
+}
+
+SPLIT_TEST(evaluator_missing_rule_based_segment_is_an_exception) {
+    Data d;
+    d.Add(MakeFlag("f", Json{{"matcherType", "IN_RULE_BASED_SEGMENT"},
+                             {"negate", false},
+                             {"userDefinedSegmentMatcherData", {{"segmentName", "absent"}}}}));
+    auto r = LocalEvaluator().Evaluate(d, "k", std::nullopt, "f", nullptr);
+    CHECK_EQ(r.treatment, std::string("control"));
+    CHECK(r.label == std::optional<std::string>("exception"));
+    CHECK(!r.change_number);
+    CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+
+    FallbackTreatmentsConfig fallback;
+    fallback.global = FallbackTreatment{"safe", std::nullopt};
+    r = LocalEvaluator(fallback).Evaluate(d, "k", std::nullopt, "f", nullptr);
+    CHECK_EQ(r.treatment, std::string("safe"));
+    CHECK(r.label == std::optional<std::string>("fallback - exception"));
+}
+
+SPLIT_TEST(evaluator_dependency_cycle_is_an_exception) {
+    Data d;
+    d.Add(MakeFlag("a", Dep("b")));
+    d.Add(MakeFlag("b", Dep("a")));
+    const auto r = LocalEvaluator().Evaluate(d, "k", std::nullopt, "a", nullptr);
+    CHECK(r.label == std::optional<std::string>("exception"));
+    CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+}
+
+SPLIT_TEST(evaluator_missing_flag_is_not_found) {
+    const auto r = LocalEvaluator().Evaluate(Data(), "k", std::nullopt, "nope", nullptr);
+    CHECK_EQ(r.treatment, std::string("control"));
+    CHECK(r.label == std::optional<std::string>("definition not found"));
+    CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kFlagNotFound));
+}
+
+SPLIT_TEST(evaluator_unsupported_matcher_uses_the_template) {
+    Data d;
+    d.Add(MakeFlag("f", Json{{"matcherType", "SOMETHING_NEW"}, {"negate", false}}));
+    CHECK(d.flags.at("f").unsupported_matcher);
+    const auto r = LocalEvaluator().Evaluate(d, "k", std::nullopt, "f", nullptr);
+    CHECK_EQ(r.treatment, std::string("control"));
+    CHECK(r.label == std::optional<std::string>("targeting rule type unsupported by sdk"));
+}
+
+SPLIT_TEST(evaluator_large_segment_membership_is_target_specific_and_keeps_regular_namespace_separate) {
+    DeviceData d;
+    d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                 {"negate", false},
+                                 {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
+    d.Add(MakeFlag("regular", Json{{"matcherType", "IN_SEGMENT"},
+                                   {"negate", false},
+                                   {"userDefinedSegmentMatcherData", {{"segmentName", "members"}}}}));
+    CHECK(!d.flags.at("large").unsupported_matcher);
+    const auto member = LocalEvaluator().Evaluate(d, "device-1", "different-bucketing-key", "large", nullptr);
+    CHECK_EQ(member.treatment, std::string("on"));
+    CHECK(member.config == std::optional<std::string>("{\"a\":1}"));
+    CHECK_EQ(LocalEvaluator().Evaluate(d, "device-2", std::nullopt, "large", nullptr).treatment, std::string("off"));
+    CHECK_EQ(LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "regular", nullptr).treatment, std::string("off"));
+}
+
+SPLIT_TEST(evaluator_large_segment_negation_uses_known_membership) {
+    DeviceData d;
+    d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                 {"negate", true},
+                                 {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
+    CHECK_EQ(LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "large", nullptr).treatment, std::string("off"));
+    CHECK_EQ(LocalEvaluator().Evaluate(d, "device-2", std::nullopt, "large", nullptr).treatment, std::string("on"));
+}
+
+SPLIT_TEST(evaluator_unavailable_large_segments_fail_closed_even_when_negated) {
+    for (const bool negate : {false, true}) {
+        Data d;
+        d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                     {"negate", negate},
+                                     {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
+        const auto r = LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "large", nullptr);
+        CHECK_EQ(r.treatment, std::string("control"));
+        CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+        FallbackTreatmentsConfig fallback;
+        fallback.global = FallbackTreatment{"safe", std::nullopt};
+        CHECK_EQ(LocalEvaluator(fallback).Evaluate(d, "device-1", std::nullopt, "large", nullptr).treatment,
+                 std::string("safe"));
+    }
+}
+
+SPLIT_TEST(evaluator_unavailable_large_segment_does_not_become_true_for_a_missing_attribute) {
+    Data d;
+    d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                 {"negate", true},
+                                 {"keySelector", {{"attribute", "missing"}}},
+                                 {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
+    const auto r = LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "large", nullptr);
+    CHECK_EQ(r.treatment, std::string("control"));
+    CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+}
+
+SPLIT_TEST(evaluator_legacy_large_segment_definition_remains_unsupported) {
+    DeviceData data;
+    for (bool negate : {false, true}) {
+        data.flags.clear();
+        data.Add(MakeFlag("legacy", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                         {"negate", negate},
+                                         {"userDefinedSegmentMatcherData", {{"segmentName", "members"}}}}));
+        const auto r = LocalEvaluator().Evaluate(data, "device-1", std::nullopt, "legacy", nullptr);
+        CHECK_EQ(r.treatment, std::string("control"));
+        CHECK(r.label == std::optional<std::string>("targeting rule type unsupported by sdk"));
+    }
+}
+
+SPLIT_TEST(model_rejects_large_segment_matchers_without_a_string_name) {
+    for (const Json& data : {Json::object(), Json{{"largeSegmentName", 7}}, Json{{"largeSegmentName", nullptr}}}) {
+        bool rejected = false;
+        try {
+            MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                   {"negate", false},
+                                   {"userDefinedLargeSegmentMatcherData", data}});
+        } catch (const ParseError&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
+}
+
+SPLIT_TEST(model_rejects_malformed_definitions) {
+    Json good =
+        Json{{"name", "f"},     {"trafficTypeName", "user"}, {"seed", 1},         {"status", "ACTIVE"},
+             {"killed", false}, {"defaultTreatment", "off"}, {"changeNumber", 7}, {"conditions", Json::array()}};
+    CHECK(!ParseFails(good));
+    Json missing = good;
+    missing.erase("seed");
+    CHECK(ParseFails(missing));
+    Json float_seed = good;
+    float_seed["seed"] = 1.5;
+    CHECK(ParseFails(float_seed));
+    Json null_name = good;
+    null_name["name"] = nullptr;
+    CHECK(ParseFails(null_name));
+    CHECK(ParseFails(Json::array()));
+    CHECK(ParseFails(Json("text")));
+    bool threw = false;
+    try {
+        Flag::Parse("{\"name\": ");
+    } catch (const ParseError&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+namespace {
+
+// Definitions for `Client` that hold nothing: an evaluator that does not read definitions needs none.
+class NoDefinitions : public ClientData {
+public:
+    const Flag* flag(std::string_view) const override { return nullptr; }
+    const RuleBasedSegment* rule_based_segment(std::string_view) const override { return nullptr; }
+    bool SegmentContains(std::string_view, std::string_view) const override { return false; }
+    std::vector<std::string> FlagNamesBySets(const std::vector<std::string>&) const override { return {}; }
+    bool TrafficTypeExists(std::string_view) const override { return true; }
+};
+
+// Answers from a fixed table instead of matching rules, as a remote evaluator would.
+class TableEvaluator final : public Evaluator {
+public:
+    EvaluationResult Evaluate(const EvaluationData&, std::string_view, std::optional<std::string_view>,
+                              std::string_view flag, const Json*) const noexcept override {
+        if (flag != "from-table") return ControlResult(flag, std::nullopt, EvaluationError::kFlagNotFound);
+        EvaluationResult result;
+        result.treatment = "blue";
+        result.label = "table";
+        result.change_number = 42;
+        return result;
+    }
+};
+
+}  // namespace
+
+// `Client` depends on the `Evaluator` interface, so another way of computing a treatment plugs in
+// without touching validation, fallbacks or impressions.
+SPLIT_TEST(client_uses_whatever_evaluator_it_is_given) {
+    const NoDefinitions data;
+    const TableEvaluator evaluator;
+    const Client client(SdkState::kReady, data, evaluator, {}, 0);
+
+    const auto known =
+        client.GetTreatment(Method::kTreatment, Input::string("k"), Input::string("from-table"), Input::Null());
+    CHECK_EQ(known.result.treatment, std::string("blue"));
+    CHECK_EQ(known.impressions.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(known.impressions[0].impression.feature, std::string("from-table"));
+    CHECK_EQ(known.impressions[0].impression.treatment, std::string("blue"));
+
+    const auto unknown =
+        client.GetTreatment(Method::kTreatment, Input::string("k"), Input::string("other"), Input::Null());
+    CHECK_EQ(unknown.result.treatment, std::string("control"));
+}
 
 SPLIT_TEST(evaluator_nested_evaluations_do_not_use_fallback_treatments) {
     FallbackTreatmentsConfig fallback;

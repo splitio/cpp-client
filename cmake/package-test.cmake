@@ -1,6 +1,6 @@
-# Installs the built SDK and consumes it with find_package alone, three ways: everything at once, and
-# each product on its own (the commons plus that product, as a release archive carries it), which must
-# not contain the other product. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
+# Installs the built SDK and consumes it with find_package alone, three ways: everything at once, each
+# product with a separate commons install (matching the separate release archives), and separate prefixes.
+# The other product must be absent. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,
 # and optionally -DCONFIG, -DGENERATOR, -DOPENFEATURE=ON, -DPRODUCTS=server_side,client_side and
 # -DEXTRA_PREFIX_PATH (where the consumer finds dependencies such as Abseil).
 
@@ -142,8 +142,8 @@ foreach(product IN LISTS PRODUCTS)
     split_consume(${all_prefix} ${ROOT_WORK}/all-${product} ${product})
 endforeach()
 
-# 2. One product on its own: the commons and that product (and the provider), as a release archive carries
-# them. The other product must be absent, and the product's sample builds against it.
+# 2. Commons and one product (and the provider), matching the separate commons and product release archives.
+# The other product must be absent, and the product's sample builds against the two components.
 set(components_extra "")
 if(OPENFEATURE)
     list(APPEND components_extra openfeature)
@@ -164,6 +164,16 @@ foreach(product IN LISTS PRODUCTS)
         endif()
     endforeach()
     split_consume(${prefix} ${ROOT_WORK}/only-${product} ${product})
+endforeach()
+
+# 3. Commons and each product in different prefixes. The product target must carry its own install-interface
+# include directory instead of relying on the commons prefix for its public headers.
+foreach(product IN LISTS PRODUCTS)
+    set(commons_prefix "${ROOT_PREFIX}/separate-${product}-commons")
+    set(product_prefix "${ROOT_PREFIX}/separate-${product}")
+    split_install(${commons_prefix} commons ${components_extra})
+    split_install(${product_prefix} ${product})
+    split_consume("${commons_prefix};${product_prefix}" ${ROOT_WORK}/separate-${product} ${product})
 endforeach()
 
 # These unique directories were created by this run; never erase the configured parent paths.

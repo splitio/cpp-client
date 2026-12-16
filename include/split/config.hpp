@@ -185,12 +185,12 @@ struct CommonConfig {
     Millis flush_timeout{5000};
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
     // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the
-    // event; nobody has to call BlockUntilReady. A client_side::SplitFactory times each key
+    // event; nobody has to wait. A client_side::SplitFactory times each key
     // separately: the first key's window starts at creation, and a key added later with factory.client(key)
     // gets the time left until the factory's deadline, or a full window of its own when that has passed. The
     // event fires only for a key that is not ready then, and never after kSdkReady. It does not stop the
     // initialization: kSdkReady can still follow, and evaluations before it return control. Zero or a negative
-    // value turns the timer off. BlockUntilReady keeps its own timeout. Destroy cancels
+    // value turns the timer off. (A server-side factory's BlockUntilReady keeps its own timeout.) Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
     // Receives the SDK's log lines. Unset writes warnings and errors to stderr.

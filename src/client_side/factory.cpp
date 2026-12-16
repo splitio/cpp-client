@@ -110,10 +110,6 @@ void SplitClient::On(SdkEvent event, EventHandler handler) const {
     inner_->On(key_.matching_key, event, std::move(handler));
 }
 
-void SplitClient::BlockUntilReady(std::chrono::milliseconds timeout) const {
-    inner_->BlockUntilReady(key_.matching_key, timeout);
-}
-
 bool SplitClient::IsReady() const { return inner_->KeyReady(key_.matching_key); }
 
 void SplitClient::Destroy() const {

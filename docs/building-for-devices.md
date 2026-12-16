@@ -1,8 +1,45 @@
 # Building the SDK for devices
 
 This describes the lean build intended for set-top boxes, modems and gateways. It has been
-exercised only in Linux containers (see "What has been checked"). It has not been built with an
-RDK or EntOS toolchain, because no such toolchain or sysroot has been supplied.
+exercised in Linux containers, including GCC 11 cross builds for 32-bit ARM and AArch64 that were run
+under QEMU (see "What has been checked"). It has not been built with an RDK or EntOS toolchain, because
+no such toolchain or sysroot has been supplied.
+
+## Supported platforms and toolchains
+
+What has been built and run, and what has not. This is evidence, not a support commitment.
+
+| Target | Toolchain | Sysroot | Result |
+| --- | --- | --- | --- |
+| ARMv7-A hard-float (`arm-linux-gnueabihf`), glibc | GCC 11.4 cross, C++20, `MinSizeRel`, device profile | Ubuntu 22.04 multiarch (glibc 2.35, libstdc++ 3.4.30, libcurl 7.81, zlib 1.2.11) | Builds with warnings as errors; unit cases and conformance pass under `qemu-arm`; installed package consumed through `find_package` |
+| AArch64 (`aarch64-linux-gnu`), glibc | same | same | same, under `qemu-aarch64` |
+| x86_64 Linux, glibc | GCC 11 and 13, Clang 18 | native Ubuntu 22.04 and 24.04 | unit, conformance, installed package, sanitizers (`cpp_client_ci`) |
+| arm64 Linux, glibc | GCC 11 and 13 | native containers | unit, conformance, `tools/device-check.sh` |
+
+Not checked: real RDK or EntOS hardware or sysroot, musl, MIPS, 32-bit ARM soft-float (`gnueabi`), a libc older
+than glibc 2.34, a compiler older than GCC 11, Windows, and any measurement of speed or memory on a device.
+Three fork tests cannot run under qemu-user, which cannot fork a multithreaded process; they run natively in
+`cpp_client_ci`.
+
+Running on the target needs, at the versions above: `GLIBC_2.34`, plus `GLIBCXX_3.4.30` and `CXXABI_1.3.13`
+unless libstdc++ is linked statically. A target whose libc or libstdc++ is older needs the SDK built against
+that target's own sysroot instead of this one. To avoid a dependency on the target's libstdc++, link the
+application with `-static-libstdc++ -static-libgcc`; the QEMU check does this too, and the program then needs only
+`GLIBC_2.34` (libcurl, zlib, libm and libc stay dynamic).
+
+To consume the SDK from your own project, install it and use `find_package`:
+
+```sh
+cmake --install build-device --prefix /opt/split-sdk
+```
+
+```cmake
+find_package(split-client-side CONFIG REQUIRED)   # with CMAKE_PREFIX_PATH=/opt/split-sdk
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+`examples/device` is a standalone client-side consumer (it contacts the configured FME environment, so it has no
+automatic test). The QEMU check built and ran the server-side `examples/offline` against the installed package.
 
 ## Minimal profile
 
@@ -33,7 +70,13 @@ cmake -S . -B build-device -G Ninja \
   -DSPLIT_DEVICE_PROFILE=ON -DCMAKE_BUILD_TYPE=MinSizeRel -DCMAKE_CXX_STANDARD=20
 ```
 
-Tests are not built when cross-compiling. Run the unit tests and conformance suite on a host build of the same commit, and smoke-test the cross-built library on the device itself.
+Tests are not built by default when cross-compiling. To run them without hardware, install QEMU user emulation
+(`qemu-user`), set `SPLIT_EMULATOR=qemu-arm` (or `qemu-aarch64`), and add `-DSPLIT_BUILD_TESTS=ON`. With a Debian or
+Ubuntu multiarch install, leave `SPLIT_SYSROOT` unset and install the target's cross g++ package plus `libstdc++6`,
+`libgcc-s1`, `libcurl4-openssl-dev` and `zlib1g-dev` for the target architecture (for example `libstdc++6:armhf`). The
+runtime libraries must be installed as packages, because the cross compiler keeps its own copies where QEMU does not
+look. Run the unit cases one per process: the unit binary takes a name filter as its first argument. Emulation is not
+hardware, so run the tests on the device itself for a real result.
 
 ## Choosing the mode on a device
 
@@ -42,6 +85,14 @@ A device must use `split::client_side::SplitFactory` with a **client-side SDK ke
 ## What has been checked
 
 The numbers come from `tools/device-check.sh` (see that script for exact commands): configure, build, unit tests and conformance in GCC 11 and GCC 13 containers with `-DSPLIT_DEVICE_PROFILE=ON -DCMAKE_CXX_STANDARD=20`, plus library size. Results of the latest run are recorded in `docs/device-check-results.md`; peak memory of a running device has not been measured.
+
+The cross builds in "Supported platforms and toolchains" come from the Harness pipeline `cpp_client_rdk_dev` (run 8,
+24 November 2026, commit `9f22260`; not yet part of `cpp_client_ci`): an Ubuntu 22.04 container with GCC 11.4, the
+repo's toolchain template, the target libraries from the Ubuntu ports archive, and `qemu-user`. On ARMv7 hard-float the
+`split_offline_sample` consumer is 1.57 MB as built and 0.88 MB stripped (2.87 MB and 1.63 MB with libstdc++ linked
+statically); the static libraries as built are 6.4 MB (commons), 2.5 MB (server-side) and 0.9 MB (client-side).
+Emulated runs say nothing about speed, memory or timing on a device.
+
 Nothing here is evidence for a specific RDK or EntOS image.
 
 ## Footprint / size

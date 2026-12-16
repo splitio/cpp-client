@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <string>
 #include <unordered_map>
 
@@ -31,9 +32,9 @@ public:
     bool SegmentContains(std::string_view, std::string_view) const override { return false; }
 };
 
-Json Unary(const char* type, const char* data_type, double value) {
+Json Unary(const char* type, const char* data_type, double value, bool negate = false) {
     return Json{{"matcherType", type},
-                {"negate", false},
+                {"negate", negate},
                 {"keySelector", {{"trafficType", "user"}, {"attribute", "a"}}},
                 {"unaryNumericMatcherData", {{"dataType", data_type}, {"value", static_cast<std::int64_t>(value)}}}};
 }
@@ -153,6 +154,37 @@ SPLIT_TEST(attribute_rules_browser_accepts_a_decimal_date_and_refuses_an_invalid
     CHECK_EQ(Browser(gte, static_cast<double>(kJan2026) + 0.5), std::string("on"));
     CHECK_EQ(Browser(gte, std::nan("")), std::string("off"));
     CHECK_EQ(Browser(gte, "not a date"), std::string("off"));
+}
+
+// A number that is not finite is a value the rule cannot read, not a missing attribute: the rule does not
+// match, and a negated rule is therefore true, as in the JavaScript browser SDK and the Dart SDK. A missing
+// attribute is different: it makes a negated rule false.
+SPLIT_TEST(attribute_rules_browser_negated_rule_is_true_for_a_non_finite_number) {
+    const double inf = std::numeric_limits<double>::infinity();
+    const Json gte = Unary("GREATER_THAN_OR_EQUAL_TO", "NUMBER", 18);
+    const Json not_gte = Unary("GREATER_THAN_OR_EQUAL_TO", "NUMBER", 18, true);
+    for (const double bad : {std::nan(""), inf, -inf}) {
+        CHECK_EQ(Browser(gte, bad), std::string("off"));
+        CHECK_EQ(Browser(not_gte, bad), std::string("on"));
+    }
+    const Json date = Unary("GREATER_THAN_OR_EQUAL_TO", "DATETIME", static_cast<double>(kJan2026), true);
+    CHECK_EQ(Browser(date, std::nan("")), std::string("on"));
+    const Json between = Between("NUMBER", 10, 20);
+    Json not_between = between;
+    not_between["negate"] = true;
+    CHECK_EQ(Browser(between, inf), std::string("off"));
+    CHECK_EQ(Browser(not_between, inf), std::string("on"));
+    // A finite value is unchanged by negation.
+    CHECK_EQ(Browser(not_gte, 21.5), std::string("off"));
+    CHECK_EQ(Browser(not_gte, 17.5), std::string("on"));
+    // A missing attribute still makes a negated rule false.
+    CHECK_EQ(Browser(not_gte, Json(nullptr)), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_server_treats_a_non_finite_number_as_missing) {
+    const Json not_gte = Unary("GREATER_THAN_OR_EQUAL_TO", "NUMBER", 18, true);
+    CHECK_EQ(Server(not_gte, std::nan("")), std::string("off"));
+    CHECK_EQ(Server(not_gte, std::numeric_limits<double>::infinity()), std::string("off"));
 }
 
 SPLIT_TEST(attribute_rules_server_keeps_reading_date_attributes_as_seconds) {

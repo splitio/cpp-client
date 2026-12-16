@@ -50,6 +50,9 @@ public:
 
     // JSON form for evaluation and events. Key objects and opaque objects become null.
     Json ToJson() const;
+    // The form an evaluation reads. As ToJson, except that a float attribute that is not finite stays a number
+    // (a map's top-level values only), so a rule can tell an invalid number from a missing attribute.
+    Json ToEvaluationJson() const;
     // The number as JSON: nullopt unless the input is an integer, or a finite float.
     std::optional<Json> AsNumber() const;
 

@@ -1,7 +1,9 @@
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 
 #include "split/client_side.hpp"
@@ -37,8 +39,29 @@ int main(int argc, char** argv) {
         config.logger = [](split::LogLevel, const std::string&) {};
         split::client_side::SplitFactory factory(sdk_key, matching_key, config);
         try {
-            factory.BlockUntilReady(std::chrono::seconds(10));
-            const bool succeeded = factory.client().GetTreatment(argv[1]) != "control";
+            // The client-side SDK has no blocking wait (as in the Dart and JavaScript SDKs): wait for the events.
+            std::mutex mutex;
+            std::condition_variable changed;
+            bool ready = false;
+            bool timed_out = false;
+            auto client = factory.client();
+            client.On(split::SdkEvent::kSdkReady, [&](auto, auto) {
+                std::lock_guard<std::mutex> lock(mutex);
+                ready = true;
+                changed.notify_all();
+            });
+            client.On(split::SdkEvent::kSdkReadyTimedOut, [&](auto, auto) {
+                std::lock_guard<std::mutex> lock(mutex);
+                timed_out = true;
+                changed.notify_all();
+            });
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                changed.wait(lock, [&] { return ready || timed_out; });  // Config::ready_timeout bounds it
+            }
+            if (!ready)
+                throw split::SdkError(split::SdkError::Kind::kTimeout, "not ready within Config::ready_timeout");
+            const bool succeeded = client.GetTreatment(argv[1]) != "control";
             std::cout << (succeeded ? "Evaluation succeeded.\n" : "Evaluation used a safe fallback.\n");
             factory.Destroy();
             return succeeded ? 0 : 1;

@@ -66,7 +66,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
   changes the soname; from `1.0.0`, minor and patch releases preserve compatibility within the major soname. A shared
   library shipped as a system `.so` must be consumed under that rule (stated in `config.hpp` and `versions/README.md`).
 - **Exceptions.** Whether Comcast builds with exceptions is still unanswered (`docs/comcast-questions.md`); the
-  constructors and `BlockUntilReady` throw by design.
+  constructors and the server-side `BlockUntilReady` throw by design.
 - **Version string.** `versions/client_side` is `0.1.0`, so the service sees `cpp_st-0.1.0`. The backend must accept
   the new language tag (release gate 8 in the README).
 - **Semver for `Config`.** Callers must set fields by name rather than positional aggregate initialization. A new
@@ -85,4 +85,4 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 | 6-9 | Comment fixes (also the same stale "redis / storage_wrapper" wording in `client_side.hpp`) | anyone | done, 18 Nov 2026 |
 | 10 | One sentence on the cache key at `DeviceCacheConfig` | anyone | open |
 | 11 | `GetTreatmentDetails` (no other Split SDK has it; manager review B11) made private; the OpenFeature adapter, tests and `live_check` use `detail::DetailsAccess` | maintainer | done, 18 Nov 2026 |
-| 12 | Keep `EvaluationTarget` / `MakeEvaluationTarget` as the supported public adapter extension point, stable within a major version. `GetTreatmentDetails` and `detail::DetailsAccess` stay private/internal. This records FME-22723; it guarantees source/API compatibility, not a stable ABI | maintainer | decided, 10 Dec 2026 |
+| 12 | No adapter extension point: `EvaluationTarget` / `MakeEvaluationTarget` are not part of the public API. Adapters such as the OpenFeature providers use `GetTreatmentWithConfig` and the other public calls, as the Dart and JavaScript providers do. `GetTreatmentDetails` and `detail::DetailsAccess` stay private/internal | maintainer | decided, Dec 2026 (supersedes FME-22723's extension-point plan) |

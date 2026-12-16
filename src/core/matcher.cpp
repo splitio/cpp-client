@@ -257,7 +257,7 @@ double ToDouble(const Number& n) {
 }
 
 // A number, or a string of digits as the server rules also read it. nullopt for anything else
-// and for NaN, which no rule matches.
+// and for NaN and infinity, which no rule matches (the Dart SDK reads them as invalid too).
 std::optional<double> AsDouble(const MatchValue& input) {
     if (input.attribute == nullptr) {
         const auto i = ParseInt(input.key);
@@ -266,7 +266,7 @@ std::optional<double> AsDouble(const MatchValue& input) {
     const Json& v = *input.attribute;
     if (v.is_number()) {
         const double d = v.get<double>();
-        return std::isnan(d) ? std::nullopt : std::optional<double>(d);
+        return std::isfinite(d) ? std::optional<double>(d) : std::nullopt;
     }
     if (v.is_string()) {
         const auto i = ParseInt(v.get_ref<const std::string&>());

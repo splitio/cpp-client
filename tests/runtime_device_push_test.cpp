@@ -439,7 +439,7 @@ struct Streaming {
               }
               return config;
           }()) {
-        factory.BlockUntilReady(10s);
+        split_test::AwaitReady(factory, 10s);
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
         backend.hub.Send(SseOccupancy("control_pri", ++ts));
         backend.hub.Send(SseOccupancy("control_sec", ++ts));
@@ -562,7 +562,7 @@ SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
     };
     {
         split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
-        factory.BlockUntilReady(10s);
+        split_test::AwaitReady(factory, 10s);
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
         for (int i = 0; i < 3; ++i) {
             auto other = factory.client("dev-extra-" + std::to_string(i));
@@ -592,7 +592,7 @@ SPLIT_TEST(device_destroy_during_a_membership_fetch_logs_no_error) {
         errors.push_back(message);
     };
     split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     backend.membership_delay_ms = 3000;
     const auto fetches = backend.MembershipFetches();
     auto slow = factory.client("slow-key");
@@ -707,7 +707,7 @@ SPLIT_TEST(device_streaming_falls_back_to_polling_when_authentication_fails) {
     backend.auth_status = 500;
     backend.SetMemberships({"s1"}, 1, {}, 1);
     split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK_EQ(factory.client().GetTreatment("seg"), "on");
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     // Polling keeps memberships current.
@@ -722,7 +722,7 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
     auto config = StreamingConfig(backend, "dev");
     config.streaming_enabled = false;
     split::client_side::SplitFactory factory("device-sdk-key", config.key, config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     CHECK(backend.server->Requests("/v2/auth").empty());
     CHECK(backend.server->Requests("/sse").empty());
@@ -898,7 +898,7 @@ SPLIT_TEST(client_events_first_push_window_sends_before_a_full_period) {
     config.events_push_rate = std::chrono::minutes(10);
     config.events_first_push_window = 300ms;
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev"), config);
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     CHECK(factory.client().Track("user", "checkout"));
     CHECK(Until([&] { return PostedEvents(backend) == 1; }, 5s));
     factory.Destroy();
@@ -921,7 +921,7 @@ SPLIT_TEST(client_inherited_through_fork_returns_control_and_a_new_one_works) {
     backend.SetMemberships({"s1"}, 1, {}, 1);
     auto factory =
         std::make_unique<split::client_side::SplitFactory>("device-sdk-key", split::Key("dev"), ClientConfig(backend));
-    factory->BlockUntilReady(10s);
+    split_test::AwaitReady(*factory, 10s);
     auto client = factory->client();
     CHECK_EQ(client.GetTreatment("seg"), "on");
 
@@ -941,7 +941,7 @@ SPLIT_TEST(client_inherited_through_fork_returns_control_and_a_new_one_works) {
                 factory->Destroy();
                 factory.reset();  // must not join the threads that are not here
                 split::client_side::SplitFactory own("device-sdk-key", split::Key("dev"), ClientConfig(backend));
-                own.BlockUntilReady(10s);
+                split_test::AwaitReady(own, 10s);
                 if (own.client().GetTreatment("seg") != "on") code = 8;
                 own.Destroy();
             }

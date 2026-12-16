@@ -88,7 +88,7 @@ split::server_side::Config MakeLocalhostConfig() {
 
 split::server_side::SplitFactory ReadyLocalhost(const split::server_side::Config& config) {
     split::server_side::SplitFactory factory("localhost", config);
-    factory.BlockUntilReady(5s);
+    split_test::AwaitReady(factory, 5s);
     return factory;
 }
 
@@ -134,7 +134,7 @@ struct DeviceService {
 
 split::client_side::SplitFactory ReadyFactory(const DeviceService& service) {
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), service.Config());
-    factory.BlockUntilReady(10s);
+    split_test::AwaitReady(factory, 10s);
     return factory;
 }
 
@@ -269,7 +269,7 @@ SPLIT_TEST(host_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         ++handler_calls;
         throw 42;
     });
-    CHECK(!Throws([&] { factory.BlockUntilReady(5s); }));
+    CHECK(!Throws([&] { split_test::AwaitReady(factory, 5s); }));
     for (int i = 0; i < 50; ++i) CHECK_EQ(client.GetTreatment("user-" + std::to_string(i), "f1"), "on");
     CHECK(!Throws([&] { client.GetTreatment("user-1", "missing-flag"); }));
     for (int i = 0; i < 200 && (listener_calls.load() < 50 || handler_calls.load() < 1); ++i) {
@@ -423,7 +423,7 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         ++handler_calls;
         throw 42;
     });
-    CHECK(!Throws([&] { factory.BlockUntilReady(10s); }));
+    CHECK(!Throws([&] { split_test::AwaitReady(factory, 10s); }));
     for (int i = 0; i < 50; ++i) {
         const split::Attributes a{{"n", std::int64_t(i)}};
         CHECK_EQ(client.GetTreatment("f1", a), "on");
@@ -487,13 +487,7 @@ SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     CHECK(!Throws([&] { client.Track("user", "checkout", 1.0); }));  // queued or refused, never thrown
     // The call that waits reports a timeout by returning false (the factory's variant throws).
     CHECK(!split_test::Ready(client, 300ms));
-    bool timed_out = false;
-    try {
-        factory.BlockUntilReady(300ms);
-    } catch (const split::SdkError& e) {
-        timed_out = e.kind() == split::SdkError::Kind::kTimeout;
-    }
-    CHECK(timed_out);
+    CHECK(!split_test::Ready(factory, 300ms));  // no blocking wait on the client side: a timeout is Ready() == false
     CHECK(!Throws([&] { factory.Destroy(); }));
     CHECK(std::chrono::steady_clock::now() - start < 10s);
     CHECK_EQ(client.GetTreatment("f1"), "control");

@@ -336,6 +336,8 @@ target_link_libraries(split_conformance PRIVATE split_sdk)
 split_configure_target(split_conformance)
 add_test(NAME split_packaging_versions COMMAND ${CMAKE_COMMAND}
     -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR} -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-packaging-versions.cmake)
+add_test(NAME split_package_compat COMMAND ${CMAKE_COMMAND}
+    -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/package-compat -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check-package-compat.cmake)
 endif()  # SPLIT_BUILD_TESTS
 
 if(SPLIT_BUILD_TESTS)

@@ -57,15 +57,17 @@
 #include "split/client_side.hpp"
 
 namespace {
-// True when `target` (a factory or a client) became ready within `timeout`; BlockUntilReady throws on a timeout.
+// True when `target` (a factory or a client) became ready within `timeout`, using the nonblocking client API.
 template <typename Target>
 bool Ready(const Target& target, std::chrono::milliseconds timeout) {
-    try {
-        target.BlockUntilReady(timeout);
-        return true;
-    } catch (const std::exception&) {
-        return false;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (!target.IsReady()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) return false;
+        std::this_thread::sleep_for(std::min(std::chrono::milliseconds(10),
+                                            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now)));
     }
+    return true;
 }
 }  // namespace
 
@@ -184,7 +186,7 @@ bool Open(const std::string& key, const std::string& device, const split::client
     }
     factory->emplace(*created.value);
     try {
-        (*factory)->BlockUntilReady(seconds(30));
+        if (!Ready(**factory, seconds(30))) return false;
     } catch (const split::SdkError& error) {
         Say(std::string("not ready within 30 s: ") + Redact(error.what()));
         return false;
@@ -976,7 +978,7 @@ int Network(const std::string& key, const std::string& device, int argc, char** 
     const auto started = Clock::now();
     bool ready = true;
     try {
-        factory.BlockUntilReady(seconds(want == "ready" ? 30 : 12));
+        ready = Ready(factory, seconds(want == "ready" ? 30 : 12));
     } catch (const split::SdkError& error) {
         ready = false;
         Say(std::string("not ready: ") + Redact(error.what()));
@@ -1028,7 +1030,7 @@ int Negative(const std::string& key, const std::string& device) {
         const auto begin = Clock::now();
         if (result.ok()) {
             try {
-                result.value->BlockUntilReady(seconds(8));
+                ready = Ready(*result.value, seconds(8));
             } catch (const split::SdkError&) {
                 ready = false;
             } catch (...) {
@@ -1048,7 +1050,7 @@ int Negative(const std::string& key, const std::string& device) {
         bool timed_out = false;
         if (result.ok()) {
             try {
-                result.value->BlockUntilReady(seconds(3));
+                timed_out = !Ready(*result.value, seconds(3));
             } catch (const split::SdkError& error) {
                 timed_out = error.kind() == split::SdkError::Kind::kTimeout;
             }

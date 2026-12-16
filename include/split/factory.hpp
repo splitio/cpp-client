@@ -8,7 +8,7 @@
 //    evaluated and the key is passed on every call.
 //
 //        auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY");
-//        factory.BlockUntilReady(std::chrono::seconds(10));
+//        factory.BlockUntilReady(std::chrono::seconds(10));  // server-side only
 //        auto client = factory.client();
 //        if (client.GetTreatment("user-1", "new_checkout") == "on") { ... }
 //        client.Track("user-1", "user", "checkout", 42.0);
@@ -19,7 +19,7 @@
 //
 //        auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_KEY", "device-1");
 //        auto client = factory.client();
-//        client.BlockUntilReady(std::chrono::seconds(10));
+//        client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* ... */ });  // no blocking wait
 //        if (client.GetTreatment("new_checkout") == "on") { ... }
 //        auto other = factory.client("user-2");  // another identity, same factory and connection
 //
@@ -73,8 +73,6 @@ public:
     std::vector<SplitView> Splits() const;
     // One flag, or nullopt when it does not exist, the name is invalid or after destroy.
     std::optional<SplitView> Split(const std::string& name) const;
-    // Same as Factory::BlockUntilReady.
-    void BlockUntilReady(std::chrono::milliseconds timeout) const;
 
 private:
     friend class Factory;
@@ -92,12 +90,12 @@ private:
 // This is the part of a factory that both products share. Create one with
 // server_side::SplitFactory or client_side::SplitFactory, which add the client (the server-side
 // client takes the key on every call; the client-side client is bound to its key). Code that does
-// not care which product it has takes a Factory by reference, or an EvaluationTarget.
+// not care which product it has takes a Factory by reference.
 //
 // Names. The Dart SDK names everything in lowerCamelCase (client(), manager(), isReady); in C++ the same
 // split is by what the member is: a handle or value the factory just hands back is a snake_case noun
 // (manager(), status(), user_consent()), and anything that does work or answers a question is PascalCase
-// (BlockUntilReady(), IsReady(), IsDestroyed(), Destroy()).
+// (IsReady(), IsDestroyed(), Destroy()).
 class Factory {
 public:
     // Read-only view of the stored flags.
@@ -109,11 +107,6 @@ public:
     void SetUserConsent(UserConsent consent) const;
     UserConsent user_consent() const;
 
-    // Blocks until ready or `timeout` elapses, as BlockUntilReady does in the Go, Java, Python and Ruby SDKs.
-    // A timeout is recorded in telemetry, fires kSdkReadyTimedOut and throws SdkError(kTimeout); the SDK keeps
-    // trying in the background. A factory that could not be created, or was destroyed, throws SdkError(kStart). For a
-    // client-side factory this is the readiness of its first key; see client_side::SplitClient::BlockUntilReady.
-    void BlockUntilReady(std::chrono::milliseconds timeout) const;
     // True once the first sync completed, or immediately in localhost and consumer modes.
     bool IsReady() const;
     // True after Destroy().
@@ -143,27 +136,6 @@ protected:
 
 private:
     std::shared_ptr<detail::Inner> inner_;
-};
-
-// Public extension point for adapters such as the OpenFeature provider. It exposes the shared lifecycle,
-// the one key a client-side factory is bound to, and detailed evaluation without exposing a product-specific
-// client. Each product header provides `MakeEvaluationTarget(const SplitFactory&)` for its own factory.
-//
-// EvaluationTarget, MakeEvaluationTarget and the TreatmentDetails / EvaluationError types they use are a
-// supported public API, stable within a major version: fields and functions are not removed or changed
-// incompatibly. This is source/API stability, not a stable ABI (see <split/config.hpp>). By contrast,
-// detail::DetailsAccess and the clients' GetTreatmentDetails methods remain private implementation details;
-// adapters must use this extension point instead.
-struct EvaluationTarget {
-    Factory factory;
-    // Set for a client-side factory: the only key it evaluates for. Empty for a server-side factory.
-    std::optional<std::string> bound_key;
-    // Evaluates `flag` for `key` (a bound target ignores `key` and uses its own).
-    std::function<TreatmentDetails(const std::string& key, const std::string& flag, const Attributes& attributes)>
-        evaluate;
-    // Optional product-owned rebinding hook. Client-side targets wait for the new key and return another target on
-    // the same factory; server-side and directly constructed targets may leave this empty.
-    std::function<EvaluationTarget(const std::string& key, std::chrono::milliseconds ready_timeout)> rebind;
 };
 
 }  // namespace split

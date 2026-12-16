@@ -35,7 +35,7 @@ Dart is used as the reference.
 | Fallback treatments (global and per flag) | Yes (`fallbackTreatments`) | **Spec says required (§15.1, §17.1); no code found** | Yes |
 | User consent | `UserConsent.setStatus/getStatus` and config | `UserConsentManager` and config | `SetUserConsent` and `Config::user_consent` |
 | Impression listener, impressions modes (optimized, debug, none) | Yes | Yes | Yes |
-| Ready, timed out, update events | `SDK_READY`, `SDK_READY_TIMED_OUT`, `SDK_UPDATE`, listeners and promises | `whenReady`, `whenTimeout`, `whenUpdated` (list of flag names) | `On(event, handler)` with replay, `BlockUntilReady` (blocking, throws on timeout, as in Go, Java, Python and Ruby) |
+| Ready, timed out, update events | `SDK_READY`, `SDK_READY_TIMED_OUT`, `SDK_UPDATE`, listeners and promises | `whenReady`, `whenTimeout`, `whenUpdated` (list of flag names) | `On(event, handler)` with replay and `IsReady()`; no blocking wait on the client side (`BlockUntilReady` is server-side only, as in Go, Java, Python and Ruby) |
 | Ready from cache | `SDK_READY_FROM_CACHE`, `whenReadyFromCache` | Not in v1 (no persistence) | Yes (`Config::device_cache`) |
 | Update event carries the changed flags | Yes (metadata) | Yes (names) | Yes (metadata) |
 | Status query | `getStatus()` | `isReady` | `IsReady()`, `status()` |
@@ -84,8 +84,8 @@ Against Dart the list is empty: every Dart client-side feature has a C++ counter
 | OpenFeature provider | Keep: it is an adapter, not part of the SDK surface. Open question for the owner. |
 | Redis consumer and storage wrapper | Server-side product only; Dart has no consumer mode. Keep or drop is a server-side decision. |
 | TLS pinning, custom CA, client certificate, proxy | Keep: needed on devices. Neither SDK has certificate pinning in its config (Android and iOS do, per `client-side-parity.md`). |
-| `BlockUntilReady` (throws on timeout) | Keep: Go, Java, Ruby and Python have the same blocking wait (`BlockUntilReady`, `blockUntilReady`, `block_until_ready`). JavaScript and Dart are asynchronous and have none. |
-| `WaitUntilReady` (returns false on timeout) | Removed (20 November 2026): no other SDK has it. Hosts without exceptions poll `IsReady()` or use the `kSdkReady` event. `BlockUntilReady` is now also on `client_side::SplitClient` for a per-key wait, as Go and Ruby have it on their client. |
+| `BlockUntilReady` (throws on timeout) | Server-side only: Go, Java, Ruby and Python have the same blocking wait (`BlockUntilReady`, `blockUntilReady`, `block_until_ready`). JavaScript and Dart (the client-side SDKs) are asynchronous and have none, so the client-side SDK has none either: it was removed from `client_side::SplitClient` and from client-side factories (December 2026). |
+| `WaitUntilReady` (returns false on timeout) | Removed (20 November 2026): no other SDK has it. Hosts without exceptions poll `IsReady()` or use the `kSdkReady` event. The client-side SDK has no blocking wait; see the next row. |
 | Destroyed key can be served again; 100-key limit | Deliberate and documented in `client_side.hpp`. |
 | Bulk sizes, flush timeout, retry switch | Keep: tuning knobs with defaults. |
 
@@ -105,8 +105,8 @@ The Configs client was removed so the public surface matches the other SDKs: `in
 fields that only it used, and the text about it in the README, the changelog and the code walkthrough.
 
 `SplitManager::SplitNames()` became `Names()`. `Factory::WaitUntilReady` and `SplitClient::WaitUntilReady` (a
-non-throwing wait no other SDK has) were removed; `SplitClient::BlockUntilReady` was added next to the factory's,
-as Go and Ruby have it on their client.
+non-throwing wait no other SDK has) were removed; `SplitClient::BlockUntilReady` was added next to the factory's and
+removed again in December 2026: client-side SDKs (Dart, JavaScript) have no blocking wait.
 
 ## Open points (20 November 2026)
 
@@ -117,4 +117,4 @@ as Go and Ruby have it on their client.
 | 3 | Keep or drop the OpenFeature provider and the Redis consumer, which neither SDK has. | Decided: keep both (Redis is server-side only) |
 | 4 | Bring `docs/developer-guide/` (untracked) up to date: it still describes the removed Configs client. | Not started |
 | 5 | Push the `feature/FME-21869-remove-configs-client` branch and open a PR targeting the PR #53 branch. | Waiting |
-| 6 | Drop `WaitUntilReady` (no other SDK has it; `BlockUntilReady` covers the same wait and exists in Go, Java, Ruby and Python). `SplitClient::BlockUntilReady` added for the per-key wait. | Done (20 November 2026) |
+| 6 | Drop `WaitUntilReady` (no other SDK has it; `BlockUntilReady` covers the same wait and exists in Go, Java, Ruby and Python). `SplitClient::BlockUntilReady` was added for the per-key wait and removed again (December 2026) for parity with Dart and JavaScript. | Done |

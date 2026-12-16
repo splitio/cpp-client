@@ -13,7 +13,7 @@ This guide builds `split-commons`, `split-client-side`, and `split-server-side` 
 | Conan | A package in the Conan cache | The separate `split-commons` package satisfying the product's compatible range |
 | vcpkg | Files installed in the selected triplet's installation tree | The separate `split-commons` port in the same installation tree |
 
-**Important:** `tools/package-release.sh` accepts `commons`, `client_side`, or `server_side` and includes only that component in each archive. `--with-openfeature` is valid only with `commons` because the provider is a component of the commons package.
+**Important:** `tools/package-release.sh` accepts `commons`, `client_side`, or `server_side` and includes only that component in each archive. The OpenFeature provider is released from the separate `split-openfeature-provider-cpp` repository.
 
 ## Prerequisites
 
@@ -24,7 +24,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-Conan and vcpkg use their own build directories and do not require this build directory. The current checkout's component versions are under `versions/`; replace `0.0.0` and `darwin-arm64` below when releasing other versions or platforms.
+Conan and vcpkg use their own build directories and do not require this build directory. The current checkout's component versions are under `versions/`; replace `0.1.0` and `darwin-arm64` below when releasing other versions or platforms.
 
 ## 1. Component archives: `package-release.sh`
 
@@ -45,7 +45,7 @@ The default output directory is `dist`; the third argument shown here explicitly
 For `client_side`:
 
 ```sh
-archive="$out/split-client-side-0.0.0-darwin-arm64.tar.gz"
+archive="$out/split-client-side-0.1.0-darwin-arm64.tar.gz"
 
 if tar -tzf "$archive" | grep -E 'libsplit_commons|lib/cmake/split-commons'; then
   echo "ERROR: client-side archive contains commons" >&2
@@ -56,7 +56,7 @@ fi
 For `server_side`:
 
 ```sh
-archive="$out/split-server-side-0.0.0-darwin-arm64.tar.gz"
+archive="$out/split-server-side-0.1.0-darwin-arm64.tar.gz"
 
 if tar -tzf "$archive" | grep -E 'libsplit_commons|lib/cmake/split-commons'; then
   echo "ERROR: server-side archive contains commons" >&2
@@ -71,19 +71,19 @@ No output from either `grep` is the expected result.
 Inspect the generated product config without extracting the archive:
 
 ```sh
-tar -xOf "$out/split-client-side-0.0.0-darwin-arm64.tar.gz" \
-  split-client-side-0.0.0-darwin-arm64/lib/cmake/split-client-side/split-client-side-config.cmake \
+tar -xOf "$out/split-client-side-0.1.0-darwin-arm64.tar.gz" \
+  split-client-side-0.1.0-darwin-arm64/lib/cmake/split-client-side/split-client-side-config.cmake \
   | grep 'find_dependency(split-commons'
 
-tar -xOf "$out/split-server-side-0.0.0-darwin-arm64.tar.gz" \
-  split-server-side-0.0.0-darwin-arm64/lib/cmake/split-server-side/split-server-side-config.cmake \
+tar -xOf "$out/split-server-side-0.1.0-darwin-arm64.tar.gz" \
+  split-server-side-0.1.0-darwin-arm64/lib/cmake/split-server-side/split-server-side-config.cmake \
   | grep 'find_dependency(split-commons'
 ```
 
 Expected for the current checkout:
 
 ```text
-find_dependency(split-commons 0.0.0 CONFIG)
+find_dependency(split-commons 0.1.0 CONFIG)
 ```
 
 The product target also links `split::commons`; commons is not merged into `libsplit_client_side.a` or `libsplit_server_side.a`.
@@ -91,10 +91,10 @@ The product target also links `split::commons`; commons is not merged into `libs
 ### Verify that the separate commons archive contains commons
 
 ```sh
-tar -tzf "$out/split-commons-0.0.0-darwin-arm64.tar.gz" \
+tar -tzf "$out/split-commons-0.1.0-darwin-arm64.tar.gz" \
   | grep 'libsplit_commons\.a$'
 
-tar -tzf "$out/split-commons-0.0.0-darwin-arm64.tar.gz" \
+tar -tzf "$out/split-commons-0.1.0-darwin-arm64.tar.gz" \
   | grep 'lib/cmake/split-commons/split-commons-config.cmake$'
 ```
 
@@ -108,7 +108,7 @@ done
 
 cmake -S examples/client-side-package-consumer -B build-local-components \
   -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_PREFIX_PATH=$out/prefixes/split-commons-0.0.0-darwin-arm64;$out/prefixes/split-client-side-0.0.0-darwin-arm64"
+  "-DCMAKE_PREFIX_PATH=$out/prefixes/split-commons-0.1.0-darwin-arm64;$out/prefixes/split-client-side-0.1.0-darwin-arm64"
 cmake --build build-local-components --parallel
 ctest --test-dir build-local-components --output-on-failure
 ```
@@ -118,7 +118,7 @@ For a server-side consumer, use `examples/offline` and the server-side prefix in
 ```sh
 cmake -S examples/offline -B build-server-component \
   -DCMAKE_BUILD_TYPE=Release \
-  "-DCMAKE_PREFIX_PATH=$out/prefixes/split-commons-0.0.0-darwin-arm64;$out/prefixes/split-server-side-0.0.0-darwin-arm64"
+  "-DCMAKE_PREFIX_PATH=$out/prefixes/split-commons-0.1.0-darwin-arm64;$out/prefixes/split-server-side-0.1.0-darwin-arm64"
 cmake --build build-server-component --parallel
 ctest --test-dir build-server-component --output-on-failure
 ```
@@ -144,8 +144,8 @@ releases in the same major series from `1.0.0` onward. See `versions/README.md` 
 Inspect the dependency graph:
 
 ```sh
-conan graph info --requires=split-client-side/0.0.0
-conan graph info --requires=split-server-side/0.0.0
+conan graph info --requires=split-client-side/0.1.0
+conan graph info --requires=split-server-side/0.1.0
 ```
 
 The graph must include a `split-commons` version that satisfies the product's range for the current checkout. An older
@@ -156,22 +156,22 @@ minimum or an out-of-range commons version produces a dependency conflict rather
 List the full binary package references:
 
 ```sh
-conan list 'split-client-side/0.0.0#*:*' --format=compact
-conan list 'split-server-side/0.0.0#*:*' --format=compact
+conan list 'split-client-side/0.1.0#*:*' --format=compact
+conan list 'split-server-side/0.1.0#*:*' --format=compact
 ```
 
 Use the full reference from the listing, including recipe revision, package ID, and package revision when necessary:
 
 ```sh
-client_pkg="$(conan cache path 'split-client-side/0.0.0#<rrev>:<package-id>#<prev>')"
-server_pkg="$(conan cache path 'split-server-side/0.0.0#<rrev>:<package-id>#<prev>')"
+client_pkg="$(conan cache path 'split-client-side/0.1.0#<rrev>:<package-id>#<prev>')"
+server_pkg="$(conan cache path 'split-server-side/0.1.0#<rrev>:<package-id>#<prev>')"
 ```
 
 For a single known package ID, the shorter form also works:
 
 ```sh
-client_pkg="$(conan cache path 'split-client-side/0.0.0:<package-id>')"
-server_pkg="$(conan cache path 'split-server-side/0.0.0:<package-id>')"
+client_pkg="$(conan cache path 'split-client-side/0.1.0:<package-id>')"
+server_pkg="$(conan cache path 'split-server-side/0.1.0:<package-id>')"
 ```
 
 Inspect the package folders read-only:
@@ -197,14 +197,6 @@ vcpkg install split-client-side \
   --x-install-root="$PWD/dist/vcpkg-installed"
 
 vcpkg install split-server-side \
-  --overlay-ports=packaging/vcpkg/ports \
-  --x-install-root="$PWD/dist/vcpkg-installed"
-```
-
-To include OpenFeature, install it through the commons feature:
-
-```sh
-vcpkg install 'split-commons[openfeature]' split-client-side \
   --overlay-ports=packaging/vcpkg/ports \
   --x-install-root="$PWD/dist/vcpkg-installed"
 ```

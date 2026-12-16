@@ -10,15 +10,11 @@ std::vector<SplitView> SplitManager::Splits() const { return inner_->Splits(); }
 
 std::optional<SplitView> SplitManager::Split(const std::string& name) const { return inner_->Split(name); }
 
-void SplitManager::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
-
 SplitManager Factory::manager() const { return SplitManager(inner_); }
 
 void Factory::SetUserConsent(UserConsent consent) const { inner_->SetUserConsent(consent); }
 
 UserConsent Factory::user_consent() const { return inner_->user_consent(); }
-
-void Factory::BlockUntilReady(std::chrono::milliseconds timeout) const { inner_->BlockUntilReady(timeout); }
 
 bool Factory::IsReady() const { return inner_->IsReady(); }
 

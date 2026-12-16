@@ -143,7 +143,7 @@ Outcome<EvaluationResult> Client::GetTreatmentDetails(Method method, const Input
             WarnFlagNotFound(logs, op, *name);
         }
     }
-    const Json attributes_json = attributes.ToJson();
+    const Json attributes_json = attributes.ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
     const EvaluationResult result = Evaluate(parsed->matching, parsed->bucketing, *name, attributes_view);
     Outcome<EvaluationResult> out{result, std::move(logs), {}};
@@ -183,7 +183,7 @@ Outcome<Treatments> Client::GetTreatments(Method method, const Input& key, const
             }
         }
     }
-    const Json attributes_json = attributes.ToJson();
+    const Json attributes_json = attributes.ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
     Outcome<Treatments> out{{}, std::move(logs), {}};
     out.result.reserve(names->size());

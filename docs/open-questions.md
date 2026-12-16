@@ -28,9 +28,9 @@ and `TryCreate` cannot drift apart.
 What it does and does not give a host built with `-fno-exceptions`: the public headers compile with
 `-fno-exceptions`, and a program built that way links against the library and gets bad keys back as values (checked on
 5 November with GCC 11, C++17 and C++20). The library itself is still built with exceptions, because the internals use
-them, and `BlockUntilReady` still throws `SdkError(kTimeout)`. There is no non-throwing blocking wait (no other SDK
-has one; `WaitUntilReady` was removed on 20 November 2026), so such a host polls `IsReady()` or `status()`, or waits
-for `kSdkReady` from an event handler.
+them, and the server-side `BlockUntilReady` still throws `SdkError(kTimeout)`. There is no non-throwing blocking wait (no
+other SDK has one; `WaitUntilReady` was removed on 20 November 2026) and the client side has no blocking wait at
+all, so such a host polls `IsReady()` or `status()`, or waits for `kSdkReady` from an event handler.
 
 **Still to ask Comcast:** is the application built with exceptions enabled, and do they compile the SDK themselves? The draft questions are in [`docs/comcast-questions.md`](comcast-questions.md).
 

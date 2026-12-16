@@ -44,9 +44,9 @@ auto factory = split::server_side::SplitFactory::Create("YOUR_SDK_KEY", config);
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 ```
 
-Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `BlockUntilReady`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has, such as the OpenFeature provider, takes an `EvaluationTarget` that each product header builds with `MakeEvaluationTarget`.
+Both constructors (`src/sdk/server_side.cpp`, `src/sdk/client_side.cpp`) call `detail::Inner::Create(sdk_key, config, device_key)` (`src/sdk/inner.cpp`). The client-side one passes the first key it was given (called the device key inside the runtime); the server-side one passes `nullopt`. `TryCreate` wraps the constructor with `detail::TryCreate` (`src/sdk/try_create.hpp`), and `Create` calls `TryCreate` and, on error, logs it and returns a NoOp factory (`Inner::CreateNoOp`). That is the only thing that selects the flavor. There is no source argument: where the rollout plan comes from is worked out from the SDK key and the config (step 1 below). `Factory` (in split_commons) holds the shared lifecycle methods (`manager()`, `Destroy`, `status`, consent); each product's `SplitFactory` adds its own `client()` and, on the server side, `BlockUntilReady` (the key-per-call `server_side::SplitClient`, or the key-bound `client_side::SplitClient`). Code that does not care which flavor it has takes a `Factory`.
 
-The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is a separate blocking call, `BlockUntilReady(timeout)`, which throws `SdkError(kTimeout)` on timeout.
+The constructor does not wait for readiness. It validates, starts background threads and returns. Waiting is separate: the server-side factory has a blocking `BlockUntilReady(timeout)` (throws `SdkError(kTimeout)` on timeout); the client side, like Dart and JavaScript, has none and uses `On(kSdkReady)` and `IsReady()`.
 
 `Inner::create`, in order:
 1. `ChooseRolloutPlanSource`: one of three rollout plan sources (`kFmeCloud`, `kLocalFile`, `kSharedStore`; standalone, localhost and consumer mode in the other SDKs), picked once. All three evaluate locally.
@@ -226,13 +226,9 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 11. OpenFeature
 
-The provider lives in `split-openfeature-provider-cpp`. Its supported cross-repository contract is the public
-`EvaluationTarget` / `MakeEvaluationTarget` extension point exposed by each product header, not the internal
-`detail::DetailsAccess` helper used to implement it. FME-22723 makes that source/API stability contract explicit and
-adds package-consumer coverage. For this migration, the provider is tested against archives from the companion
-`cpp-client` revision. Independent releases will declare bounded, compatible `split-commons` and product package
-versions; FME-22722 owns selecting and enforcing those ranges, so the provider will not use an open-ended `>=`
-dependency. This repository does not depend on the provider or the OpenFeature SDK.
+The provider lives in `split-openfeature-provider-cpp`. It uses only the public SDK API (`GetTreatmentWithConfig`), as the Dart and
+JavaScript providers do, so this repository does not depend on the provider or the OpenFeature SDK.
+`detail::DetailsAccess` remains internal.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 
@@ -262,8 +258,8 @@ The Dart SDK was read from `split_factory.dart`, `dependency_container.dart`, `s
 | Bad SDK key or key | logs an error, returns a NoOp factory, never throws | `Create` does the same (`Inner::CreateNoOp`); the constructor throws `SdkError`, `TryCreate` returns it as a value |
 | Constructor work | builds the object graph; startup runs in a fire-and-forget `Future` | builds the graph and starts two real threads |
 | First sync | `initialSync()`, then streaming (unawaited), then recorders | `SyncAll` with backoff, then streaming or polling; delivery thread starts alongside |
-| Waiting for ready | `whenReady()` Future | blocking `BlockUntilReady(timeout)` (throws on timeout); per key on `client_side::SplitClient` |
-| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | `Config::ready_timeout` timer armed at factory creation, and inside `BlockUntilReady`; fires `kSdkReadyTimedOut` (for that key) and `BlockUntilReady` throws |
+| Waiting for ready | `whenReady()` Future | server side: blocking `BlockUntilReady(timeout)` (throws on timeout); client side: `On(kSdkReady)` / `IsReady()` per key, no blocking wait |
+| Ready timeout | timer armed at factory creation, fires `whenTimeout()` | `Config::ready_timeout` timer armed at factory creation (a server-side `BlockUntilReady` keeps its own timeout); fires `kSdkReadyTimedOut` (for that key) |
 | Readiness | per client (`ClientReadiness`) | per key on a client-side factory (flags plus that key's memberships); one state per server-side factory |
 
 Not checked: whether Dart's `syncAll` retries internally, and whether C++ has any timer armed at creation beyond the wait calls.

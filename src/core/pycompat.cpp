@@ -97,7 +97,7 @@ std::optional<int> CmpIntFloat(const Int128& i, double f) noexcept {
     if (f >= kInt128Limit) {
         return -1;
     }
-    if (f <= -kInt128Limit) {
+    if (f < -kInt128Limit) {
         return 1;
     }
     const double floor = std::floor(f);

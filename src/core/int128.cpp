@@ -42,6 +42,9 @@ std::optional<Int128> Int128::FromDigits(std::string_view digits, bool negative)
     }
     std::uint64_t hi = 0;
     std::uint64_t lo = 0;
+    // The negative range has one extra value: -2^127 is valid even though +2^127 is not.
+    const std::uint64_t limit_hi = negative ? kMaxHi + 1 : kMaxHi;
+    const std::uint64_t limit_lo = negative ? 0 : kMaxLo;
     bool saturated = false;
     for (char c : digits) {
         if (c < '0' || c > '9') {
@@ -61,9 +64,9 @@ std::optional<Int128> Int128::FromDigits(std::string_view digits, bool negative)
         }
         const std::uint64_t nlo = limbs[0] | (limbs[1] << 32);
         const std::uint64_t nhi = limbs[2] | (limbs[3] << 32);
-        if (carry != 0 || CompareMagnitude(nhi, nlo, kMaxHi, kMaxLo) > 0) {
-            hi = kMaxHi;
-            lo = kMaxLo;
+        if (carry != 0 || CompareMagnitude(nhi, nlo, limit_hi, limit_lo) > 0) {
+            hi = limit_hi;
+            lo = limit_lo;
             saturated = true;
             continue;
         }

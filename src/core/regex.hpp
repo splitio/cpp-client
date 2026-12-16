@@ -21,6 +21,13 @@ public:
     // Throws ParseError for a pattern that does not compile or that this SDK rejects.
     explicit CompiledRegex(std::string_view pattern);
 
+    struct MatchResult {
+        bool matched = false;
+        // Zero for a match or ordinary non-match; otherwise the negative PCRE2 return code.
+        int error = 0;
+    };
+
+    MatchResult Match(std::string_view text) const noexcept;
     bool IsMatch(std::string_view text) const noexcept;
 
     const std::string& pattern() const noexcept { return pattern_; }

@@ -58,12 +58,54 @@ SPLIT_TEST(regex_ordinary_back_references_still_compile) {
     CHECK(CompiledRegex(R"(^a\\\\99999$)").IsMatch("a\\\\99999"));
 }
 
+SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
+    const std::string pattern = std::string("(?x)(a) # comment ) (?P<not-a-group> \\u12 \\g1 \xFF\n") + "(b)\\2";
+    CHECK(CompiledRegex(pattern).IsMatch("abb"));
+    CHECK(CompiledRegex("(?x)a# comment at end of pattern").IsMatch("a"));
+    CHECK(CompiledRegex("(?xx)a # extended-more comment\n b").IsMatch("ab"));
+    CHECK(CompiledRegex("(?x)a\\#b").IsMatch("a#b"));
+    CHECK(CompiledRegex("(?x)[#]").IsMatch("#"));
+    CHECK(CompiledRegex("(?x)a\\Q#literal\\E").IsMatch("a#literal"));
+    CHECK(CompiledRegex("(?x)[[:alpha:]#]").IsMatch("#"));
+    CHECK(CompiledRegex("(?x)[[:alpha:]#]").IsMatch("a"));
+    CHECK(CompiledRegex("(?x)\\c#").IsMatch("c"));
+    CHECK(!CompiledRegex("(?x)\\c#").IsMatch("`"));
+    const CompiledRegex quoted_class("(?x)[a\\Q]#\\E]");
+    CHECK(quoted_class.IsMatch("#"));
+    CHECK(quoted_class.IsMatch("]"));
+    CHECK(quoted_class.IsMatch("a"));
+    CHECK(!quoted_class.IsMatch("b"));
+    const CompiledRegex repeated_carets("(?x)[^^]# \\g1\n");
+    CHECK(repeated_carets.IsMatch("a"));
+    CHECK(!repeated_carets.IsMatch("^"));
+    const CompiledRegex quoted_first("(?x)[\\Q]#\\E]# \\g1\n");
+    CHECK(quoted_first.IsMatch("#"));
+    CHECK(quoted_first.IsMatch("]"));
+    const CompiledRegex escaped_first("(?x)[\\]#]# \\g1\n");
+    CHECK(escaped_first.IsMatch("#"));
+    CHECK(escaped_first.IsMatch("]"));
+    const CompiledRegex escape_looking_quote("(?x)[\\Q\\x\\E]# \\g1\n");
+    CHECK(escape_looking_quote.IsMatch("x"));
+    CHECK(escape_looking_quote.IsMatch("\\"));
+}
+
+SPLIT_TEST(regex_extended_option_scope_is_preserved) {
+    CHECK(CompiledRegex("(?x:a # comment\n b)c#literal").IsMatch("abc#literal"));
+    CHECK(CompiledRegex("(?x)a(?-x:#)b").IsMatch("a#b"));
+}
+
 SPLIT_TEST(regex_catastrophic_pattern_does_not_hang) {
     const auto start = std::chrono::steady_clock::now();
     const CompiledRegex re(R"(^(a+)+\1$)");
     CHECK(!re.IsMatch(std::string(64, 'a') + "b"));
     const CompiledRegex nested("^(a|a)*$");
+    const auto limited = nested.Match(std::string(5000, 'a') + "b");
+    CHECK(!limited.matched);
+    CHECK(limited.error != 0);
     CHECK(!nested.IsMatch(std::string(5000, 'a') + "b"));
+    const auto ordinary_miss = nested.Match("bbb");
+    CHECK(!ordinary_miss.matched);
+    CHECK_EQ(ordinary_miss.error, 0);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     CHECK(elapsed < std::chrono::seconds(5));
 }

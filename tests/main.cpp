@@ -183,8 +183,8 @@ std::string UnusedFixtures(const std::set<std::string>& required) {
 // Writes the JUnit report when one was asked for. A failed fixture requirement is not a case, but it fails
 // the run, so it is reported as a case of its own. A crash, a deadlock-watchdog exit or a timeout ends the
 // process before this point and leaves no report.
-void WriteReport(const Options& options, std::vector<split_test::CaseResult> results, const std::string& fixtures) {
-    if (options.junit_path.empty()) return;
+bool WriteReport(const Options& options, std::vector<split_test::CaseResult> results, const std::string& fixtures) {
+    if (options.junit_path.empty()) return true;
     if (!fixtures.empty()) {
         split_test::CaseResult fixture_result;
         fixture_result.name = "required_fixtures";
@@ -193,7 +193,9 @@ void WriteReport(const Options& options, std::vector<split_test::CaseResult> res
     }
     if (!split_test::WriteJunit(options.junit_path, kSuiteName, results)) {
         std::cerr << "cannot write the JUnit report " << options.junit_path << "\n";
+        return false;
     }
+    return true;
 }
 
 }  // namespace
@@ -216,6 +218,6 @@ int main(int argc, char** argv) {
     std::cout << ran << " tests, " << failed_cases << " failed";
     if (skipped_cases > 0) std::cout << ", " << skipped_cases << " skipped";
     std::cout << "\n";
-    WriteReport(options, std::move(results), fixture_problems);
-    return failed_cases == 0 && fixture_problems.empty() && ran > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    const bool report_written = WriteReport(options, std::move(results), fixture_problems);
+    return failed_cases == 0 && fixture_problems.empty() && ran > 0 && report_written ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -45,6 +45,21 @@ check_absent "src/core, src/runtime and src/sdk must not include src/server_side
 check_absent "src/server_side must not include src/client_side" '#include "client_side/' src/server_side
 check_absent "src/client_side must not include src/server_side" '#include "server_side/' src/client_side
 
+# Regenerating with the pinned Unicode data must reproduce the checked-in tables exactly. Hosts with another
+# Unicode version skip this check rather than generating different tables; the generator refuses to write in that case.
+set +e
+unicode_output=$(python3 tools/gen_unicode_tables.py --check 2>&1)
+unicode_status=$?
+set -e
+if [ "$unicode_status" -eq 77 ]; then
+    printf '%s\n' "$unicode_output"
+elif [ "$unicode_status" -ne 0 ]; then
+    printf '%s\n' "$unicode_output" >&2
+    status=1
+else
+    printf '%s\n' "$unicode_output"
+fi
+
 # --- 2. Function size and complexity -----------------------------------------------------------
 LIZARD_REQUESTED="${LIZARD:-}"
 LIZARD="${LIZARD:-lizard}"

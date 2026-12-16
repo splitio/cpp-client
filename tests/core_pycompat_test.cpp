@@ -65,6 +65,9 @@ SPLIT_TEST(pycompat_int_float_comparison) {
     CHECK_EQ(*CmpIntFloat(Int128::Max(), 1.7e38), 1);
     constexpr double kInt128Limit = 170141183460469231731687303715884105728.0;
     CHECK_EQ(*CmpIntFloat(Int128::Max(), kInt128Limit), -1);
+    const auto minimum = Int128::FromDigits("170141183460469231731687303715884105728", true);
+    CHECK(minimum.has_value());
+    CHECK_EQ(*CmpIntFloat(*minimum, -kInt128Limit), 0);
     CHECK_EQ(*CmpIntFloat(Int128::FromI64(0), -1e39), 1);
     CHECK(!CmpIntFloat(Int128::FromI64(1), std::nan("")));
 }

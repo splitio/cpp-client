@@ -49,6 +49,13 @@ SPLIT_TEST(junit_replaces_characters_xml_cannot_hold) {
     CHECK_EQ(split_test::EscapeXml("\xC3"), std::string("?"));
     CHECK_EQ(split_test::EscapeXml("\xC0\x80"), std::string("??"));
     CHECK_EQ(split_test::EscapeXml("\xED\xA0\x80"), std::string("???"));
+    // Well-formed UTF-8 can still encode a scalar XML 1.0 cannot contain.
+    CHECK_EQ(split_test::EscapeXml("a\xEF\xBF\xBE"
+                                   "b\xEF\xBF\xBF"),
+             std::string("a?b?"));
+    // Other Unicode noncharacters are valid XML 1.0 characters and must survive.
+    CHECK_EQ(split_test::EscapeXml("\xF0\x9F\xBF\xBE"), std::string("\xF0\x9F\xBF\xBE"));
+    CHECK_EQ(split_test::EscapeXml("\xEF\xB7\x90"), std::string("\xEF\xB7\x90"));
 }
 
 SPLIT_TEST(junit_lists_every_case_with_its_name_class_and_time) {

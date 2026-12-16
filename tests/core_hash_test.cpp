@@ -104,6 +104,17 @@ SPLIT_TEST(hash_matches_the_python_sdk_for_every_tail_length) {
     }
 }
 
+SPLIT_TEST(hash_legacy_extreme_seeds_do_not_overflow_intermediate_arithmetic) {
+    const std::string ascii(100, 'z');
+    CHECK_EQ(LegacyHash(ascii, INT64_MIN), 921283200LL);
+    CHECK_EQ(LegacyHash(ascii, INT64_MAX), -921283201LL);
+    const std::string unicode =
+        "é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本é日本"
+        "é日本é日本é日本é日本é日本é日本é日本é日本";
+    CHECK_EQ(LegacyHash(unicode, INT64_MIN), 517106176LL);
+    CHECK_EQ(LegacyHash(unicode, INT64_MAX), -517106177LL);
+}
+
 SPLIT_TEST(hash_legacy_matches_the_python_sdk_for_wrapping_values) {
     struct Row {
         const char* key;

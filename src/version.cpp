@@ -11,4 +11,6 @@ namespace split {
 
 const char* CommonsVersion() noexcept { return SPLIT_COMMONS_VERSION_STRING; }
 
+const char* version() noexcept { return CommonsVersion(); }
+
 }  // namespace split

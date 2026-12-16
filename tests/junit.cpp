@@ -1,5 +1,6 @@
 #include "junit.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 
@@ -32,6 +33,21 @@ std::size_t Utf8SequenceLength(const std::string& text, std::size_t i) {
         return 4;
     }
     return 0;
+}
+
+std::uint32_t DecodeCodePoint(const std::string& text, std::size_t i, std::size_t length) {
+    const auto lead = static_cast<unsigned char>(text[i]);
+    if (length == 1) return lead;
+    std::uint32_t codepoint = lead & (0x7FU >> length);
+    for (std::size_t offset = 1; offset < length; ++offset) {
+        codepoint = (codepoint << 6) | (static_cast<unsigned char>(text[i + offset]) & 0x3FU);
+    }
+    return codepoint;
+}
+
+bool IsXmlCodePoint(std::uint32_t codepoint) {
+    return codepoint == 0x09 || codepoint == 0x0A || codepoint == 0x0D || (codepoint >= 0x20 && codepoint <= 0xD7FF) ||
+           (codepoint >= 0xE000 && codepoint <= 0xFFFD) || (codepoint >= 0x10000 && codepoint <= 0x10FFFF);
 }
 
 const char* MarkupEscape(char c) {
@@ -86,7 +102,11 @@ std::string EscapeXml(const std::string& text) {
             out += '?';
             ++i;
         } else if (const std::size_t length = Utf8SequenceLength(text, i); length > 0) {
-            out.append(text, i, length);
+            if (IsXmlCodePoint(DecodeCodePoint(text, i, length))) {
+                out.append(text, i, length);
+            } else {
+                out += '?';
+            }
             i += length;
         } else {
             out += '?';

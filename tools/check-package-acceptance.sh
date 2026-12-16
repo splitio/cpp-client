@@ -274,6 +274,25 @@ archive)
         exit 1
     fi
     grep -q 'CMAKE_INSTALL_DATAROOTDIR must stay inside' "$work/escaping-dataroot.log"
+    for variable in CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR; do
+        slug=$(printf '%s' "$variable" | tr '[:upper:]_' '[:lower:]-')
+        cmake -S "$root" -B "$work/build-absolute-$slug" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -D"$variable"="$work/absolute-$slug"
+        if "$root/tools/package-release.sh" commons "$work/build-absolute-$slug" "$work/absolute-$slug-archives" \
+            >"$work/absolute-$slug.log" 2>&1; then
+            echo "ERROR: package-release accepted an absolute $variable" >&2
+            exit 1
+        fi
+        grep -q "$variable must be relative" "$work/absolute-$slug.log"
+        cmake -S "$root" -B "$work/build-escaping-$slug" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -D"$variable"=../escaped
+        if "$root/tools/package-release.sh" commons "$work/build-escaping-$slug" "$work/escaping-$slug-archives" \
+            >"$work/escaping-$slug.log" 2>&1; then
+            echo "ERROR: package-release accepted a $variable that escapes the prefix" >&2
+            exit 1
+        fi
+        grep -q "$variable must stay inside" "$work/escaping-$slug.log"
+    done
     mkdir -p "$work/prefixes"
     for archive in "$work"/archives/*.tar.gz; do tar -C "$work/prefixes" -xzf "$archive"; done
     commons_prefix=$(find "$work/prefixes" -mindepth 1 -maxdepth 1 -type d -name 'split-commons-*' -print -quit)

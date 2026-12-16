@@ -28,9 +28,10 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
    warning. The dangerous ones are `TryCreate` (the error is lost) and `Flush` (a timeout is lost). Add it to
    those, to `IsReady` and `Track`, and to `Create`. (`WaitUntilReady`, which was in this list, was removed.) This is source-compatible except for callers
    built with `-Werror`.
-2. **`SdkError::Kind` can grow, and a `switch` over it will then break.** `kStart` already stands for several
-   causes. Say in the header that the list may be extended and that callers need a `default:`, or add a
-   `kUnknown` now. Changing the enum later is a behaviour change for every caller with `-Wswitch -Werror`.
+2. **`SdkError::Kind` and `EvaluationError` can grow, and a `switch` over either will then break.** `kStart`
+   already stands for several causes. During the `0.x` releases, adding an enumerator is a compatible change.
+   Consumers must keep a `default:` branch in switches over these enums so a new enumerator does not fail
+   `-Wswitch -Werror` builds.
 3. **Three overloads on each of the nine evaluation calls.** *(Done 19 November 2026, see the decision log: now one function per call; `GetTreatmentDetails` is private, so eight calls.)* Each `GetTreatment*` takes `const Attributes*`
    (nullable), and also `const Attributes&` with `options` as a pointer or as a reference: 27 overloads to freeze and
    document. Calls such as `GetTreatment("f", {})`, `GetTreatment("f", {{"plan", "pro"}})` and
@@ -78,7 +79,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 | # | Decision | Owner | State |
 |---|---|---|---|
 | 1 | Add `[[nodiscard]]` | maintainer | open |
-| 2 | `SdkError::Kind` is extensible; add `default:` note | maintainer | open |
+| 2 | `SdkError::Kind` and `EvaluationError` are extensible during `0.x`; consumers must keep a `default:` branch | maintainer | done, Dec 2026 |
 | 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`). The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on Comcast's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
 | 4 | Rename `last_segments_sync_ms` | maintainer | open |
 | 5 | Clamp / reject / log table for config fields | maintainer | open |

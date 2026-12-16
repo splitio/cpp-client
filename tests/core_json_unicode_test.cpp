@@ -149,6 +149,8 @@ SPLIT_TEST(unicode_classifies_whitespace_and_numbers) {
     CHECK(IsNumeric(0x663));
     CHECK(IsNumeric(0xB2));
     CHECK(IsNumeric(0x4E00));
+    CHECK(IsNumeric(0x11DE0));  // Added in the pinned Unicode 16 numeric data.
+    CHECK_EQ(std::string(UnicodeVersion()), std::string("16.0.0"));
     CHECK(!IsNumeric(U'a'));
     CHECK(!IsNumeric(0x10FFFF));
     CHECK_EQ(DecimalDigitValue(U'7'), 7);

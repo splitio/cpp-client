@@ -70,6 +70,14 @@ SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
     CHECK(CompiledRegex("(?x)[[:alpha:]#]").IsMatch("a"));
     CHECK(CompiledRegex("(?x)\\c#").IsMatch("c"));
     CHECK(!CompiledRegex("(?x)\\c#").IsMatch("`"));
+    const CompiledRegex quoted_class("(?x)[a\\Q]#\\E]");
+    CHECK(quoted_class.IsMatch("#"));
+    CHECK(quoted_class.IsMatch("]"));
+    CHECK(quoted_class.IsMatch("a"));
+    CHECK(!quoted_class.IsMatch("b"));
+    const CompiledRegex repeated_carets("(?x)[^^]# \\g1\n");
+    CHECK(repeated_carets.IsMatch("a"));
+    CHECK(!repeated_carets.IsMatch("^"));
 }
 
 SPLIT_TEST(regex_extended_option_scope_is_preserved) {

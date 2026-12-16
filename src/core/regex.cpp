@@ -97,7 +97,8 @@ bool ConsumeCharacterClass(std::string_view pattern, std::size_t& i, bool& in_cl
         }
         if (c == ']' && class_can_close) {
             in_class = false;
-        } else if (c != '^' || class_can_close) {
+        } else if (c != '^' || class_can_close || (i > 0 && pattern[i - 1] == '^')) {
+            // Only the first leading caret negates the class; later carets are data.
             class_can_close = true;
         }
         ++i;
@@ -147,10 +148,10 @@ bool ConsumeOptionGroup(std::string_view pattern, std::size_t& i, bool& extended
     return true;
 }
 
-bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool in_class, bool& quoted) {
+bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool& quoted) {
     if (pattern[i] != '\\' || i + 1 >= pattern.size()) return false;
     const char next = pattern[i + 1];
-    if (next == 'Q' && !in_class) quoted = true;
+    if (next == 'Q') quoted = true;
     if (next == 'E' && quoted) quoted = false;
     // PCRE2's control escape consumes its operand, which may itself be '#' in extended mode.
     i += next == 'c' && i + 2 < pattern.size() ? 3 : 2;
@@ -190,7 +191,7 @@ std::string StripExtendedComments(std::string_view pattern) {
     bool quoted = false;
     std::vector<bool> option_stack;
     for (std::size_t i = 0; i < pattern.size();) {
-        if (ConsumeEscape(pattern, i, in_class, quoted)) continue;
+        if (ConsumeEscape(pattern, i, quoted)) continue;
         if (quoted) {
             ++i;
             continue;

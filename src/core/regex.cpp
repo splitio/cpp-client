@@ -148,9 +148,11 @@ bool ConsumeOptionGroup(std::string_view pattern, std::size_t& i, bool& extended
     return true;
 }
 
-bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool& quoted) {
+bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool in_class, bool& class_can_close, bool& quoted) {
     if (pattern[i] != '\\' || i + 1 >= pattern.size()) return false;
     const char next = pattern[i + 1];
+    // An escaped item is class data. Quote delimiters are not; quoted content is handled below.
+    if (in_class && !quoted && next != 'Q') class_can_close = true;
     if (next == 'Q') quoted = true;
     if (next == 'E' && quoted) quoted = false;
     // PCRE2's control escape consumes its operand, which may itself be '#' in extended mode.
@@ -191,8 +193,9 @@ std::string StripExtendedComments(std::string_view pattern) {
     bool quoted = false;
     std::vector<bool> option_stack;
     for (std::size_t i = 0; i < pattern.size();) {
-        if (ConsumeEscape(pattern, i, quoted)) continue;
+        if (ConsumeEscape(pattern, i, in_class, class_can_close, quoted)) continue;
         if (quoted) {
+            if (in_class) class_can_close = true;
             ++i;
             continue;
         }

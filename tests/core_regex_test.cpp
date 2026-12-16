@@ -78,6 +78,12 @@ SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
     const CompiledRegex repeated_carets("(?x)[^^]# \\g1\n");
     CHECK(repeated_carets.IsMatch("a"));
     CHECK(!repeated_carets.IsMatch("^"));
+    const CompiledRegex quoted_first("(?x)[\\Q]#\\E]# \\g1\n");
+    CHECK(quoted_first.IsMatch("#"));
+    CHECK(quoted_first.IsMatch("]"));
+    const CompiledRegex escaped_first("(?x)[\\]#]# \\g1\n");
+    CHECK(escaped_first.IsMatch("#"));
+    CHECK(escaped_first.IsMatch("]"));
 }
 
 SPLIT_TEST(regex_extended_option_scope_is_preserved) {

@@ -58,12 +58,33 @@ SPLIT_TEST(regex_ordinary_back_references_still_compile) {
     CHECK(CompiledRegex(R"(^a\\\\99999$)").IsMatch("a\\\\99999"));
 }
 
+SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
+    const std::string pattern = std::string("(?x)(a) # comment ) (?P<not-a-group> \\u12 \\g1 \xFF\n") + "(b)\\2";
+    CHECK(CompiledRegex(pattern).IsMatch("abb"));
+    CHECK(CompiledRegex("(?x)a# comment at end of pattern").IsMatch("a"));
+    CHECK(CompiledRegex("(?xx)a # extended-more comment\n b").IsMatch("ab"));
+    CHECK(CompiledRegex("(?x)a\\#b").IsMatch("a#b"));
+    CHECK(CompiledRegex("(?x)[#]").IsMatch("#"));
+    CHECK(CompiledRegex("(?x)a\\Q#literal\\E").IsMatch("a#literal"));
+}
+
+SPLIT_TEST(regex_extended_option_scope_is_preserved) {
+    CHECK(CompiledRegex("(?x:a # comment\n b)c#literal").IsMatch("abc#literal"));
+    CHECK(CompiledRegex("(?x)a(?-x:#)b").IsMatch("a#b"));
+}
+
 SPLIT_TEST(regex_catastrophic_pattern_does_not_hang) {
     const auto start = std::chrono::steady_clock::now();
     const CompiledRegex re(R"(^(a+)+\1$)");
     CHECK(!re.IsMatch(std::string(64, 'a') + "b"));
     const CompiledRegex nested("^(a|a)*$");
+    const auto limited = nested.Match(std::string(5000, 'a') + "b");
+    CHECK(!limited.matched);
+    CHECK(limited.error != 0);
     CHECK(!nested.IsMatch(std::string(5000, 'a') + "b"));
+    const auto ordinary_miss = nested.Match("bbb");
+    CHECK(!ordinary_miss.matched);
+    CHECK_EQ(ordinary_miss.error, 0);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     CHECK(elapsed < std::chrono::seconds(5));
 }

@@ -60,7 +60,11 @@ HashAlgorithm HashAlgorithmFromRaw(std::optional<std::int64_t> algo) noexcept {
 std::int64_t LegacyHash(std::string_view key, std::int64_t seed) {
     std::int64_t current = 0;
     for (char32_t ch : DecodeUtf8(key)) {
-        current = AsInt32(AsInt32(31 * AsInt32(current)) + static_cast<std::int64_t>(ch));
+        // AsInt32 bounds its result to [-2^31-1, 2^31], so this product is at most 66,571,993,119
+        // in magnitude. The intermediate arithmetic cannot overflow int64; wrapping is deliberately 32-bit.
+        const std::int64_t previous = AsInt32(current);
+        const std::int64_t product = 31 * previous;
+        current = AsInt32(AsInt32(product) + static_cast<std::int64_t>(ch));
     }
     return AsInt32(current ^ AsInt32(seed));
 }

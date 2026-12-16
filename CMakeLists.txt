@@ -343,7 +343,10 @@ endif()  # SPLIT_BUILD_TESTS
 if(SPLIT_BUILD_TESTS)
 enable_testing()
 add_test(NAME split_tests COMMAND split_tests)
-set(SPLIT_TESTS split_tests)
+add_test(NAME split_tests_junit_write_failure COMMAND split_tests junit_writes_the_document_to_a_file
+    "--junit=$<TARGET_FILE:split_tests>/report.xml")
+set_tests_properties(split_tests_junit_write_failure PROPERTIES WILL_FAIL TRUE)
+set(SPLIT_TESTS split_tests split_tests_junit_write_failure)
 # A program that links one product must not carry the other's code. Each program runs, and its symbols are
 # checked: the client-side classes must be absent from the server-side program and the other way round.
 # (A shared build keeps the products in separate libraries, so there it only proves the program links and runs.)

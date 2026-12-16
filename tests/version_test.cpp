@@ -31,6 +31,10 @@ SPLIT_TEST(every_library_reports_a_well_formed_version) {
     CHECK(std::regex_match(std::string(split::ClientSideVersion()), kVersionForm));
 }
 
+SPLIT_TEST(commons_retains_the_legacy_version_entry_point) {
+    CHECK_EQ(std::string(split::version()), std::string(split::CommonsVersion()));
+}
+
 SPLIT_TEST(no_library_uses_the_placeholder_version) {
     CHECK(std::string(split::CommonsVersion()) != "0.0.0");
     CHECK(std::string(split::ServerSideVersion()) != "0.0.0");

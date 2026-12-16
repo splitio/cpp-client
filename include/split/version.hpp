@@ -7,6 +7,8 @@ namespace split {
 //
 // The shared core, `split::commons`.
 const char* CommonsVersion() noexcept;
+// Compatibility name retained for source and binary compatibility; prefer CommonsVersion().
+const char* version() noexcept;
 // The server-side product, `split::server_side`. Declared here, defined in that library only.
 const char* ServerSideVersion() noexcept;
 // The client-side product, `split::client_side`. Declared here, defined in that library only.

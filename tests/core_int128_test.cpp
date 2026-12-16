@@ -152,6 +152,20 @@ SPLIT_TEST(int128_reads_digits_and_saturates) {
     CHECK_EQ(Int128::Max().ToDecimal(), std::string("170141183460469231731687303715884105727"));
 }
 
+SPLIT_TEST(int128_accepts_and_saturates_to_the_negative_endpoint) {
+    const std::string minimum = "170141183460469231731687303715884105728";
+    const auto value = Int128::FromDigits(minimum, true);
+    CHECK(value.has_value());
+    CHECK_EQ(value->ToDecimal(), "-" + minimum);
+    CHECK(Compare(*value, Int128::Max()) < 0);
+    const auto below_minimum = Int128::FromDigits("170141183460469231731687303715884105729", true);
+    const auto far_below_minimum = Int128::FromDigits("99999999999999999999999999999999999999999999", true);
+    CHECK(below_minimum == value);
+    CHECK(far_below_minimum == value);
+    const auto negative_maximum = Int128::FromDigits("170141183460469231731687303715884105727", true);
+    CHECK(Compare(*value, *negative_maximum) < 0);
+}
+
 SPLIT_TEST(int128_negative_zero_is_zero) {
     const auto zero = Int128::FromDigits("0", true);
     CHECK(zero.has_value());

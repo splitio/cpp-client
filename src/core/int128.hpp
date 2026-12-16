@@ -19,7 +19,8 @@ public:
     static Int128 FromU64(std::uint64_t v) noexcept;
     // 2^127 - 1, Rust's i128::MAX.
     static Int128 Max() noexcept;
-    // Decimal digits without sign, saturating at max(). Returns nullopt if any byte is not a digit.
+    // Decimal digits without sign, saturating at the applicable i128 endpoint.
+    // Returns nullopt if any byte is not a digit.
     static std::optional<Int128> FromDigits(std::string_view digits, bool negative) noexcept;
     // floor(f) for a finite f with |f| < 1.7e38.
     static Int128 FromFloor(double f) noexcept;

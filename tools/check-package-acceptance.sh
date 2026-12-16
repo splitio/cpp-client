@@ -262,8 +262,8 @@ archive)
     cmake -S "$root" -B "$work/build-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_DATAROOTDIR=share/runtime
     cmake --build "$work/build-dataroot" --target split_commons --parallel
-    "$root/tools/package-release.sh" commons "$work/build-dataroot" "$work/dataroot-archives"
-    dataroot_archive="$(find "$work/dataroot-archives" -name 'split-commons-*.tar.gz' -print -quit)"
+    "$root/tools/package-release.sh" commons "$work/build-dataroot" "$work/nested-dataroot-archives"
+    dataroot_archive="$(find "$work/nested-dataroot-archives" -name 'split-commons-*.tar.gz' -print -quit)"
     dataroot_contents="$(tar -tzf "$dataroot_archive")"
     require_archive_entry "$dataroot_archive" '/share/runtime/doc/split-sdk/LICENSE$' "$dataroot_contents"
     cmake -S "$root" -B "$work/build-escaping-dataroot" -G Ninja -DCMAKE_BUILD_TYPE=Release \

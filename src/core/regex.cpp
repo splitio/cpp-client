@@ -84,6 +84,17 @@ std::size_t UnicodeEscapeDigits(std::string_view pattern, std::size_t i) {
 bool ConsumeCharacterClass(std::string_view pattern, std::size_t& i, bool& in_class, bool& class_can_close) {
     const char c = pattern[i];
     if (in_class) {
+        // POSIX classes, collating symbols and equivalence classes have their own closing bracket.
+        if (c == '[' && i + 1 < pattern.size() &&
+            (pattern[i + 1] == ':' || pattern[i + 1] == '.' || pattern[i + 1] == '=')) {
+            const char marker = pattern[i + 1];
+            const auto end = pattern.find(std::string(1, marker) + "]", i + 2);
+            if (end != std::string_view::npos) {
+                i = end + 2;
+                class_can_close = true;
+                return true;
+            }
+        }
         if (c == ']' && class_can_close) {
             in_class = false;
         } else if (c != '^' || class_can_close) {
@@ -141,7 +152,8 @@ bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool in_class, bool
     const char next = pattern[i + 1];
     if (next == 'Q' && !in_class) quoted = true;
     if (next == 'E' && quoted) quoted = false;
-    i += 2;
+    // PCRE2's control escape consumes its operand, which may itself be '#' in extended mode.
+    i += next == 'c' && i + 2 < pattern.size() ? 3 : 2;
     return true;
 }
 

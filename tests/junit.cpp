@@ -46,11 +46,8 @@ std::uint32_t DecodeCodePoint(const std::string& text, std::size_t i, std::size_
 }
 
 bool IsXmlCodePoint(std::uint32_t codepoint) {
-    const bool noncharacter = (codepoint >= 0xFDD0 && codepoint <= 0xFDEF) || (codepoint & 0xFFFE) == 0xFFFE;
-    const bool allowed = codepoint == 0x09 || codepoint == 0x0A || codepoint == 0x0D ||
-                         (codepoint >= 0x20 && codepoint <= 0xD7FF) || (codepoint >= 0xE000 && codepoint <= 0xFFFD) ||
-                         (codepoint >= 0x10000 && codepoint <= 0x10FFFF);
-    return allowed && !noncharacter;
+    return codepoint == 0x09 || codepoint == 0x0A || codepoint == 0x0D || (codepoint >= 0x20 && codepoint <= 0xD7FF) ||
+           (codepoint >= 0xE000 && codepoint <= 0xFFFD) || (codepoint >= 0x10000 && codepoint <= 0x10FFFF);
 }
 
 const char* MarkupEscape(char c) {

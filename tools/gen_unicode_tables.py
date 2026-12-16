@@ -32,10 +32,18 @@ if unicode_data.unidata_version != EXPECTED_UNICODE_VERSION:
 if sys.argv[1:] not in ([], ["--check"]):
     raise SystemExit("usage: tools/gen_unicode_tables.py [--check]")
 
+def is_numeric(cp):
+    try:
+        unicode_data.numeric(chr(cp))
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 ranges = []
 start = None
 for cp in range(sys.maxunicode + 1):
-    numeric = chr(cp).isnumeric()
+    numeric = is_numeric(cp)
     if numeric and start is None:
         start = cp
     elif not numeric and start is not None:

@@ -66,6 +66,10 @@ SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
     CHECK(CompiledRegex("(?x)a\\#b").IsMatch("a#b"));
     CHECK(CompiledRegex("(?x)[#]").IsMatch("#"));
     CHECK(CompiledRegex("(?x)a\\Q#literal\\E").IsMatch("a#literal"));
+    CHECK(CompiledRegex("(?x)[[:alpha:]#]").IsMatch("#"));
+    CHECK(CompiledRegex("(?x)[[:alpha:]#]").IsMatch("a"));
+    CHECK(CompiledRegex("(?x)\\c#").IsMatch("c"));
+    CHECK(!CompiledRegex("(?x)\\c#").IsMatch("`"));
 }
 
 SPLIT_TEST(regex_extended_option_scope_is_preserved) {

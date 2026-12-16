@@ -64,7 +64,7 @@ bool Ready(const Target& target, std::chrono::milliseconds timeout) {
     while (!target.IsReady()) {
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
-            std::cerr << "live_check failed: readiness timed out after " << timeout.count() << " ms\n";
+            std::cerr << "live_check: readiness timed out after " << timeout.count() << " ms\n";
             return false;
         }
         std::this_thread::sleep_for(std::min(std::chrono::milliseconds(10),

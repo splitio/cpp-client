@@ -151,6 +151,8 @@ bool ConsumeOptionGroup(std::string_view pattern, std::size_t& i, bool& extended
 bool ConsumeEscape(std::string_view pattern, std::size_t& i, bool in_class, bool& class_can_close, bool& quoted) {
     if (pattern[i] != '\\' || i + 1 >= pattern.size()) return false;
     const char next = pattern[i + 1];
+    // Inside \Q...\E only the closing delimiter is an escape; every other byte is quoted content.
+    if (quoted && next != 'E') return false;
     // An escaped item is class data. Quote delimiters are not; quoted content is handled below.
     if (in_class && !quoted && next != 'Q') class_can_close = true;
     if (next == 'Q') quoted = true;

@@ -84,6 +84,9 @@ SPLIT_TEST(regex_extended_comments_ignore_their_contents) {
     const CompiledRegex escaped_first("(?x)[\\]#]# \\g1\n");
     CHECK(escaped_first.IsMatch("#"));
     CHECK(escaped_first.IsMatch("]"));
+    const CompiledRegex escape_looking_quote("(?x)[\\Q\\x\\E]# \\g1\n");
+    CHECK(escape_looking_quote.IsMatch("x"));
+    CHECK(escape_looking_quote.IsMatch("\\"));
 }
 
 SPLIT_TEST(regex_extended_option_scope_is_preserved) {

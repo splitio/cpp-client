@@ -41,12 +41,10 @@ std::uint64_t Fmix64(std::uint64_t k) noexcept {
 // Python's legacy.as_int32, including its quirk of leaving -2^31-1 and 2^31 unwrapped.
 std::int64_t AsInt32(std::int64_t value) noexcept {
     if (value < -2147483649LL || value > 2147483648LL) {
-        const std::int64_t m = 4294967296LL;
-        std::int64_t r = (value + 2147483648LL) % m;
-        if (r < 0) {
-            r += m;
-        }
-        return r - 2147483648LL;
+        // Unsigned addition gives the same low 32 bits without overflowing at either int64 endpoint.
+        const auto offset = static_cast<std::uint64_t>(value) + 2147483648ULL;
+        const auto wrapped = static_cast<std::uint32_t>(offset);
+        return static_cast<std::int64_t>(wrapped) - 2147483648LL;
     }
     return value;
 }

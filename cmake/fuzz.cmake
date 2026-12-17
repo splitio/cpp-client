@@ -13,7 +13,7 @@ endif()
 
 foreach(target IN ITEMS api_parsers push definitions matchers evaluator cache http)
     add_executable(fuzz_${target} tests/fuzz/fuzz_${target}.cpp)
-    target_include_directories(fuzz_${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_include_directories(fuzz_${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests)
     target_link_libraries(fuzz_${target} PRIVATE split_sdk)
     split_configure_target(fuzz_${target})
     target_link_options(fuzz_${target} PRIVATE -fsanitize=fuzzer)

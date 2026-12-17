@@ -163,6 +163,18 @@ SPLIT_TEST(senders_unique_keys_split_into_bulks) {
                                                           Json::parse(R"({"keys":[{"f":"b","ks":["3","4"]}]})"),
                                                           Json::parse(R"({"keys":[{"f":"b","ks":["5"]}]})")}));
     CHECK(UniqueKeysBulks({}, 2).empty());
+    // After a full bulk the next features share a new one instead of going out one per post.
+    split::core::UniqueKeysTracker::Keys many{{"a", {"1"}}, {"b", {"2", "3"}}, {"c", {"4"}}, {"d", {"5"}}};
+    CHECK(UniqueKeysBulks(many, 3) ==
+          (std::vector<Json>{Json::parse(R"({"keys":[{"f":"a","ks":["1"]},{"f":"b","ks":["2","3"]}]})"),
+                             Json::parse(R"({"keys":[{"f":"c","ks":["4"]},{"f":"d","ks":["5"]}]})")}));
+    // A feature too large on its own is split; the features around it are still packed.
+    split::core::UniqueKeysTracker::Keys large{{"a", {"1"}}, {"b", {"2", "3", "4", "5"}}, {"c", {"6"}}, {"d", {"7"}}};
+    CHECK(UniqueKeysBulks(large, 3) ==
+          (std::vector<Json>{Json::parse(R"({"keys":[{"f":"a","ks":["1"]}]})"),
+                             Json::parse(R"({"keys":[{"f":"b","ks":["2","3","4"]}]})"),
+                             Json::parse(R"({"keys":[{"f":"b","ks":["5"]}]})"),
+                             Json::parse(R"({"keys":[{"f":"c","ks":["6"]},{"f":"d","ks":["7"]}]})")}));
 }
 
 SPLIT_TEST(recorder_device_mode_records_only_the_device_key) {

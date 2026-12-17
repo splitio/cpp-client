@@ -15,6 +15,12 @@ original_commons="$(tr -d '[:space:]' <"$root/versions/commons")"
 original_client="$(tr -d '[:space:]' <"$root/versions/client_side")"
 original_server="$(tr -d '[:space:]' <"$root/versions/server_side")"
 original_port_version="$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$root/packaging/vcpkg/ports/split-commons/vcpkg.json")"
+# restore() writes this value back, so an unread version would blank the tracked file.
+if [[ -z "$original_port_version" ]]; then
+    rm -rf "$work"
+    echo "ERROR: could not read the version from packaging/vcpkg/ports/split-commons/vcpkg.json" >&2
+    exit 1
+fi
 restore() {
     status=$?
     trap - EXIT

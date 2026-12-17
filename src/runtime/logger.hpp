@@ -19,8 +19,14 @@ public:
     Logger() = default;
     explicit Logger(LogSink sink) : sink_(std::make_shared<LogSink>(std::move(sink))) {}
 
-    void Log(LogLevel level, const std::string& message) const {
-        if (sink_ && *sink_) (*sink_)(level, message);
+    // The sink is the application's: an exception from it is dropped, as one from an event handler is, so a log line
+    // written on an SDK thread cannot end the process.
+    void Log(LogLevel level, const std::string& message) const noexcept {
+        if (!sink_ || !*sink_) return;
+        try {
+            (*sink_)(level, message);
+        } catch (...) {
+        }
     }
     void Debug(const std::string& m) const { Log(LogLevel::kDebug, m); }
     void Info(const std::string& m) const { Log(LogLevel::kInfo, m); }

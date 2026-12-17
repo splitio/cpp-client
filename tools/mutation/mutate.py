@@ -191,9 +191,14 @@ def main():
     parser.add_argument('--jobs', type=int, default=2)
     parser.add_argument('--out', default=os.path.expanduser('~/.cache/split-mutation'))
     parser.add_argument('--conformance',
-                        default=os.path.abspath(os.path.join(ROOT, '..', '..', 'later-add', 'rust-client', 'conformance')))
+                        default=os.environ.get('SPLIT_CONFORMANCE_DIR') or
+                        os.path.abspath(os.path.join(ROOT, '..', 'rust-client', 'conformance')),
+                        help='conformance suite directory (default: $SPLIT_CONFORMANCE_DIR, else '
+                             '../rust-client/conformance beside the checkout)')
     parser.add_argument('--cmake-arg', action='append', default=['-DSPLIT_DEVICE_PROFILE=ON'])
     args = parser.parse_args()
+    if not os.path.isdir(args.conformance):
+        parser.error('conformance suite not found at %s; pass --conformance' % args.conformance)
 
     deps = os.path.join(ROOT, 'build', '_deps')
     extra = list(args.cmake_arg)
@@ -218,7 +223,18 @@ def main():
     workers = [Worker(i, args.out, args.conformance, extra) for i in range(args.jobs)]
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda w: w.prepare(), workers))
-    print('built; running', flush=True)
+    # A failing test on the unmutated code would count every mutant as killed.
+    for names, conformance in sorted({(tuple(p[5]), p[6]) for p in plan}):
+        if names:
+            result = run([os.path.join(workers[0].build, 'split_tests'), ','.join(names)], workers[0].build, 180)
+            if result is None or result.returncode != 0:
+                sys.exit('the selected tests fail without a mutant: %s' % ','.join(names))
+        if conformance:
+            result = run([os.path.join(workers[0].build, 'split_conformance'), args.conformance],
+                         workers[0].build, 180)
+            if result is None or result.returncode != 0:
+                sys.exit('the conformance suite fails without a mutant')
+    print('built; baseline passes; running', flush=True)
 
     free = list(workers)
     lock = threading.Lock()

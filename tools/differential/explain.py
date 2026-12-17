@@ -4,7 +4,9 @@ import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding='utf-8'))
-case = next(c for c in doc['cases'] if c['id'] == sys.argv[2])
+case = next((c for c in doc['cases'] if c['id'] == sys.argv[2]), None)
+if case is None:
+    sys.exit('no case %s in %s' % (sys.argv[2], sys.argv[1]))
 print('case  ', json.dumps(case, ensure_ascii=False))
 seen = [case['flag']]
 while seen:

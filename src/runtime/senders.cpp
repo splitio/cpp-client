@@ -93,18 +93,25 @@ std::vector<core::Json> UniqueKeysBulks(core::UniqueKeysTracker::Keys cache, std
     if (total <= max_bulk_size) return {Format(features)};
     std::vector<core::Json> bulks;
     std::vector<FeatureKeys> bulk;
+    // Features are packed into bulks of at most `max_bulk_size` keys; only a feature larger than that on its own is
+    // split. (Python never resets its running count, so after the first full bulk it posts every feature alone.)
     std::size_t size = 0;
     for (auto& [feature, keys] : features) {
-        size += keys.size();
-        if (size > max_bulk_size) {
+        if (keys.size() > max_bulk_size) {
             if (!bulk.empty()) bulks.push_back(Format(std::exchange(bulk, {})));
+            size = 0;
             for (std::size_t i = 0; i < keys.size(); i += max_bulk_size) {
                 const std::size_t end = std::min(keys.size(), i + max_bulk_size);
                 bulks.push_back(Format({{feature, std::vector<std::string>(keys.begin() + i, keys.begin() + end)}}));
             }
-        } else {
-            bulk.emplace_back(feature, std::move(keys));
+            continue;
         }
+        if (size + keys.size() > max_bulk_size) {
+            bulks.push_back(Format(std::exchange(bulk, {})));
+            size = 0;
+        }
+        size += keys.size();
+        bulk.emplace_back(feature, std::move(keys));
     }
     if (!bulk.empty()) bulks.push_back(Format(bulk));
     return bulks;

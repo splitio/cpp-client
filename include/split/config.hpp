@@ -193,7 +193,8 @@ struct CommonConfig {
     // value turns the timer off. (A server-side factory's BlockUntilReady keeps its own timeout.) Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
-    // Receives the SDK's log lines. Unset writes warnings and errors to stderr.
+    // Receives the SDK's log lines, possibly on SDK threads. Unset writes warnings and errors to stderr. An exception
+    // it throws is ignored.
     Logger logger;
     // Initial consent for sending impressions and events. Standalone and device modes only; it
     // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it

@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -402,6 +403,26 @@ SPLIT_TEST(delivery_destroy_retries_every_failed_post_until_delivered) {
     CHECK(counts.size() == 3 && Body(counts[0]) == Body(counts[2]));
     CHECK(recorder->Pending() == std::make_pair(std::size_t{0}, std::size_t{0}));
     CHECK_EQ(recorder->telemetry().counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+}
+
+// The flush threads log the failed posts through the application's logger; one that throws must not end the process
+// (an exception escaping a std::thread calls std::terminate) nor stop the retries.
+SPLIT_TEST(delivery_destroy_with_a_throwing_logger_still_delivers) {
+    Harness h;
+    for (const char* p : {"/api/testImpressions/bulk", "/api/events/bulk"}) h.Fail(p, 503, 1);
+    RuntimeConfig c = h.config();
+    std::atomic<int> calls{0};
+    c.logger = Logger([&calls](LogLevel, const std::string&) {
+        ++calls;
+        throw std::runtime_error("logger failed");
+    });
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
+    CHECK(rt->stop());
+    CHECK(calls.load() > 0);
+    CHECK_EQ(h.Posts("/api/testImpressions/bulk").size(), static_cast<std::size_t>(2));
+    CHECK_EQ(h.Posts("/api/events/bulk").size(), static_cast<std::size_t>(2));
 }
 
 SPLIT_TEST(delivery_failed_unique_keys_are_kept_for_the_next_post) {

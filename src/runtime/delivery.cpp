@@ -458,12 +458,27 @@ bool DataSync::FlushAll(Clock::time_point deadline) {
     // Each kind is sent on its own thread, so a slow endpoint does not hold up the others.
     std::array<bool, 5> results{true, true, true, true, true};
     // A job whose thread cannot start runs on this thread (see RunConcurrently).
+    // As in FlushNow, an exception other than ApiError fails that kind only: escaping a worker thread would end the
+    // process during Destroy.
     std::vector<std::function<void()>> jobs;
-    jobs.push_back([&] { results[0] = retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
-    jobs.push_back([&] { results[1] = retry([&] { return Drain([&] { return SyncEvents(); }); }); });
-    jobs.push_back([&] { results[2] = retry([&] { return SyncCounts(); }); });
-    jobs.push_back([&] { results[3] = retry([&] { return SyncUniqueKeys(); }); });
-    if (due) jobs.push_back([&] { results[4] = PostConfigWithRetry(deadline); });
+    auto guarded = [&](std::size_t i, std::function<bool()> send) {
+        jobs.push_back([&, i, send = std::move(send)] {
+            try {
+                results[i] = send();
+            } catch (const std::exception& e) {
+                config_.logger.Error(std::string("Flush failed: ") + e.what());
+                results[i] = false;
+            } catch (...) {
+                config_.logger.Error("Flush failed");
+                results[i] = false;
+            }
+        });
+    };
+    guarded(0, [&] { return retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
+    guarded(1, [&] { return retry([&] { return Drain([&] { return SyncEvents(); }); }); });
+    guarded(2, [&] { return retry([&] { return SyncCounts(); }); });
+    guarded(3, [&] { return retry([&] { return SyncUniqueKeys(); }); });
+    if (due) guarded(4, [&] { return PostConfigWithRetry(deadline); });
     RunConcurrently(jobs);
     // A failed init config was already logged; only the deadline makes it count as unsent.
     const bool ok = results[0] && results[1] && results[2] && results[3] && (!due || Clock::now() < deadline);

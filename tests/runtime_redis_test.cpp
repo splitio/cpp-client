@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -679,6 +680,55 @@ SPLIT_TEST(redis_fake_lost_transaction_reply_is_not_retried) {
     CHECK(!none.recorder()->FlushCounts());
     CHECK(none.recorder()->FlushCounts());
     CHECK_EQ(node.Count("EXEC"), 3);
+}
+
+SPLIT_TEST(redis_fake_list_writes_work_on_redis_6_and_set_the_ttl_once) {
+    const IgnoreSigpipe guard;
+    // Like Redis 6: EXPIRE takes no option, and an error while queuing aborts the transaction.
+    std::mutex mutex;
+    std::map<int, std::vector<std::string>> queued;
+    std::set<int> aborted;
+    std::vector<std::vector<std::string>> expires;
+    FakeRedis node([&](int conn, const std::vector<std::string>& cmd) -> FakeRedis::Reply {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cmd[0] == "MULTI") {
+            queued[conn].clear();
+            aborted.erase(conn);
+            return {"+OK\r\n"};
+        }
+        const bool in_multi = queued.count(conn) > 0;
+        if (cmd[0] == "EXPIRE" && cmd.size() != 3) {
+            if (in_multi) aborted.insert(conn);
+            return {"-ERR wrong number of arguments for 'expire' command\r\n"};
+        }
+        if (cmd[0] == "EXEC") {
+            const auto names = queued[conn];
+            queued.erase(conn);
+            if (aborted.count(conn) > 0) return {"-EXECABORT Transaction discarded because of previous errors.\r\n"};
+            std::string out = "*" + std::to_string(names.size()) + "\r\n";
+            for (const auto& name : names) out += name == "TTL" ? ":-2\r\n" : ":1\r\n";
+            return {out};
+        }
+        if (in_multi) {
+            queued[conn].push_back(cmd[0]);
+            return {"+QUEUED\r\n"};
+        }
+        if (cmd[0] == "EXPIRE") expires.push_back(cmd);
+        if (cmd[0] == "PING") return {"+PONG\r\n"};
+        return {":1\r\n"};
+    });
+    RedisBackend backend(Local(node.port()));
+    backend.write({Write{Write::Kind::kImpressions, {"i0", "i1"}, {}, {}, {}},
+                   Write{Write::Kind::kEvents, {"e0"}, {}, {}, {}},
+                   Write{Write::Kind::kImpressions, {"i2"}, {}, {}, {}}});
+    CHECK_EQ(node.Count("RPUSH"), 3);
+    std::lock_guard<std::mutex> lock(mutex);
+    // One TTL for each list key, outside the transaction, so it runs on any Redis version.
+    CHECK_EQ(expires.size(), 2u);
+    for (const auto& e : expires) {
+        CHECK_EQ(e.size(), 3u);
+        CHECK_EQ(e[2], std::to_string(split::runtime::kKeyTtlSeconds));
+    }
 }
 
 SPLIT_TEST(redis_fake_idle_connection_closed_by_the_server_is_not_reused) {

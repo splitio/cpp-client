@@ -667,6 +667,11 @@ void RedisBackend::write(const std::vector<Write>& writes) {
         if (list != nullptr) {
             if (w.items.empty()) continue;
             const std::string k = key(list);
+            // Same as the hashes below: a key with no TTL gets one after EXEC. `EXPIRE ... NX` would do this in
+            // the transaction, but Redis before 7.0 rejects it while queuing, which aborts the whole write.
+            cmds.push_back({"TTL", k});
+            checks.push_back({n, k});
+            ++n;
             for (std::size_t i = 0; i < w.items.size(); i += kMaxPush) {
                 RedisCommand push{"RPUSH", k};
                 const auto end = std::min(w.items.size(), i + kMaxPush);
@@ -675,8 +680,6 @@ void RedisBackend::write(const std::vector<Write>& writes) {
                 cmds.push_back(std::move(push));
                 ++n;
             }
-            cmds.push_back({"EXPIRE", k, std::to_string(kKeyTtlSeconds), "NX"});
-            ++n;
             continue;
         }
         std::vector<std::pair<std::string, std::int64_t>> fields = w.counts;

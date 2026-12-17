@@ -194,8 +194,9 @@ bool LocalEvaluator::MatcherMatches(const Ctx& ctx, const Matcher& m) const {
     } else if (const auto* s = std::get_if<kind::InSegment>(&m.kind)) {
         matched = input.has_value() && ctx.data.SegmentContains(s->segment, ctx.key);
     } else if (const auto* s = std::get_if<kind::InLargeSegment>(&m.kind)) {
-        const bool contains_key = ctx.data.LargeSegmentContains(s->segment, ctx.key);
-        matched = input.has_value() && contains_key;
+        // The attribute first, as for IN_SEGMENT: a rule on a missing attribute is false without asking the
+        // segment, so a backend with no large segments (server-side) reaches the default treatment.
+        matched = input.has_value() && ctx.data.LargeSegmentContains(s->segment, ctx.key);
     } else if (const auto* d = std::get_if<kind::Dependency>(&m.kind)) {
         const auto r = Eval(ctx.data, ctx.key, ctx.bucketing, d->flag, ctx.attrs, ctx.depth + 1, false);
         matched = Contains(d->treatments, r.treatment);

@@ -115,7 +115,11 @@ private:
         bool is_full = false;
         bool has_room = false;
         bool over_bytes = false;
+        bool declined = false;  // consent was declined: not queued, and not a drop
     };
+    // Read under the lock of the queue being written, so a recording that races a decline either lands before
+    // DiscardUserData clears that queue or sees the decline (set_consent publishes it before discarding).
+    bool Declined() const noexcept { return consent_.load() == Consent::kDeclined; }
     // Queues the event if it fits, and says how full the queue is afterwards.
     EventAdmission AdmitEvent(core::Event&& event);
 

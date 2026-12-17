@@ -194,9 +194,10 @@ FlagsFetch SplitsApi::Fetch(std::int64_t since, std::int64_t rb_since, const Fet
         }
         const HttpResponse old = Get(kSpec11, since, std::nullopt, options);
         if (Success(old.status)) return V11Fetch(old);
-        throw ApiError(old.status, old.body);
+        throw ApiError(old.status, "feature flags request failed");
     }
-    throw ApiError(response.status, response.body);
+    // A fixed reason, as for segments and memberships: the response body can echo user data into the logs.
+    throw ApiError(response.status, "feature flags request failed");
 }
 
 SegmentsApi::SegmentsApi(HttpClient http, std::string base, const SdkMetadata& metadata)

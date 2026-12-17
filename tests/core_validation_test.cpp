@@ -164,7 +164,8 @@ SPLIT_TEST(validate_track_inputs) {
     logs.clear();
     const auto props = ValidateProperties(logs, Input::Map({"p"}, {Input::List({Input::string("x")})}), "track");
     CHECK(props.valid);
-    CHECK(OnlyLog(logs, LogLevel::kWarning, "track: Property ['x'] is of invalid type. Setting value to None"));
+    CHECK(OnlyLog(logs, LogLevel::kWarning,
+                  "track: Property 'p' has a value of invalid type (list). Setting value to None"));
 
     logs.clear();
     const auto big = ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(32768, 'x'))}), "track");

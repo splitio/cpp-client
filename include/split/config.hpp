@@ -98,7 +98,9 @@ struct TlsConfig {
     // fails. Keep a spare pin for rotation. An entry with an empty list, an empty pin or a pin that
     // contains ';' is rejected when the factory is created (SdkError, kStart), never skipped. Not
     // every libcurl TLS backend supports pinning; an unsupported one fails the request with a
-    // configuration error instead of silently skipping the pin.
+    // configuration error instead of silently skipping the pin. While any pin is configured, HTTP
+    // redirects are not followed (a 3xx response fails the request), so a redirect cannot reach a
+    // pinned host without its pins being checked.
     std::map<std::string, std::vector<std::string>> pinned_public_keys;
 };
 

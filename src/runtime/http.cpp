@@ -616,7 +616,9 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
     if (compressed) curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
     // A redirect on a POST would be followed as a GET (301/302/303) and its 200 taken for a delivery of the body,
     // so a request with a body is never redirected: the 3xx is returned and the caller treats it as a failure.
-    if (body == nullptr) {
+    // With public key pins configured, no request is redirected either: libcurl picks the pins once, for the
+    // first URL, so an unpinned host could redirect to a pinned one and the connection there would skip its pins.
+    if (body == nullptr && s.tls.pinned_public_keys.empty()) {
         curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(h, CURLOPT_MAXREDIRS, 10L);
     }

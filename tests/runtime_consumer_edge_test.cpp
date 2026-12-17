@@ -584,8 +584,29 @@ SPLIT_TEST(pluggable_reads_rule_based_segments_flag_sets_and_ignores_malformed_o
     PluggableBackend backend(store, std::nullopt, log.logger);
     const auto rbs = backend.RuleBasedSegments({"r1", "bad", "none"});
     CHECK(rbs.size() == 3 && rbs[0] && rbs[0]->name == "r1" && !rbs[1] && !rbs[2]);
-    CHECK(log.Has("Could not parse rule based segment."));
+    CHECK(log.Has("Could not parse rule based segment unknown: invalid JSON"));
+    CHECK(!log.Has("{not json"));
     CHECK((backend.FlagSetMembers({"ok", "object", "broken", "missing"}) == std::vector<std::string>{"a", "b"}));
+}
+
+SPLIT_TEST(pluggable_malformed_definitions_are_logged_by_name_without_their_contents) {
+    auto store = std::make_shared<TestStore>();
+    // Valid JSON that is not a valid definition, carrying user keys that must not reach the logs.
+    Json flag = MakeFlag("leaky_flag", {MakeMatcher("ALL_KEYS")});
+    flag["conditions"] = "not a list";
+    flag["excluded"] = {{"keys", {"private-user-key"}}};
+    store->values["SPLITIO.split.leaky_flag"] = flag.dump();
+    Json rbs = MakeRbs("leaky_rbs", {MakeMatcher("ALL_KEYS")}, Json::array());
+    rbs["conditions"] = "not a list";
+    rbs["excluded"]["keys"] = {"private-user-key"};
+    store->values["SPLITIO.rbsegment.leaky_rbs"] = rbs.dump();
+    Log log;
+    PluggableBackend backend(store, std::nullopt, log.logger);
+    CHECK(!backend.Flags({"leaky_flag"})[0]);
+    CHECK(!backend.RuleBasedSegments({"leaky_rbs"})[0]);
+    CHECK(log.Has("Could not parse feature flag 'leaky_flag'"));
+    CHECK(log.Has("Could not parse rule based segment 'leaky_rbs'"));
+    CHECK(!log.Has("private-user-key"));
 }
 
 SPLIT_TEST(pluggable_expiry_failures_are_only_warnings_and_telemetry_is_best_effort) {

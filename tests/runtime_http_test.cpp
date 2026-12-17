@@ -169,6 +169,24 @@ SPLIT_TEST(http_get_redirect_to_another_protocol_is_refused_and_same_scheme_redi
     CHECK_EQ(http.Get(server.Url(), "ok", {}, {}).status, 200L);
 }
 
+// libcurl selects pins once, for the first URL, so a followed redirect from an unpinned host to a pinned one would
+// connect without that host's pins. With any pin configured, a GET redirect is returned instead of followed.
+SPLIT_TEST(http_redirects_are_not_followed_while_public_key_pins_are_configured) {
+    MockServer server([](const split_test::Request& r) {
+        if (r.path == "/moved") {
+            split_test::Response moved{302, ""};
+            moved.headers["Location"] = "/target";
+            return moved;
+        }
+        return split_test::Response{200, "{}"};
+    });
+    RuntimeConfig config = MakeConfig();
+    config.tls.pinned_public_keys["pinned.example.com"] = {"sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="};
+    const HttpClient http(config);
+    CHECK_EQ(http.Get(server.Url(), "moved", {}, {}).status, 302L);
+    CHECK(server.Requests("/target").empty());
+}
+
 SPLIT_TEST(http_device_response_limit_accepts_boundary_and_rejects_oversized_response) {
     MockServer server([](const split_test::Request& request) {
         return split_test::Response{200, std::string(request.path == "/exact" ? 16 : 17, 'x')};

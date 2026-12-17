@@ -22,7 +22,9 @@ void Post(const HttpClient& http, const std::string& base, const char* path, con
     } catch (const HttpError& e) {
         throw ApiError(std::nullopt, e.what());
     }
-    if (response.status < 200 || response.status >= 300) throw ApiError(response.status, response.body);
+    // The status and the path, never the body: it can echo user data, and the caller logs this error.
+    if (response.status < 200 || response.status >= 300)
+        throw ApiError(response.status, std::string(path) + " request failed");
 }
 
 using FeatureKeys = std::pair<std::string, std::vector<std::string>>;

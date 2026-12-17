@@ -176,6 +176,21 @@ SPLIT_TEST(evaluator_negated_large_segment_on_a_missing_attribute_is_false_witho
     CHECK(r.label == std::optional<std::string>("default rule"));
 }
 
+SPLIT_TEST(evaluator_large_segment_on_a_missing_attribute_is_false_without_asking_the_segment) {
+    // Both negation states: a backend without large segments (server-side) would throw if it were consulted.
+    for (const bool negate : {false, true}) {
+        Data d;
+        d.Add(MakeFlag("large", Json{{"matcherType", "IN_LARGE_SEGMENT"},
+                                     {"negate", negate},
+                                     {"keySelector", {{"attribute", "missing"}}},
+                                     {"userDefinedLargeSegmentMatcherData", {{"largeSegmentName", "members"}}}}));
+        const auto r = LocalEvaluator().Evaluate(d, "device-1", std::nullopt, "large", nullptr);
+        CHECK_EQ(r.treatment, std::string("off"));
+        CHECK(!r.error);
+        CHECK(r.label == std::optional<std::string>("default rule"));
+    }
+}
+
 // A rule that reads an attribute the request does not carry is false, negated or not (Harness Developer Hub,
 // "Missing attribute values"; the Dart and Java SDKs). Negation only inverts a rule that could be evaluated.
 SPLIT_TEST(evaluator_negated_matcher_on_a_missing_attribute_is_false) {

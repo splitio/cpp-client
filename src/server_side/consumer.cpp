@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <string>
 
 #include "core/error.hpp"
 #include "core/json.hpp"
@@ -23,12 +24,28 @@ void EachMatcher(const std::vector<core::Condition>& conditions, F f) {
 
 }  // namespace
 
+namespace {
+
+// Logs a stored definition that failed to parse by its name and the reason, never the raw text: a definition
+// carries whitelisted and excluded user keys. A JSON syntax error's message quotes the input, so it is replaced.
+void LogUnparsable(const Logger& logger, const char* what, const std::string& raw, const std::exception& e) {
+    const core::Json json = core::Json::parse(raw, nullptr, false);
+    std::string name = "unknown";
+    if (json.is_object()) {
+        const auto it = json.find("name");
+        if (it != json.end() && it->is_string()) name = "'" + it->get<std::string>() + "'";
+    }
+    const std::string reason = json.is_discarded() ? "invalid JSON" : e.what();
+    logger.Error(std::string("Could not parse ") + what + " " + name + ": " + reason);
+}
+
+}  // namespace
+
 std::optional<core::Flag> ParseStoredFlag(const std::string& raw, const Logger& logger) {
     try {
         return core::Flag::Parse(raw);
     } catch (const std::exception& e) {
-        logger.Error("Could not parse feature flag.");
-        logger.Debug("Raw feature flag that failed parsing attempt: " + raw + " (" + e.what() + ")");
+        LogUnparsable(logger, "feature flag", raw, e);
         return std::nullopt;
     }
 }
@@ -37,8 +54,7 @@ std::optional<core::RuleBasedSegment> ParseStoredRuleBasedSegment(const std::str
     try {
         return core::RuleBasedSegment::Parse(raw);
     } catch (const std::exception& e) {
-        logger.Error("Could not parse rule based segment.");
-        logger.Debug("Raw rule based segment that failed parsing attempt: " + raw + " (" + e.what() + ")");
+        LogUnparsable(logger, "rule based segment", raw, e);
         return std::nullopt;
     }
 }

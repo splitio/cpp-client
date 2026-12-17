@@ -1,5 +1,7 @@
+#include <atomic>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "check.hpp"
@@ -86,6 +88,65 @@ SPLIT_TEST(recorder_declined_consent_forgets_the_unique_keys_it_discarded) {
     recorder.RecordTreatment(op, 1, {Decorated("g", "k", true)});  // the same pair, after the grant
     auto keys = recorder.PopUniqueKeys();
     CHECK(keys.count("g") == 1 && keys["g"].count("k") == 1);
+}
+
+// Recording that races a decline either lands before the discard or is refused: once set_consent(kDeclined) has
+// returned and the recording threads have stopped, nothing recorded is left. The window is small, so the race is
+// repeated; without the check under each queue's lock this leaves data behind within a few iterations.
+SPLIT_TEST(recorder_recording_racing_a_decline_leaves_nothing_queued) {
+    for (int round = 0; round < 200; ++round) {
+        RuntimeConfig config = ServerRuntimeConfig("key");
+        config.impressions_mode = ImpressionsMode::kDebug;
+        auto t = std::make_shared<TelemetryStorage>();
+        Recorder recorder(config, t);
+        std::atomic<bool> go{false};
+        std::atomic<bool> declined{false};
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i) {
+            threads.emplace_back([&, i] {
+                while (!go.load()) std::this_thread::yield();
+                const auto op = Operation::Eval(Method::kTreatment);
+                // Record until the decline is visible, then a few more calls that must all be refused.
+                for (int n = 0; n < 50 || !declined.load(); ++n) {
+                    recorder.RecordEvent(MakeEvent(10), 1);
+                    recorder.RecordTreatment(op, 1,
+                                             {Decorated("f" + std::to_string(i), "k" + std::to_string(n), n % 2)});
+                    if (n > 100000) break;
+                }
+                CHECK(!recorder.RecordEvent(MakeEvent(10), 1));
+                CHECK(recorder.RecordTreatment(op, 1, {Decorated("f", "late", false)}).empty());
+            });
+        }
+        go.store(true);
+        recorder.set_consent(Consent::kDeclined);
+        declined.store(true);
+        for (auto& th : threads) th.join();
+        const auto pending = recorder.Pending();
+        CHECK_EQ(pending.first, static_cast<std::size_t>(0));
+        CHECK_EQ(pending.second, static_cast<std::size_t>(0));
+        CHECK(recorder.PopCounts().empty());
+        CHECK(recorder.PopUniqueKeys().empty());
+    }
+}
+
+// A batch that was in flight when consent was declined is not kept for a retry when its post fails.
+SPLIT_TEST(recorder_failed_batches_are_not_requeued_after_a_decline) {
+    RuntimeConfig config = ServerRuntimeConfig("key");
+    config.impressions_mode = ImpressionsMode::kDebug;
+    auto t = std::make_shared<TelemetryStorage>();
+    Recorder recorder(config, t);
+    recorder.RecordTreatment(Operation::Eval(Method::kTreatment), 1, {Decorated("f", "k", false)});
+    recorder.RecordEvent(MakeEvent(10), 1);
+    auto impressions = recorder.TakeImpressions(10);
+    auto events = recorder.TakeEvents(10);
+    CHECK_EQ(impressions.size(), static_cast<std::size_t>(1));
+    CHECK_EQ(events.size(), static_cast<std::size_t>(1));
+    recorder.set_consent(Consent::kDeclined);
+    CHECK_EQ(recorder.RequeueImpressions(std::move(impressions)), static_cast<std::size_t>(0));
+    CHECK_EQ(recorder.RequeueEvents(std::move(events)), static_cast<std::size_t>(0));
+    const auto pending = recorder.Pending();
+    CHECK_EQ(pending.first, static_cast<std::size_t>(0));
+    CHECK_EQ(pending.second, static_cast<std::size_t>(0));
 }
 
 SPLIT_TEST(recorder_full_queues_drop_count_and_signal) {

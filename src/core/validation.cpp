@@ -224,9 +224,21 @@ std::string ConvertStrToLower(Logs& logs, std::string_view value, const std::str
     return lower;
 }
 
-Input CleanPropertyValue(Logs& logs, const Input& element, const std::string& source) {
+const char* PropertyTypeName(InputKind kind) {
+    switch (kind) {
+        case InputKind::kList: return "list";
+        case InputKind::kMap: return "dictionary";
+        case InputKind::kKey: return "Key";
+        default: return "object";
+    }
+}
+
+// The Python SDK logs the rejected value itself. Only the property name and the value's type are logged here:
+// a list or map value can hold user identifiers, and this warning is emitted on every evaluation or track.
+Input CleanPropertyValue(Logs& logs, const std::string& name, const Input& element, const std::string& source) {
     if (element.IsPyNumber() || element.AsStr()) return element;
-    AddWarning(logs, source + ": Property " + element.PyStr() + " is of invalid type. Setting value to None");
+    AddWarning(logs, source + ": Property '" + name + "' has a value of invalid type (" +
+                         PropertyTypeName(element.kind()) + "). Setting value to None");
     return Input::Null();
 }
 
@@ -457,7 +469,7 @@ ValidProperties ValidateProperties(Logs& logs, const Input& properties, const st
         valid[name] = nullptr;
         size += rules == AttributeRules::kBrowser ? Utf16Length(name) * kStringByteSize : CodePointCount(name);
         if (element.IsNull()) continue;
-        const Input chosen = CleanPropertyValue(logs, element, source);
+        const Input chosen = CleanPropertyValue(logs, name, element, source);
         size += PropertyValueSize(chosen, rules);
         valid[name] = chosen.ToJson();
         if (size > kMaxPropertiesLengthBytes) {

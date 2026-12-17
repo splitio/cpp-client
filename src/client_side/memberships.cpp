@@ -328,7 +328,10 @@ private:
             const auto now = std::chrono::steady_clock::now();
             if (next->due > now) {
                 // Woken by a new key or Stop(); the cap lets a stop request without Stop() be seen soon.
-                loader_cv_.wait_until(lock, std::min(next->due, now + kLoaderPollCap));
+                // A copy, not std::min's reference into pending_: wait_until reads the deadline while the lock
+                // is released, and other threads change pending_ then.
+                const std::chrono::steady_clock::time_point deadline = std::min(next->due, now + kLoaderPollCap);
+                loader_cv_.wait_until(lock, deadline);
                 continue;
             }
             PendingLoad load = std::move(*next);

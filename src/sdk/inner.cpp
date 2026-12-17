@@ -67,6 +67,28 @@ void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
     }
 }
 
+struct FactoryIdentity {
+    std::optional<std::string> device;
+    std::optional<std::string> bucketing;
+};
+
+FactoryIdentity NormalizeFactoryIdentity(const Edition& edition, const ProductConfig& product, RolloutPlanSource source,
+                                         const std::optional<std::string>& device_key,
+                                         const std::optional<std::string>& bucketing_key,
+                                         const runtime::Logger& logger) {
+    FactoryIdentity normalized{device_key, bucketing_key};
+    if (device_key) {
+        const auto key = NormalizedIdentity(*device_key, bucketing_key, "factory instantiation", logger);
+        if (!key) {
+            throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
+        }
+        normalized.device = key->matching_key;
+        normalized.bucketing = key->bucketing_key;
+    }
+    edition.Validate(product, source, normalized.device, normalized.bucketing, logger);
+    return normalized;
+}
+
 }  // namespace
 
 std::optional<Key> NormalizedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
@@ -88,17 +110,9 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     const runtime::Logger logger = MakeLogger(config.logger);
     ValidateSdkKey(sdk_key, logger);
     const RolloutPlanSource source = edition.ChooseSource(sdk_key, product);
-    std::optional<std::string> normalized_device = device_key;
-    std::optional<std::string> normalized_bucketing = bucketing_key;
-    if (device_key) {
-        const auto normalized = NormalizedIdentity(*device_key, bucketing_key, "factory instantiation", logger);
-        if (!normalized) {
-            throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
-        }
-        normalized_device = normalized->matching_key;
-        normalized_bucketing = normalized->bucketing_key;
-    }
-    edition.Validate(product, source, normalized_device, normalized_bucketing, logger);
+    const auto identity = NormalizeFactoryIdentity(edition, product, source, device_key, bucketing_key, logger);
+    const auto& normalized_device = identity.device;
+    const auto& normalized_bucketing = identity.bucketing;
 
     core::Logs logs;
     Sanitized sanitized =

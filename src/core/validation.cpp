@@ -221,6 +221,21 @@ std::string ConvertStrToLower(Logs& logs, std::string_view value, const std::str
     return lower;
 }
 
+Input CleanPropertyValue(Logs& logs, const Input& element, const std::string& source) {
+    if (element.IsPyNumber() || element.AsStr()) return element;
+    AddWarning(logs, source + ": Property " + element.PyStr() + " is of invalid type. Setting value to None");
+    return Input::Null();
+}
+
+std::size_t PropertyValueSize(const Input& value, AttributeRules rules) {
+    if (const auto text = value.AsStr()) {
+        return rules == AttributeRules::kBrowser ? Utf16Length(*text) * kStringByteSize : CodePointCount(*text);
+    }
+    if (rules == AttributeRules::kServer) return 0;
+    if (value.kind() == InputKind::kBool) return kBooleanSize;
+    return value.IsPyNumber() ? kNumberSize : 0;
+}
+
 }  // namespace
 
 std::optional<ValidKey> ValidateKey(Logs& logs, const Input& key, const std::string& op, AttributeRules rules) {
@@ -428,21 +443,9 @@ ValidProperties ValidateProperties(Logs& logs, const Input& properties, const st
         const Input& element = values[i];
         valid[name] = nullptr;
         size += rules == AttributeRules::kBrowser ? Utf16Length(name) * kStringByteSize : CodePointCount(name);
-        if (element.IsNull()) {
-            continue;
-        }
-        Input chosen = element;
-        if (!element.IsPyNumber() && !element.AsStr()) {
-            AddWarning(logs, source + ": Property " + element.PyStr() + " is of invalid type. Setting value to None");
-            chosen = Input::Null();
-        }
-        if (const auto text = chosen.AsStr()) {
-            size += rules == AttributeRules::kBrowser ? Utf16Length(*text) * kStringByteSize : CodePointCount(*text);
-        } else if (rules == AttributeRules::kBrowser && chosen.kind() == InputKind::kBool) {
-            size += kBooleanSize;
-        } else if (rules == AttributeRules::kBrowser && chosen.IsPyNumber()) {
-            size += kNumberSize;
-        }
+        if (element.IsNull()) continue;
+        const Input chosen = CleanPropertyValue(logs, element, source);
+        size += PropertyValueSize(chosen, rules);
         valid[name] = chosen.ToJson();
         if (size > kMaxPropertiesLengthBytes) {
             AddError(logs, source + ": The maximum size allowed for the properties is 32768 bytes. Current one is " +

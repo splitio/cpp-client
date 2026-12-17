@@ -44,6 +44,8 @@ struct EvaluationResult {
     std::optional<std::int64_t> change_number;
     bool impressions_disabled = false;
     std::optional<EvaluationError> error;
+    // Why the evaluation threw, when `error` is kException: a fixed description or a bounded exception message.
+    std::optional<std::string> exception;
 };
 
 // Python Splitter.get_treatment.

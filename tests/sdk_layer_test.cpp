@@ -731,6 +731,29 @@ SPLIT_TEST(sdk_layer_noop_creation_never_throws_when_a_thread_cannot_start) {
     factory.Destroy();
 }
 
+// The NoOp error names the part that could not start and keeps the operating system's reason.
+SPLIT_TEST(sdk_layer_noop_creation_failure_log_names_the_failed_part_and_its_reason) {
+    for (const int skips : {0, 1}) {
+        auto logs = std::make_shared<Logs>();
+        split::client_side::Config config;
+        config.logger = [logs](split::LogLevel, const std::string& message) {
+            std::lock_guard<std::mutex> lock(logs->mutex);
+            logs->lines.push_back(message);
+        };
+        {
+            // Skipping one start lets the dispatcher run and fails the readiness timer.
+            FailThreadStarts fail(1, skips);
+            auto factory = split::client_side::SplitFactory::Create("", "alice", config);
+            factory.Destroy();
+        }
+        const std::string part = skips == 0 ? "event dispatcher" : "readiness timeout";
+        CHECK_EQ(logs->Count("Could not start the NoOp " + part + " ("), 1);
+        CHECK_EQ(logs->Count("Could not start the NoOp"), 1);
+        const std::string reason = std::make_error_code(std::errc::resource_unavailable_try_again).message();
+        CHECK(logs->Contains(reason));
+    }
+}
+
 SPLIT_TEST(sdk_layer_noop_factory_destroy_is_safe_from_many_threads) {
     split::client_side::Config config;
     config.ready_timeout = 50ms;
@@ -795,7 +818,9 @@ SPLIT_TEST(sdk_layer_a_key_whose_loading_thread_cannot_start_is_rolled_back_and_
         CHECK(!bob.IsReady());
         CHECK_EQ(bob.GetTreatment("vip"), "control");
     }
-    CHECK(logs->Contains("Could not start the thread that loads the memberships"));
+    // One failure, one error line: the client layer does not log it again.
+    CHECK_EQ(logs->Count("Could not start the thread that loads the memberships"), 1);
+    CHECK(!logs->Contains("the key could not be added"));
     auto bob = factory.client("bob");
     CHECK(WaitUntil([&] { return bob.IsReady(); }));
     factory.Destroy();

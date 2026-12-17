@@ -320,17 +320,22 @@ bool Runtime::stop() {
         return true;
     });
     abort_delivery_->store(false);
-    const bool ok = bounded([&](auto deadline) { return data_->FlushAll(deadline); });
+    std::string failures;
+    const bool ok = bounded([&](auto deadline) { return data_->FlushAll(deadline, &failures); });
     health_->SetMode(SyncMode::kIdle);
 
+    // One line per stop: an exception is named as the cause, and only a flush without one timed out.
+    if (ok && !failures.empty()) config_.logger.Error("Flushing queued data on destroy failed (" + failures + ")");
     if (!ok) {
         const auto [queued_impressions, queued_events] = recorder_->Pending();
         const Unsent unsent = data_->unsent();
-        config_.logger.Warning(
-            "Flushing queued data on destroy timed out; " + std::to_string(queued_impressions + unsent.impressions) +
-            " impressions, " + std::to_string(queued_events + unsent.events) + " events, " +
-            std::to_string(unsent.counts) + " counts and " + std::to_string(unsent.unique_keys) + " unique keys" +
-            (unsent.init_config ? ", and the init config," : "") + " were not sent");
+        const std::string cause = failures.empty() ? "timed out" : "failed (" + failures + ")";
+        config_.logger.Warning("Flushing queued data on destroy " + cause + "; " +
+                               std::to_string(queued_impressions + unsent.impressions) + " impressions, " +
+                               std::to_string(queued_events + unsent.events) + " events, " +
+                               std::to_string(unsent.counts) + " counts and " + std::to_string(unsent.unique_keys) +
+                               " unique keys" + (unsent.init_config ? ", and the init config," : "") +
+                               " were not sent");
     }
     std::lock_guard<std::mutex> lock(mutex_);
     flushed_ = ok;

@@ -136,14 +136,15 @@ FlagsFetch SyncContext::FetchPage(std::int64_t cn, std::int64_t rbs_cn, const Fe
     try {
         return splits_->Fetch(cn, rbs_cn, options);
     } catch (const ApiError& e) {
+        // One failed fetch is reported once, by the caller that gives up on it (SyncAll, Runtime::RunSync, the polling
+        // loop or the streaming worker); this layer logs at DEBUG.
         if (e.status() == 414) {
-            logger_.Error("Exception caught: the amount of flag sets provided are big causing uri length error.");
+            logger_.Debug("Exception caught: the amount of flag sets provided are big causing uri length error.");
             throw SyncError(SyncError::Kind::kUriTooLong, "URI is too long due to FlagSets count");
         }
         // Destroy() cut the request short: the sync ends, and there is nothing to report.
         if (!stop().StopRequested()) {
-            logger_.Error("Exception raised while fetching feature flags");
-            logger_.Debug(std::string("Exception information: ") + e.what());
+            logger_.Debug(std::string("Exception raised while fetching feature flags: ") + e.what());
         }
         const bool client_error = e.status() && IsClientErrorStatus(*e.status());
         throw SyncError(client_error ? SyncError::Kind::kClientError : SyncError::Kind::kApi, e.what());
@@ -268,7 +269,7 @@ void SyncContext::SynchronizeSplits(std::optional<std::int64_t> till, std::optio
     try {
         segments = SynchronizeFlags(till, rbs_till, trigger);
     } catch (const SyncError& e) {
-        logger_.Error(e.kind() == SyncError::Kind::kUriTooLong ? "Failed syncing feature flags due to long URI"
+        logger_.Debug(e.kind() == SyncError::Kind::kUriTooLong ? "Failed syncing feature flags due to long URI"
                                                                : "Failed syncing feature flags");
         throw;
     }
@@ -286,21 +287,23 @@ SyncAllResult SyncContext::SyncAll(bool retry) {
             if (!synced_.exchange(true) && on_synced_) on_synced_();
             return SyncAllResult::kSynced;
         } catch (const SyncError& e) {
+            // The caller reports the result (Runtime::RunSync stops on a long URI); each attempt that fails is a
+            // WARNING with its cause.
             if (e.kind() == SyncError::Kind::kUriTooLong) {
-                logger_.Error("URI too long exception caught, aborting retries");
+                logger_.Debug("URI too long exception caught, aborting retries");
                 return SyncAllResult::kUriTooLong;
             }
-            logger_.Error(std::string("Exception caught when trying to sync all data: feature flags sync failed (") +
-                          e.what() + ")");
+            logger_.Warning(std::string("Exception caught when trying to sync all data: feature flags sync failed (") +
+                            e.what() + ")");
             if (!retry) break;
             if (e.kind() == SyncError::Kind::kClientError) {
-                logger_.Error("The request was rejected; it will not be retried until the next poll");
+                logger_.Warning("The request was rejected; it will not be retried until the next poll");
                 break;
             }
         }
         if (stop_->WaitFor(backoff.NextWait())) break;
     }
-    logger_.Error("Could not correctly synchronize feature flags and segments after " + std::to_string(attempts) +
+    logger_.Debug("Could not correctly synchronize feature flags and segments after " + std::to_string(attempts) +
                   " attempts.");
     return SyncAllResult::kFailed;
 }
@@ -345,14 +348,21 @@ void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& st
             logger_.Error("Unexpected exception while polling segments");
         }
     };
-    auto poll_flags = [this] {
+    // The polling loop is the outermost caller here, so it reports a failed poll (the next period tries again).
+    auto poll_flags = [this, &stop] {
         if (!synced_.load()) {
-            SyncAll(false);
+            if (SyncAll(false) == SyncAllResult::kUriTooLong)
+                logger_.Error("URI too long exception caught, sync failed");
             return;
         }
         try {
             SynchronizeSplits(std::nullopt, std::nullopt, true);
-        } catch (const SyncError&) {
+        } catch (const SyncError& e) {
+            // Destroy() cut the request short: there is nothing to report.
+            if (stop.StopRequested() || stop_->StopRequested()) return;
+            logger_.Error(e.kind() == SyncError::Kind::kUriTooLong
+                              ? "URI too long exception caught, sync failed"
+                              : std::string("feature flags sync failed (") + e.what() + ")");
         }
     };
     std::optional<ScopedThread> segments;

@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <memory>
@@ -322,6 +323,53 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     bool latencies = false;
     for (const auto& [k, _] : memory->counters) latencies = latencies || k.find("SPLITIO.telemetry.latencies::") == 0;
     CHECK(latencies);
+}
+
+SPLIT_TEST(consumer_sdk_counts_and_logs_an_evaluation_that_throws_once_per_call) {
+    auto memory = std::make_shared<Memory>();
+    // A rule-based segment the storage does not hold makes the evaluation throw.
+    Json broken = MakeFlag("broken", "on");
+    broken["conditions"][0]["matcherGroup"]["matchers"][0] =
+        Json{{"matcherType", "IN_RULE_BASED_SEGMENT"},
+             {"negate", false},
+             {"userDefinedSegmentMatcherData", {{"segmentName", "absent"}}}};
+    memory->Set("SPLITIO.split.broken", broken.dump());
+    memory->Set("SPLITIO.split.fine", MakeFlag("fine", "v").dump());
+    split::server_side::Config cfg;
+    cfg.storage_wrapper = memory;
+    cfg.machine_ip = "10.0.0.1";
+    cfg.machine_name = "host-a";
+    auto errors = std::make_shared<std::vector<std::string>>();
+    auto log_mutex = std::make_shared<std::mutex>();
+    cfg.logger = [errors, log_mutex](split::LogLevel level, const std::string& m) {
+        std::lock_guard<std::mutex> lock(*log_mutex);
+        if (level == split::LogLevel::kError) errors->push_back(m);
+    };
+    {
+        split::server_side::SplitFactory factory("consumer-sdk-key", cfg);
+        factory.BlockUntilReady(std::chrono::seconds(5));
+        auto client = factory.client();
+        CHECK_EQ(client.GetTreatment("k1", "broken"), "control");
+        CHECK((client.GetTreatments("k1", {"broken", "fine"}) ==
+               split::Treatments{{"broken", "control"}, {"fine", "v"}}));
+        factory.Destroy();
+    }
+    {
+        std::lock_guard<std::mutex> lock(*log_mutex);
+        std::size_t reported = 0;
+        for (const auto& m : *errors) {
+            if (m.find("an exception occurred while evaluating feature flag broken (") != std::string::npos) ++reported;
+        }
+        CHECK_EQ(reported, 2u);  // one per evaluation that threw
+        CHECK_EQ(errors->size(), 2u);
+        if (errors->size() != 2u) {
+            for (const auto& m : *errors) std::fprintf(stderr, "  error log: %s\n", m.c_str());
+        }
+    }
+    std::lock_guard<std::mutex> lock(memory->mutex);
+    const std::string field = std::string(split::ServerSideSdkVersion()) + "/host-a/10.0.0.1/";
+    CHECK_EQ(memory->counters["SPLITIO.telemetry.exceptions::" + field + "treatment"], 1);
+    CHECK_EQ(memory->counters["SPLITIO.telemetry.exceptions::" + field + "treatments"], 1);
 }
 
 SPLIT_TEST(consumer_sdk_rejects_redis_and_a_wrapper_together) {

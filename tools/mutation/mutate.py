@@ -129,6 +129,15 @@ def run(cmd, cwd, timeout):
         return None
 
 
+def baseline_failure(what, result, timeout, tail_lines=40):
+    """Why a run on the unmutated code failed: a timeout, or its exit code and the end of its output."""
+    if result is None:
+        return '%s: timed out after %d s without a mutant' % (what, timeout)
+    tail = (result.stdout or '').rstrip('\n').split('\n')[-tail_lines:]
+    return '%s: exit code %d without a mutant; last %d lines of output:\n%s' % (
+        what, result.returncode, len(tail), '\n'.join(tail))
+
+
 class Worker:
     def __init__(self, index, work, conformance, cmake_args):
         self.src = os.path.join(work, 'job%d' % index, 'src')
@@ -224,16 +233,18 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         list(pool.map(lambda w: w.prepare(), workers))
     # A failing test on the unmutated code would count every mutant as killed.
+    baseline_timeout = 180
     for names, conformance in sorted({(tuple(p[5]), p[6]) for p in plan}):
         if names:
-            result = run([os.path.join(workers[0].build, 'split_tests'), ','.join(names)], workers[0].build, 180)
+            result = run([os.path.join(workers[0].build, 'split_tests'), ','.join(names)], workers[0].build,
+                         baseline_timeout)
             if result is None or result.returncode != 0:
-                sys.exit('the selected tests fail without a mutant: %s' % ','.join(names))
+                sys.exit(baseline_failure('the selected tests (%s)' % ','.join(names), result, baseline_timeout))
         if conformance:
             result = run([os.path.join(workers[0].build, 'split_conformance'), args.conformance],
-                         workers[0].build, 180)
+                         workers[0].build, baseline_timeout)
             if result is None or result.returncode != 0:
-                sys.exit('the conformance suite fails without a mutant')
+                sys.exit(baseline_failure('the conformance suite', result, baseline_timeout))
     print('built; baseline passes; running', flush=True)
 
     free = list(workers)

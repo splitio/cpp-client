@@ -179,13 +179,23 @@ std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackT
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(fallback));
     inner->noop_ = true;
     inner->noop_client_side_ = client_side;
+    // Names the part that failed in the log, with the reason when the exception carries one.
+    const char* component = "event dispatcher";
+    std::optional<std::string> reason;
     try {
         if (client_side) {
             inner->dispatcher_ = std::make_unique<Dispatcher>(nullptr, "", "", 1, inner->logger_);
+            component = "readiness timeout";
             inner->StartReadyTimer(ready_timeout, std::chrono::steady_clock::now());
         }
+    } catch (const std::exception& e) {
+        reason = e.what();
     } catch (...) {
-        inner->logger_.Error("Could not start the NoOp readiness timeout; the client remains inert");
+        reason = "unknown error";
+    }
+    if (reason) {
+        inner->logger_.Error(std::string("Could not start the NoOp ") + component + " (" + *reason +
+                             "); the client remains inert");
         if (inner->ready_timer_) {
             try {
                 inner->ready_timer_->Stop();
@@ -478,7 +488,8 @@ bool Inner::AddKey(std::string key, std::optional<std::string> bucketing_key, Ke
     }
     clients_.erase(id);
     dispatcher_->RemoveScope(scope);
-    logger_.Error("client: the key could not be added: the factory is stopping or a thread could not be started");
+    // A thread that could not be started is already logged where it failed; only the stopping case is logged here.
+    if (!runtime_->IsRunning()) logger_.Error("client: the key could not be added: the factory is stopping");
     return false;
 }
 
@@ -777,6 +788,8 @@ R Inner::Evaluate(core::Method method, const Key& key, const Attributes* attribu
         const core::Client client(st, *snap, *evaluator_, options_, runtime::NowMs());
         auto outcome = run(client);
         Emit(logger_, outcome.logs);
+        // An evaluation that threw returned its fallback, so the call goes on; it still counts as an exception.
+        if (outcome.exception) RecordException(op);
         if (!outcome.impressions.empty()) {
             auto for_listener = RecordTreatment(op, ElapsedMs(start), std::move(outcome.impressions));
             dispatcher_->impressions(std::move(for_listener), attributes);

@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "runtime/recorder.hpp"
@@ -70,8 +71,10 @@ public:
     // retries of that flush: the key is refused, so another attempt within the same few seconds
     // cannot succeed. The data stays queued (this flush does not drop failed bulks). Usage statistics go
     // last so they include the drops counted during the flush. Returns true when everything was
-    // delivered.
-    bool FlushAll(std::chrono::steady_clock::time_point deadline);
+    // delivered. A kind that throws fails alone; its error, named by the kind ("events: ..."), goes to `failures`
+    // (joined with "; ") so the caller reports it once and does not take it for the deadline. Without
+    // `failures`, each one is logged here.
+    bool FlushAll(std::chrono::steady_clock::time_point deadline, std::string* failures = nullptr);
 
     // Sends everything queued now: impressions and events until their queues are empty, and
     // counts and unique keys, one attempt each. The four kinds are sent at the same time.

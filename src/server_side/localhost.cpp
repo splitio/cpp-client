@@ -187,7 +187,8 @@ bool Localhost::LoadSegments(std::optional<NameSet> names) {
 }
 
 void Localhost::Synchronize() {
-    logger_.Info("Synchronizing feature flags now.");
+    // Runs on every refresh tick: routine, so DEBUG, like the network synchronization start message.
+    logger_.Debug("Synchronizing feature flags now.");
     NameSet segments;
     try {
         segments = LoadJson();

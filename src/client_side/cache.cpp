@@ -139,13 +139,22 @@ std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
     try {
         std::error_code ec;
         const auto size = fs::file_size(path_, ec);
-        if (ec) return std::nullopt;  // no cache yet
+        if (ec) {
+            // Only a missing file is the normal first run; a permission, I/O or path error is reported.
+            if (ec != std::errc::no_such_file_or_directory) {
+                logger_.Warning("could not read the cache file (" + ec.message() + "); starting without it");
+            }
+            return std::nullopt;
+        }
         if (size > kMaxFileBytes) {
             logger_.Warning("the cache file is larger than " + std::to_string(kMaxFileBytes) + " bytes; ignoring it");
             return std::nullopt;
         }
         std::ifstream in(path_, std::ios::binary);
-        if (!in) return std::nullopt;
+        if (!in) {
+            logger_.Warning("could not open the cache file; starting without it");
+            return std::nullopt;
+        }
         std::stringstream buffer;
         buffer << in.rdbuf();
         const core::Json doc = core::Json::parse(buffer.str(), nullptr, false);

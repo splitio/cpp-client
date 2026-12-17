@@ -711,7 +711,11 @@ void FetchMissingRuleBasedSegments(Context& ctx, const NameSet& rule_based) {
     ctx.logger.Debug("Fetching new rule based segment(s)");
     try {
         ctx.sync->SynchronizeSplits(std::nullopt, std::nullopt, true, FetchTrigger::kStreaming);
-    } catch (const SyncError&) {
+    } catch (const SyncError& e) {
+        // The layers below log at DEBUG; this is the one report of the failure (none when Destroy() cut it short).
+        if (ctx.stop->StopRequested()) return;
+        ctx.logger.Error(e.kind() == SyncError::Kind::kUriTooLong ? "URI too long exception caught, sync failed"
+                                                                  : "feature flags sync failed");
     }
 }
 
@@ -761,6 +765,7 @@ void ProcessFlagWork(Context& ctx, const FlagWork& work) {
     try {
         ctx.sync->SynchronizeSplits(till, rbs_till, true, FetchTrigger::kStreaming);
     } catch (const SyncError& e) {
+        if (ctx.stop->StopRequested()) return;
         ctx.logger.Error(e.kind() == SyncError::Kind::kUriTooLong ? "URI too long exception caught, sync failed"
                                                                   : "feature flags sync failed");
     }
@@ -987,7 +992,12 @@ private:
 
     // A full sync that throws must not keep the SDK from switching between streaming and polling.
     void SyncAll() {
-        Guarded(ctx_->logger, "the full synchronization", [&] { sync_->SyncAll(true); });
+        Guarded(ctx_->logger, "the full synchronization", [&] {
+            // SyncAll warns per failed attempt and leaves a long URI to its caller.
+            if (sync_->SyncAll(true) == SyncAllResult::kUriTooLong) {
+                ctx_->logger.Error("URI too long exception caught, sync failed");
+            }
+        });
     }
 
     void OnUp() {

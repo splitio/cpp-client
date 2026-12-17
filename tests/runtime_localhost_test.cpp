@@ -75,6 +75,7 @@ struct Setup {
     std::filesystem::path dir;
     std::mutex mutex;
     std::vector<std::string> logs;
+    std::vector<LogLevel> levels;
     std::vector<std::pair<InternalEvent, NameSet>> events;
 
     Setup() {
@@ -101,9 +102,10 @@ struct Setup {
     }
 
     Logger MakeLogger() {
-        return Logger([this](LogLevel, const std::string& message) {
+        return Logger([this](LogLevel level, const std::string& message) {
             std::lock_guard<std::mutex> lock(mutex);
             logs.push_back(message);
+            levels.push_back(level);
         });
     }
 
@@ -118,6 +120,14 @@ struct Setup {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& line : logs) {
             if (line.find(text) != std::string::npos) return true;
+        }
+        return false;
+    }
+
+    bool LoggedAt(LogLevel level, const std::string& text) {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (std::size_t i = 0; i < logs.size(); ++i) {
+            if (levels[i] == level && logs[i].find(text) != std::string::npos) return true;
         }
         return false;
     }
@@ -407,6 +417,9 @@ SPLIT_TEST(localhost_json_flag_without_a_seed_is_not_reported_as_changed_by_ever
     other.erase("trafficAllocationSeed");
     s.Write("flags.json", Definitions({flag, other}, 20));
     CHECK(WaitUntil([&] { return s.EventCount(InternalEvent::kFlagsUpdated) == first + 1; }));
+    // Every refresh logs its start, so it is DEBUG, not INFO.
+    CHECK(s.LoggedAt(LogLevel::kDebug, "Synchronizing feature flags now."));
+    CHECK(!s.LoggedAt(LogLevel::kInfo, "Synchronizing feature flags now."));
     localhost.stop();
 }
 

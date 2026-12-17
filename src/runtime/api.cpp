@@ -180,8 +180,9 @@ FlagsFetch SplitsApi::Fetch(std::int64_t since, std::int64_t rb_since, const Fet
         last_proxy_check_ms_ = 0;
         return FlagsFetch{std::move(parsed), reset};
     }
+    // The caller that gives up reports the failure once; the layers below log at DEBUG.
     if (response.status == 414) {
-        logger_.Error(
+        logger_.Debug(
             "Error fetching feature flags; the amount of flag sets provided are too big, causing uri length error.");
     }
     if (base_ != kSdkUrl && response.status == 400 && latest) {

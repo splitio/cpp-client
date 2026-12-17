@@ -1,6 +1,7 @@
 #include "core/evaluator.hpp"
 
 #include <algorithm>
+#include <exception>
 
 #include "core/hash.hpp"
 #include "core/labels.hpp"
@@ -59,11 +60,22 @@ EvaluationResult LocalEvaluator::Evaluate(const EvaluationData& data, std::strin
                                           std::optional<std::string_view> bucketing_key, std::string_view flag,
                                           const Json* attributes) const noexcept {
     try {
+        std::string cause;
         try {
             return Eval(data, key, bucketing_key, flag, attributes, 0);
+        } catch (const Fault&) {
+            cause = "the flag definition is malformed or nested too deeply";
+        } catch (const std::exception& e) {
+            // Bounded: the message is logged, and a message built from data could be long.
+            constexpr std::size_t kMaxCause = 200;
+            cause = std::string(e.what()).substr(0, kMaxCause);
         } catch (...) {
-            return ControlResult(flag, std::string(labels::kException), EvaluationError::kException);
+            cause = "unknown error";
         }
+        // The caller logs the cause and counts the exception in telemetry.
+        EvaluationResult r = ControlResult(flag, std::string(labels::kException), EvaluationError::kException);
+        r.exception = std::move(cause);
+        return r;
     } catch (...) {
         EvaluationResult r;
         r.treatment = labels::kControl;

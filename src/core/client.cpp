@@ -35,7 +35,7 @@ TreatmentWithConfig Client::Fallback(std::string_view flag) const {
 
 EvaluationResult Client::Unevaluated(std::string_view flag, EvaluationError error) const {
     const TreatmentWithConfig control = Fallback(flag);
-    return {control.treatment, control.config, std::nullopt, std::nullopt, false, error};
+    return {control.treatment, control.config, std::nullopt, std::nullopt, false, error, std::nullopt};
 }
 
 Treatments Client::Fallbacks(std::vector<std::string> names) const {
@@ -63,7 +63,7 @@ namespace {
 
 template <typename T>
 Outcome<T> MakeOutcome(T result, Logs logs) {
-    return {std::move(result), std::move(logs), {}};
+    return {std::move(result), std::move(logs), {}, false};
 }
 
 }  // namespace
@@ -107,11 +107,20 @@ bool Client::CheckUsable(Logs& logs) const {
     return true;
 }
 
+template <typename T>
+void Client::ReportException(Outcome<T>& out, const std::string& op, const std::string& flag,
+                             const EvaluationResult& result) {
+    if (result.error != EvaluationError::kException) return;
+    out.exception = true;
+    AddError(out.logs, op + ": an exception occurred while evaluating feature flag " + flag + " (" +
+                           result.exception.value_or("unknown error") + "); the 'exception' label is used");
+}
+
 Outcome<TreatmentWithConfig> Client::GetTreatment(Method method, const Input& key, const Input& flag,
                                                   const Input& attributes, const Input* properties) const {
     Outcome<EvaluationResult> details = GetTreatmentDetails(method, key, flag, attributes, properties);
     return {TreatmentWithConfig{std::move(details.result.treatment), std::move(details.result.config)},
-            std::move(details.logs), std::move(details.impressions)};
+            std::move(details.logs), std::move(details.impressions), details.exception};
 }
 
 Outcome<EvaluationResult> Client::GetTreatmentDetails(Method method, const Input& key, const Input& flag,
@@ -147,7 +156,8 @@ Outcome<EvaluationResult> Client::GetTreatmentDetails(Method method, const Input
     const Json attributes_json = valid_attributes->ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
     const EvaluationResult result = Evaluate(parsed->matching, parsed->bucketing, *name, attributes_view);
-    Outcome<EvaluationResult> out{result, std::move(logs), {}};
+    Outcome<EvaluationResult> out{result, std::move(logs), {}, false};
+    ReportException(out, op, *name, result);
     if (auto recorded = impression(parsed->matching, parsed->bucketing, *name, result, encoded)) {
         out.impressions.push_back(std::move(*recorded));
     }
@@ -188,10 +198,11 @@ Outcome<Treatments> Client::GetTreatments(Method method, const Input& key, const
     }
     const Json attributes_json = valid_attributes->ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
-    Outcome<Treatments> out{{}, std::move(logs), {}};
+    Outcome<Treatments> out{{}, std::move(logs), {}, false};
     out.result.reserve(names->size());
     for (const std::string& name : *names) {
         const EvaluationResult evaluation = Evaluate(parsed->matching, parsed->bucketing, name, attributes_view);
+        ReportException(out, op, name, evaluation);
         if (auto recorded = impression(parsed->matching, parsed->bucketing, name, evaluation, encoded)) {
             out.impressions.push_back(std::move(*recorded));
         }

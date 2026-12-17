@@ -688,11 +688,8 @@ SPLIT_TEST(delivery_uri_too_long_stops_synchronization_with_an_error) {
     CHECK(server.Requests("v2/auth").empty());
     CHECK(runtime.status().mode == SyncMode::kIdle);
     runtime.stop();
-    // The one request's error as each layer reports it, then the final stop.
+    // One request, one ERROR: the layers below log at DEBUG and the runtime reports the stop.
     const std::vector<std::string> expected{
-        "Error fetching feature flags; the amount of flag sets provided are too big, causing uri length error.",
-        "Exception caught: the amount of flag sets provided are big causing uri length error.",
-        "Failed syncing feature flags due to long URI", "URI too long exception caught, aborting retries",
         "Stopping synchronization: the configured flag sets make the feature flags request URI too long (HTTP 414). "
         "The SDK will not become ready; configure fewer or shorter flag sets."};
     std::lock_guard<std::mutex> lock(mutex);
@@ -869,4 +866,102 @@ SPLIT_TEST(delivery_ready_time_stays_non_negative_when_the_wall_clock_steps_back
     CHECK(init["tR"].get<std::int64_t>() >= 0);
     CHECK(init["tR"].get<std::int64_t>() < 60'000);
 #endif
+}
+
+namespace {
+
+// Unique keys whose bodies cannot be built: an exception that is not an ApiError.
+class ThrowingUniqueKeys : public UniqueKeysFormat {
+public:
+    const char* Path() const override { return "/v1/keys/ss"; }
+    std::vector<Json> Bulks(split::core::UniqueKeysTracker::Keys, std::size_t) const override {
+        throw std::runtime_error("cannot build the body");
+    }
+    std::size_t Restore(const Json&, split::core::UniqueKeysTracker&) const override { return 0; }
+};
+
+// The server-side flavor, with unique keys that throw.
+class ThrowingKeysFlavor : public Flavor {
+public:
+    explicit ThrowingKeysFlavor(std::shared_ptr<const Flavor> base) : base_(std::move(base)) {}
+    bool Serves(const std::string& key) const override { return base_->Serves(key); }
+    std::string CacheIdentity() const override { return base_->CacheIdentity(); }
+    bool ReportsHost() const override { return base_->ReportsHost(); }
+    const UniqueKeysFormat& UniqueKeys() const override { return keys_; }
+    const char* SegmentsRateField() const override { return base_->SegmentsRateField(); }
+    void AddAuthQuery(Query& query) const override { base_->AddAuthQuery(query); }
+    const char* StreamPath() const override { return base_->StreamPath(); }
+    void AddStreamQuery(Query& query, const Headers& headers) const override { base_->AddStreamQuery(query, headers); }
+    RecordingLimits recording_limits() const override { return base_->recording_limits(); }
+    split::core::AttributeRules attribute_rules() const override { return base_->attribute_rules(); }
+    Millis DefaultPollRate() const override { return base_->DefaultPollRate(); }
+    bool EnforcesRateMinimums() const override { return base_->EnforcesRateMinimums(); }
+    InitialSyncRetry InitialSyncRetryPolicy() const override { return base_->InitialSyncRetryPolicy(); }
+    std::shared_ptr<InMemoryStorage> MakeStorage(FlagSetsFilter filter) const override {
+        return base_->MakeStorage(std::move(filter));
+    }
+    std::unique_ptr<SegmentFeed> MakeSegmentFeed(SyncContext& sync, const HttpClient& http, const std::string& base_url,
+                                                 const SdkMetadata& metadata) const override {
+        return base_->MakeSegmentFeed(sync, http, base_url, metadata);
+    }
+
+private:
+    std::shared_ptr<const Flavor> base_;
+    ThrowingUniqueKeys keys_;
+};
+
+}  // namespace
+
+// An exception in the final flush is reported once, naming the kind that failed, and is not called a timeout.
+SPLIT_TEST(delivery_final_flush_exception_is_logged_once_with_its_kind_and_not_as_a_timeout) {
+    Harness h;
+    RuntimeConfig c = h.config();
+    c.impressions_mode = ImpressionsMode::kNone;
+    c.flavor = std::make_shared<ThrowingKeysFlavor>(c.flavor);
+    auto rt = Start(c);
+    rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1")});
+    const Millis took = Stop(*rt);
+    CHECK(took < Millis(4000));
+    CHECK_EQ(h.Lines("cannot build the body").size(), static_cast<std::size_t>(1));
+    CHECK_EQ(h.Lines("Flushing queued data on destroy failed (unique keys: cannot build the body)").size(),
+             static_cast<std::size_t>(1));
+    CHECK(h.Lines("timed out").empty());
+}
+
+SPLIT_TEST(delivery_polling_reports_each_failed_flag_fetch_with_one_error) {
+    std::atomic<int> flag_fetches{0};
+    MockServer server([&](const Request& r) -> Response {
+        if (r.method == "GET" && r.path.find("splitChanges") != std::string::npos && flag_fetches.fetch_add(1) > 0) {
+            return {414, ""};
+        }
+        if (r.method == "GET") return {200, R"({"ff":{"d":[],"s":1,"t":1},"rbs":{"d":[],"s":-1,"t":-1}})"};
+        return {200, ""};
+    });
+    std::mutex mutex;
+    std::vector<std::string> errors;
+    RuntimeConfig c = ServerRuntimeConfig("sdk-key-for-tests-1234");
+    c.urls = ServiceUrls::FromSplitProxy(server.Url());
+    c.streaming_enabled = false;
+    c.features_refresh_rate = Millis(20);
+    c.segments_refresh_rate = Millis(3'600'000);
+    c.logger = Logger([&](LogLevel level, const std::string& m) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (level == LogLevel::kError) errors.push_back(m);
+    });
+    Runtime runtime(c);
+    runtime.Start();
+    CHECK(runtime.BlockUntilReady(Millis(2000)));
+    for (int i = 0; i < 200 && flag_fetches.load() < 3; ++i) std::this_thread::sleep_for(Millis(10));
+    runtime.stop();
+    // Every failed poll is one ERROR from the polling loop; the fetch layers below log at DEBUG.
+    const int failed = flag_fetches.load() - 1;
+    CHECK(failed >= 2);
+    std::lock_guard<std::mutex> lock(mutex);
+    // A poll still in flight when stop() aborts it may end without a report.
+    CHECK(errors.size() + 1 >= static_cast<std::size_t>(failed));
+    CHECK(errors.size() <= static_cast<std::size_t>(failed));
+    for (const auto& m : errors) {
+        CHECK_EQ(m, std::string("URI too long exception caught, sync failed"));
+        if (m != "URI too long exception caught, sync failed") std::fprintf(stderr, "  error log: %s\n", m.c_str());
+    }
 }

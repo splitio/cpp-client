@@ -88,6 +88,7 @@ SPLIT_TEST(evaluator_missing_rule_based_segment_is_an_exception) {
     CHECK(r.label == std::optional<std::string>("exception"));
     CHECK(!r.change_number);
     CHECK(r.error == std::optional<EvaluationError>(EvaluationError::kException));
+    CHECK(r.exception == std::optional<std::string>("the flag definition is malformed or nested too deeply"));
 
     FallbackTreatmentsConfig fallback;
     fallback.global = FallbackTreatment{"safe", std::nullopt};

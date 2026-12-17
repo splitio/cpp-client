@@ -78,6 +78,8 @@ struct Outcome {
     T result;
     Logs logs;
     std::vector<DecoratedImpression> impressions;
+    // An evaluation threw; it is logged in `logs`, and the SDK counts it once per call in telemetry.
+    bool exception = false;
 };
 
 struct Event {
@@ -147,6 +149,10 @@ private:
                               const Json* attributes) const;
     // Logs the destroyed / not-ready errors. Returns false when the client is destroyed.
     bool CheckUsable(Logs& logs) const;
+    // Marks `out` and logs the cause when `result` is an evaluation that threw.
+    template <typename T>
+    static void ReportException(Outcome<T>& out, const std::string& op, const std::string& flag,
+                                const EvaluationResult& result);
 
     SdkState state_;
     const ClientData& data_;

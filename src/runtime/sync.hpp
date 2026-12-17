@@ -169,6 +169,9 @@ public:
     const Logger& logger() const noexcept { return logger_; }
 
 private:
+    // One flag poll of `Poll`: logs a failure as an ERROR unless `stop` (or Destroy) cut it short.
+    void PollFlagsOnce(const StopSignal& stop);
+
     // Holds `flag_fetch_mutex_`. Releasing it applies the pending local kills first.
     class FlagLock {
     public:

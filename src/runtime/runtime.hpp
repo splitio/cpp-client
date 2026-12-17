@@ -103,6 +103,8 @@ public:
     bool stop();
 
 private:
+    // Logs the outcome of the final flush in `stop`: `failures` names the kinds that raised an exception.
+    void ReportFinalFlush(bool ok, const std::string& failures);
     void RunSync();
     void MarkReady();
     // Builds the sync and delivery machinery and loads the persisted cache, if any. Returns true when

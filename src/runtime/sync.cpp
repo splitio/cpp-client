@@ -332,6 +332,23 @@ private:
 
 }  // namespace
 
+void SyncContext::PollFlagsOnce(const StopSignal& stop) {
+    // The polling loop is the outermost caller here, so it reports a failed poll (the next period tries again).
+    if (!synced_.load()) {
+        if (SyncAll(false) == SyncAllResult::kUriTooLong) logger_.Error("URI too long exception caught, sync failed");
+        return;
+    }
+    try {
+        SynchronizeSplits(std::nullopt, std::nullopt, true);
+    } catch (const SyncError& e) {
+        // Destroy() cut the request short: there is nothing to report.
+        if (stop.StopRequested() || stop_->StopRequested()) return;
+        logger_.Error(e.kind() == SyncError::Kind::kUriTooLong
+                          ? "URI too long exception caught, sync failed"
+                          : std::string("feature flags sync failed (") + e.what() + ")");
+    }
+}
+
 void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& stop) {
     // Callers pass positive periods (RuntimeConfig::NormalizeRates); the floor only guards a direct caller.
     flags_every = ClampDuration(std::max(flags_every, Millis(1)));
@@ -348,23 +365,7 @@ void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& st
             logger_.Error("Unexpected exception while polling segments");
         }
     };
-    // The polling loop is the outermost caller here, so it reports a failed poll (the next period tries again).
-    auto poll_flags = [this, &stop] {
-        if (!synced_.load()) {
-            if (SyncAll(false) == SyncAllResult::kUriTooLong)
-                logger_.Error("URI too long exception caught, sync failed");
-            return;
-        }
-        try {
-            SynchronizeSplits(std::nullopt, std::nullopt, true);
-        } catch (const SyncError& e) {
-            // Destroy() cut the request short: there is nothing to report.
-            if (stop.StopRequested() || stop_->StopRequested()) return;
-            logger_.Error(e.kind() == SyncError::Kind::kUriTooLong
-                              ? "URI too long exception caught, sync failed"
-                              : std::string("feature flags sync failed (") + e.what() + ")");
-        }
-    };
+    auto poll_flags = [this, &stop] { PollFlagsOnce(stop); };
     std::optional<ScopedThread> segments;
     try {
         segments.emplace(done, StartThread([done, segments_every, poll_segments, this] {

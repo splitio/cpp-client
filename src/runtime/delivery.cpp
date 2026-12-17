@@ -23,6 +23,29 @@ using Clock = std::chrono::steady_clock;
 constexpr Millis kFlushRetryMin{100};
 constexpr Millis kFlushRetryMax{1000};
 
+// Runs one kind of the final flush. An exception fails that kind only and is kept in `error`, labelled with the kind:
+// escaping a worker thread would end the process during Destroy.
+bool SendCatching(const char* label, const std::function<bool()>& send, std::string& error) {
+    try {
+        return send();
+    } catch (const std::exception& e) {
+        error = std::string(label) + ": " + e.what();
+    } catch (...) {
+        error = std::string(label) + ": unknown error";
+    }
+    return false;
+}
+
+// The non-empty entries of `errors`, separated by "; ".
+template <std::size_t N>
+std::string JoinErrors(const std::array<std::string, N>& errors) {
+    std::string joined;
+    for (const auto& error : errors) {
+        if (!error.empty()) joined += (joined.empty() ? "" : "; ") + error;
+    }
+    return joined;
+}
+
 // Sleeps for `delay`, cut short at `deadline`. False when the deadline has passed.
 bool SleepBefore(Clock::time_point deadline, Millis delay) {
     const auto now = Clock::now();
@@ -468,24 +491,12 @@ bool DataSync::FlushAll(Clock::time_point deadline, std::string* failures) {
     // Each kind is sent on its own thread, so a slow endpoint does not hold up the others.
     std::array<bool, 5> results{true, true, true, true, true};
     // A job whose thread cannot start runs on this thread (see RunConcurrently).
-    // As in FlushNow, an exception other than ApiError fails that kind only: escaping a worker thread would end the
-    // process during Destroy.
     static constexpr std::array<const char*, 5> kLabels = {"impressions", "events", "counts", "unique keys",
                                                            "init config"};
     std::array<std::string, 5> errors;
     std::vector<std::function<void()>> jobs;
     auto guarded = [&](std::size_t i, std::function<bool()> send) {
-        jobs.push_back([&, i, send = std::move(send)] {
-            try {
-                results[i] = send();
-            } catch (const std::exception& e) {
-                errors[i] = std::string(kLabels[i]) + ": " + e.what();
-                results[i] = false;
-            } catch (...) {
-                errors[i] = std::string(kLabels[i]) + ": unknown error";
-                results[i] = false;
-            }
-        });
+        jobs.push_back([&, i, send = std::move(send)] { results[i] = SendCatching(kLabels[i], send, errors[i]); });
     };
     guarded(0, [&] { return retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
     guarded(1, [&] { return retry([&] { return Drain([&] { return SyncEvents(); }); }); });
@@ -493,13 +504,12 @@ bool DataSync::FlushAll(Clock::time_point deadline, std::string* failures) {
     guarded(3, [&] { return retry([&] { return SyncUniqueKeys(); }); });
     if (due) guarded(4, [&] { return PostConfigWithRetry(deadline); });
     RunConcurrently(jobs);
-    std::string failed;
-    for (const auto& error : errors) {
-        if (error.empty()) continue;
-        if (failures == nullptr) config_.logger.Error("Flush failed: " + error);
-        failed += (failed.empty() ? "" : "; ") + error;
+    std::string failed = JoinErrors(errors);
+    if (failures != nullptr) {
+        *failures = std::move(failed);
+    } else if (!failed.empty()) {
+        config_.logger.Error("Flush failed: " + failed);
     }
-    if (failures != nullptr) *failures = std::move(failed);
     // A failed init config is already reported; only the deadline makes it count as unsent.
     const bool ok = results[0] && results[1] && results[2] && results[3] && (!due || Clock::now() < deadline);
     recorder_->telemetry().RecordSessionLength(std::chrono::duration_cast<Millis>(Clock::now() - started_at_).count());

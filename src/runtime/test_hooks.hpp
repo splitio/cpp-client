@@ -1,6 +1,8 @@
 #ifndef SPLIT_RUNTIME_TEST_HOOKS_HPP_
 #define SPLIT_RUNTIME_TEST_HOOKS_HPP_
 
+#include <atomic>
+#include <cstddef>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -45,6 +47,17 @@ using MembershipsBeforeStoreHook = KeyHook<struct MembershipsBeforeStoreTag>;
 // Called with the key from Inner::AddKey once the key is registered with the runtime and before its ready
 // timer is armed. The key operation lock is held.
 using KeyRegisteredHook = KeyHook<struct KeyRegisteredTag>;
+
+// Test seam: the client-side membership loader threads running now, and the most that ever ran at once, in this
+// process. Only counted; nothing reads them in production.
+inline std::atomic<std::size_t>& MembershipLoadersRunning() {
+    static std::atomic<std::size_t> running{0};
+    return running;
+}
+inline std::atomic<std::size_t>& MembershipLoadersPeak() {
+    static std::atomic<std::size_t> peak{0};
+    return peak;
+}
 
 }  // namespace split::runtime
 

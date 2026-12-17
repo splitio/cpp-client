@@ -95,9 +95,11 @@ public:
     void ClearUniqueKeysFilter();
 
     // Failed bulks first, then the queue, up to `bulk` items. With `retry_only`, only the failed ones: a
-    // retry of them does not carry new data that has never been tried.
-    std::vector<core::Impression> TakeImpressions(std::size_t bulk, bool retry_only = false);
-    std::vector<core::Event> TakeEvents(std::size_t bulk, bool retry_only = false);
+    // retry of them does not carry new data that has never been tried. When there are no failed ones (consent
+    // was declined and discarded them, say), the batch is fresh data. `from_retry`, when given, tells which.
+    std::vector<core::Impression> TakeImpressions(std::size_t bulk, bool retry_only = false,
+                                                  bool* from_retry = nullptr);
+    std::vector<core::Event> TakeEvents(std::size_t bulk, bool retry_only = false, bool* from_retry = nullptr);
     // Keeps a failed batch for the next attempt, bounded by the queue size. Returns the drops.
     std::size_t RequeueImpressions(std::vector<core::Impression> batch);
     std::size_t RequeueEvents(std::vector<core::Event> batch);

@@ -112,9 +112,15 @@ public:
               std::lock_guard<std::mutex> lock(mutex_);
               const auto delay = delays_.find(key);
               const int wait = delay == delays_.end() ? 0 : delay->second;
+              if (!failing_prefix_.empty() && key.rfind(failing_prefix_, 0) == 0) return {500, "", wait};
               return {200, R"({"ms":{"k":[]},"ls":{"k":[]}})", wait};
           }) {}
 
+    // Memberships of the keys that start with `prefix` answer 500; an empty prefix fails none.
+    void FailMemberships(const std::string& prefix) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        failing_prefix_ = prefix;
+    }
     void DelayFlags(int ms) { flags_delay_ms_ = ms; }
     void DelayEvents(int ms) { events_delay_ms_ = ms; }
     void DelayMemberships(const std::string& key, int ms) {
@@ -151,6 +157,7 @@ private:
     std::atomic<int> events_delay_ms_{0};
     std::mutex mutex_;
     std::map<std::string, int> delays_;
+    std::string failing_prefix_;
     // Declared last: members are destroyed in reverse order, so the server stops its handler threads
     // before the state the handler reads is destroyed.
     split_test::MockServer server_;
@@ -791,6 +798,114 @@ SPLIT_TEST(sdk_layer_a_key_whose_loading_thread_cannot_start_is_rolled_back_and_
     CHECK(logs->Contains("Could not start the thread that loads the memberships"));
     auto bob = factory.client("bob");
     CHECK(WaitUntil([&] { return bob.IsReady(); }));
+    factory.Destroy();
+}
+
+// A failed thread start while the first key comes back (its default client was destroyed) rolls back all of it:
+// the next identity with that matching key loads it again instead of finding it served and never loaded.
+SPLIT_TEST(sdk_layer_a_failed_reactivation_of_the_first_key_can_be_retried) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 2u; }));
+    factory.client().Destroy();
+    {
+        FailThreadStarts fail(1);
+        auto first = factory.client(split::Key("alice", "one"));
+        CHECK(!first.IsReady());
+    }
+    CHECK(logs->Contains("Could not start the thread that loads the memberships"));
+    auto second = factory.client(split::Key("alice", "two"));
+    CHECK(split_test::Ready(second, 10s));
+    CHECK(second.IsReady());
+    factory.Destroy();
+}
+
+// Destroying the default client before the first synchronization has loaded its memberships retires the first
+// key. The synchronization goes on with the flags alone; it must not look for the retired key (which used to
+// throw std::out_of_range on the sync thread and end the process).
+SPLIT_TEST(sdk_layer_destroying_the_default_client_before_the_first_sync_is_safe) {
+    for (const int delay : {0, 400}) {
+        Backend backend;
+        backend.DelayMemberships("alice", delay);
+        auto logs = std::make_shared<Logs>();
+        auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+        auto alice = factory.client();
+        alice.Destroy();
+        CHECK(WaitUntil([&] { return factory.IsReady(); }));
+        CHECK(!alice.IsReady());
+        auto bob = factory.client("bob");
+        CHECK(split_test::Ready(bob, 10s));
+        // The first key can come back under another full identity, and loads like any other key.
+        auto alice_again = factory.client(split::Key("alice", "again"));
+        CHECK(split_test::Ready(alice_again, 10s));
+        factory.Destroy();
+    }
+}
+
+// A second full identity whose matching key is already being loaded (another bucketing key) still gets its own
+// ready timer: both identities time out, then both become ready, as every client does in the Dart SDK.
+SPLIT_TEST(sdk_layer_every_identity_of_a_pending_key_gets_its_own_ready_timeout) {
+    Backend backend;
+    backend.DelayMemberships("bob", 1500);
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    config.ready_timeout = 300ms;
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    auto one = factory.client(split::Key("bob", "one"));
+    auto two = factory.client(split::Key("bob", "two"));
+    auto one_events = std::make_shared<Events>();
+    auto two_events = std::make_shared<Events>();
+    Watch(one, one_events);
+    Watch(two, two_events);
+    CHECK(WaitUntil([&] {
+        return one_events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1 &&
+               two_events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1;
+    }));
+    CHECK(WaitUntil([&] {
+        return one_events->Count(split::SdkEvent::kSdkReady) == 1 && two_events->Count(split::SdkEvent::kSdkReady) == 1;
+    }));
+    CHECK(one.IsReady());
+    CHECK(two.IsReady());
+    factory.Destroy();
+}
+
+// There is no limit on the keys of a client-side factory, so their first loads share a bounded set of threads:
+// keys that keep failing do not each hold a thread while they wait to retry, and they all load once the service
+// recovers. The threads end when nothing is left to load.
+SPLIT_TEST(sdk_layer_many_failing_keys_load_on_a_bounded_number_of_threads) {
+    constexpr int kKeys = 250;
+    constexpr std::size_t kMaxLoaders = 4;
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    split::client_side::Config config = backend.Config(logs);
+    // Only the loaders fetch the new keys here, not the periodic membership poll.
+    config.features_refresh_rate = 1h;
+    config.segments_refresh_rate = 1h;
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+    backend.FailMemberships("k-");
+    split::runtime::MembershipLoadersPeak() = 0;
+    std::vector<split::client_side::SplitClient> clients;
+    for (int i = 0; i < kKeys; ++i) clients.push_back(factory.client("k-" + std::to_string(i)));
+    CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/k-249").size() >= 2u; }, 20s));
+    CHECK(split::runtime::MembershipLoadersPeak().load() <= kMaxLoaders);
+    CHECK(split::runtime::MembershipLoadersRunning().load() <= kMaxLoaders);
+    for (const auto& client : clients) CHECK(!client.IsReady());
+
+    backend.FailMemberships("");
+    CHECK(WaitUntil(
+        [&] {
+            for (const auto& client : clients) {
+                if (!client.IsReady()) return false;
+            }
+            return true;
+        },
+        30s));
+    CHECK(WaitUntil([&] { return split::runtime::MembershipLoadersRunning().load() == 0; }));
+    CHECK(split::runtime::MembershipLoadersPeak().load() <= kMaxLoaders);
     factory.Destroy();
 }
 

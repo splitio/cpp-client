@@ -129,8 +129,13 @@ std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(impressions_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    const bool retrying = periodic && impressions_retry_pending_.load();
-    auto batch = recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1), retrying);
+    // A retry only when the failed bulk is still there: consent declined in between discards it, and the fresh
+    // data taken instead gets its own retry.
+    const bool retry_due = periodic && impressions_retry_pending_.load();
+    bool from_retry = false;
+    auto batch =
+        recorder_->TakeImpressions(std::max<std::size_t>(config_.impressions_bulk_size, 1), retry_due, &from_retry);
+    const bool retrying = retry_due && from_retry;
     if (batch.empty()) {
         impressions_retry_pending_.store(false);
         return 0;
@@ -174,8 +179,12 @@ std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
     if (recorder_->consent() != Consent::kGranted) return 0;
     auto send_lock = LockSend(events_send_mutex_);
     if (!send_lock.owns_lock()) return std::nullopt;
-    const bool retrying = periodic && events_retry_pending_.load();
-    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1), retrying);
+    // A retry only when the failed bulk is still there: consent declined in between discards it, and the fresh
+    // data taken instead gets its own retry.
+    const bool retry_due = periodic && events_retry_pending_.load();
+    bool from_retry = false;
+    auto batch = recorder_->TakeEvents(std::max<std::size_t>(config_.events_bulk_size, 1), retry_due, &from_retry);
+    const bool retrying = retry_due && from_retry;
     if (batch.empty()) {
         events_retry_pending_.store(false);
         return 0;

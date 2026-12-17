@@ -375,8 +375,11 @@ void Inner::OnFlagsReady() {
         std::lock_guard<std::mutex> key_lock(keys_mutex_);
         std::lock_guard<std::mutex> lock(ready_mutex_);
         flags_ready_ = true;
-        // The first key's memberships are part of the first sync.
-        loaded_keys_.insert(*device_key_);
+        // The first key's memberships are part of the first sync, unless its client was destroyed (and the key
+        // retired) first: a key that comes back later counts as loaded only once its own load finishes.
+        if (ServesKey(*device_key_) && runtime_->snapshot()->MembershipsLoaded(*device_key_)) {
+            loaded_keys_.insert(*device_key_);
+        }
         for (const auto& id : clients_) {
             if (loaded_keys_.count(id.first) > 0 && destroyed_clients_.count(id) == 0) {
                 scopes.emplace_back(ClientScope(Key(id.first, id.second)), id.first);
@@ -458,8 +461,13 @@ bool Inner::AddKey(std::string key, std::optional<std::string> bucketing_key, Ke
     // The scope goes first so the events of the key's memberships find it.
     dispatcher_->AddScope(scope);
     if (flavor_->Serves(key)) {
+        // Another identity (another bucketing key) already loads this matching key. This identity still gets its
+        // own SDK_READY, or its own SDK_READY_TIMED_OUT when the key is not loaded in time, as every client does in
+        // the Dart SDK.
         if (runtime_->IsReady() && runtime_->snapshot()->MembershipsLoaded(key)) {
             dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, scope, ReadyMetadata(key));
+        } else {
+            ArmReadyTimer(scope);
         }
         return true;
     }

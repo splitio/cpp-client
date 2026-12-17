@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <system_error>
 #include <thread>
+#include <vector>
 
 #include "runtime/sync.hpp"
 #include "runtime/test_hooks.hpp"
@@ -145,8 +148,10 @@ private:
 };
 
 // Client-side. One KeyMemberships per served key. The first key is the one the initial synchronization
-// needs; each key added later is fetched on a thread of its own until it succeeds, so asking for a client
-// never blocks the caller and a key that cannot be fetched does not hold the others back.
+// needs; each key added later is loaded in the background until it succeeds, so asking for a client never
+// blocks the caller and a key that cannot be fetched does not hold the others back. The loads share a small
+// pool of threads (kMaxLoaders): there is no limit on the number of keys, so there must be one on the threads.
+// A failed load waits for its own backoff without holding a thread, and the threads end when nothing is left.
 class ClientMemberships final : public SegmentFeed {
 public:
     ClientMemberships(SyncContext& sync, std::shared_ptr<MembershipsApi> api, std::shared_ptr<KeyRegistry> keys)
@@ -157,8 +162,12 @@ public:
     ~ClientMemberships() override { Stop(); }
 
     void SynchronizeInitial() override {
+        // The first key's client can be destroyed before this runs, which retires its feed. Its memberships are
+        // then not needed, and the flags alone make the initial synchronization.
         const auto first = Find(keys_->bootstrap_key());
-        if (!first->Synchronize(std::nullopt, false)) throw SyncError(SyncError::Kind::kApi, "memberships sync failed");
+        if (first && !first->Synchronize(std::nullopt, false) && !first->retired()) {
+            throw SyncError(SyncError::Kind::kApi, "memberships sync failed");
+        }
         for (const auto& feed : membership_feeds()) {
             if (feed->key() != keys_->bootstrap_key()) feed->Synchronize(std::nullopt, false);
         }
@@ -186,24 +195,34 @@ public:
     bool AddKey(const std::string& key) override {
         std::lock_guard<std::mutex> lock(mutex_);
         if (stopped_ || !keys_->Add(key)) return false;
-        ReapFinishedStarters();
+        ReapFinishedLoaders();
         auto feed = Make(key, false);
         feeds_[key] = feed;
-        auto done = std::make_shared<std::atomic<bool>>(false);
-        try {
-            starters_.push_back({StartThread([this, feed, done] {
-                                     Start(feed);
-                                     done->store(true);
-                                 }),
-                                 done});
-        } catch (const std::system_error&) {
-            // Nothing will ever fetch this key: forget it, so a later AddKey can try again and the caller
-            // (which removes the events scope it added) is not left with a key that is served but never loads.
-            feeds_.erase(key);
-            keys_->Remove(key);
-            sync_.logger().Error("Could not start the thread that loads the memberships of a new key.");
-            return false;
+        pending_.push_back({feed, Backoff(Millis(1'000), Millis(60'000), true), std::chrono::steady_clock::now()});
+        if (active_loaders_ < kMaxLoaders) {
+            auto done = std::make_shared<std::atomic<bool>>(false);
+            try {
+                loaders_.push_back({StartThread([this, done] {
+                                        Load();
+                                        done->store(true);
+                                    }),
+                                    done});
+                ++active_loaders_;
+            } catch (const std::system_error&) {
+                if (active_loaders_ == 0) {
+                    // Nothing will ever fetch this key: forget it, so a later AddKey can try again and the caller
+                    // (which removes the events scope it added) is not left with a key that is served but never
+                    // loads. Retire, not Remove: it also undoes the first key coming back.
+                    pending_.pop_back();
+                    feeds_.erase(key);
+                    keys_->Retire(key);
+                    sync_.logger().Error("Could not start the thread that loads the memberships of a new key.");
+                    return false;
+                }
+                // The running loaders take this key too.
+            }
         }
+        loader_cv_.notify_one();
         return true;
     }
 
@@ -245,14 +264,16 @@ public:
     std::uint64_t keys_version() const override { return keys_->version(); }
 
     void Stop() override {
-        std::vector<Starter> starters;
+        std::vector<Loader> loaders;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             stopped_ = true;
-            starters.swap(starters_);
+            pending_.clear();
+            loaders.swap(loaders_);
         }
-        for (auto& starter : starters) {
-            if (starter.thread.joinable()) starter.thread.join();
+        loader_cv_.notify_all();
+        for (auto& loader : loaders) {
+            if (loader.thread.joinable()) loader.thread.join();
         }
     }
 
@@ -268,43 +289,86 @@ private:
         });
     }
 
+    // The key's feed, or null when the key is not served (it was retired or removed).
     std::shared_ptr<KeyMemberships> Find(const std::string& key) {
         std::lock_guard<std::mutex> lock(mutex_);
-        return feeds_.at(key);
+        const auto it = feeds_.find(key);
+        return it == feeds_.end() ? nullptr : it->second;
     }
 
-    // Joins the starters that already ended, so adding and removing keys does not pile up threads.
+    // Joins the loaders that already ended, so adding and removing keys does not pile up threads.
     // Caller holds `mutex_`.
-    void ReapFinishedStarters() {
-        for (auto it = starters_.begin(); it != starters_.end();) {
+    void ReapFinishedLoaders() {
+        for (auto it = loaders_.begin(); it != loaders_.end();) {
             if (it->done->load()) {
                 it->thread.join();
-                it = starters_.erase(it);
+                it = loaders_.erase(it);
             } else {
                 ++it;
             }
         }
     }
 
-    // Fetches until it works, the key is removed or the SDK stops.
-    void Start(const std::shared_ptr<KeyMemberships>& feed) {
-        Backoff backoff(Millis(1'000), Millis(60'000), true);
-        while (!feed->retired() && !sync_.stop().StopRequested()) {
-            if (feed->Synchronize(std::nullopt, false)) return;
-            if (sync_.stop().WaitFor(backoff.NextWait())) return;
+    // A loader thread: loads the pending keys, the one due first each time, until none is left or the SDK stops.
+    // A failed key goes back to the list with the next wait of its own backoff. A key that was removed is dropped.
+    void Load() {
+        const std::size_t running = ++MembershipLoadersRunning();
+        std::size_t peak = MembershipLoadersPeak().load();
+        while (running > peak && !MembershipLoadersPeak().compare_exchange_weak(peak, running)) {
         }
+        std::unique_lock<std::mutex> lock(mutex_);
+        while (!stopped_ && !sync_.stop().StopRequested()) {
+            pending_.erase(std::remove_if(pending_.begin(), pending_.end(),
+                                          [](const PendingLoad& p) { return p.feed->retired(); }),
+                           pending_.end());
+            if (pending_.empty()) break;
+            const auto next =
+                std::min_element(pending_.begin(), pending_.end(),
+                                 [](const PendingLoad& a, const PendingLoad& b) { return a.due < b.due; });
+            const auto now = std::chrono::steady_clock::now();
+            if (next->due > now) {
+                // Woken by a new key or Stop(); the cap lets a stop request without Stop() be seen soon.
+                loader_cv_.wait_until(lock, std::min(next->due, now + kLoaderPollCap));
+                continue;
+            }
+            PendingLoad load = std::move(*next);
+            pending_.erase(next);
+            lock.unlock();
+            const bool loaded = load.feed->Synchronize(std::nullopt, false);
+            lock.lock();
+            if (!loaded && !load.feed->retired() && !stopped_) {
+                load.due = std::chrono::steady_clock::now() + load.backoff.NextWait();
+                pending_.push_back(std::move(load));
+            }
+        }
+        --active_loaders_;
+        lock.unlock();
+        --MembershipLoadersRunning();
     }
+
+    // Loader threads at most. Each holds one blocking request at a time.
+    static constexpr std::size_t kMaxLoaders = 4;
+    static constexpr std::chrono::milliseconds kLoaderPollCap{1'000};
 
     SyncContext& sync_;
     std::shared_ptr<MembershipsApi> api_;
     std::shared_ptr<KeyRegistry> keys_;
     mutable std::mutex mutex_;
     std::map<std::string, std::shared_ptr<KeyMemberships>> feeds_;
-    struct Starter {
+    struct Loader {
         std::thread thread;
         std::shared_ptr<std::atomic<bool>> done;
     };
-    std::vector<Starter> starters_;
+    std::vector<Loader> loaders_;
+    std::size_t active_loaders_ = 0;
+    struct PendingLoad {
+        std::shared_ptr<KeyMemberships> feed;
+        Backoff backoff;
+        std::chrono::steady_clock::time_point due;
+    };
+    // Keys waiting for their first load; a load under way is not listed.
+    std::vector<PendingLoad> pending_;
+    std::condition_variable loader_cv_;
     std::function<void(const std::string&)> on_loaded_;
     bool stopped_ = false;
 };

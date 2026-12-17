@@ -3,6 +3,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -78,7 +80,11 @@ public:
         : server_([this](const split_test::Request& r) -> split_test::Response {
               if (EndsWith(r.path, "/splitChanges")) {
                   const bool first = r.Param("since") == "-1";
-                  const Json flags = first ? Json::array({VipFlag("vip")}) : Json::array();
+                  Json flags = first ? Json::array({VipFlag("vip")}) : Json::array();
+                  if (first) {
+                      std::lock_guard<std::mutex> lock(mutex_);
+                      for (const auto& extra : extra_flags_) flags.push_back(extra);
+                  }
                   return {200, Json{{"ff", {{"d", flags}, {"s", first ? -1 : 10}, {"t", 10}}},
                                     {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}}
                                    .dump()};
@@ -107,6 +113,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         missing_.insert(key);
     }
+    // Served with "vip" in the first flag page.
+    void AddFlag(Json flag) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        extra_flags_.push_back(std::move(flag));
+    }
 
     split::client_side::Config Config(const std::shared_ptr<Logs>& logs) const {
         split::client_side::Config config;
@@ -129,10 +140,23 @@ private:
     std::set<std::string> vips_;
     std::map<std::string, int> delays_;
     std::set<std::string> missing_;
+    std::vector<Json> extra_flags_;
     // Declared last: members are destroyed in reverse order, so the server stops its handler threads
     // before the state the handler reads is destroyed.
     split_test::MockServer server_;
 };
+
+// "minor": on unless the attribute `age` is at least 18 (a negated GREATER_THAN_OR_EQUAL_TO NUMBER rule).
+Json MinorFlag() {
+    Json flag = VipFlag("minor");
+    flag["conditions"][0]["matcherGroup"]["matchers"] =
+        Json::array({Json{{"keySelector", {{"trafficType", "user"}, {"attribute", "age"}}},
+                          {"matcherType", "GREATER_THAN_OR_EQUAL_TO"},
+                          {"negate", true},
+                          {"unaryNumericMatcherData", {{"dataType", "NUMBER"}, {"value", 18}}}}});
+    flag["conditions"][0]["label"] = "minor";
+    return flag;
+}
 
 }  // namespace
 
@@ -520,4 +544,30 @@ SPLIT_TEST(a_destroyed_factory_never_makes_a_pending_key_ready) {
     CHECK(std::chrono::steady_clock::now() - start < 10s);
     CHECK(!slow.IsReady());
     CHECK(!split_test::Ready(slow, 50ms));
+}
+
+// Through the public client: a number that is not finite reaches the evaluator as a value the rule cannot read, so
+// the rule fails and its negation matches, as in the Dart SDK. The browser attribute validation used to turn it
+// into null on its way (JSON has no NaN), which made it a missing attribute and the negated rule false.
+SPLIT_TEST(client_side_negated_numeric_rule_matches_a_non_finite_attribute) {
+    Backend backend;
+    backend.AddFlag(MinorFlag());
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    auto client = factory.client();
+    CHECK(split_test::Ready(client, 10s));
+    for (const double bad :
+         {std::nan(""), std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+        CHECK_EQ(client.GetTreatment("minor", split::Attributes{{"age", bad}}), "on");
+        CHECK_EQ(client.GetTreatments({"minor"}, split::Attributes{{"age", bad}}).at("minor"), "on");
+    }
+    CHECK_EQ(client.GetTreatment("minor", split::Attributes{{"age", 21.5}}), "off");
+    CHECK_EQ(client.GetTreatment("minor", split::Attributes{{"age", 17.5}}), "on");
+    // A missing attribute still makes the negated rule false.
+    CHECK_EQ(client.GetTreatment("minor", split::Attributes{{"other", 1.0}}), "off");
+    CHECK_EQ(client.GetTreatment("minor"), "off");
+    // An empty attribute name is still dropped with a warning, and the rest is kept.
+    CHECK_EQ(client.GetTreatment("minor", split::Attributes{{"", 1.0}, {"age", std::nan("")}}), "on");
+    CHECK(logs->Contains("attribute name must be a non-empty string"));
+    factory.Destroy();
 }

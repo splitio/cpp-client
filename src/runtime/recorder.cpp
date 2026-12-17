@@ -307,12 +307,13 @@ void Recorder::ClearUniqueKeysFilter() {
     unique_keys_.ClearFilter();
 }
 
-std::vector<core::Impression> Recorder::TakeImpressions(std::size_t bulk, bool retry_only) {
+std::vector<core::Impression> Recorder::TakeImpressions(std::size_t bulk, bool retry_only, bool* from_retry) {
     std::vector<core::Impression> batch;
     {
         std::lock_guard<std::mutex> lock(impressions_mutex_);
         batch = Take(failed_impressions_, bulk);
     }
+    if (from_retry) *from_retry = !batch.empty();
     if (retry_only && !batch.empty()) return batch;
     if (batch.size() < bulk) {
         auto more = PopImpressions(bulk - batch.size());
@@ -321,13 +322,14 @@ std::vector<core::Impression> Recorder::TakeImpressions(std::size_t bulk, bool r
     return batch;
 }
 
-std::vector<core::Event> Recorder::TakeEvents(std::size_t bulk, bool retry_only) {
+std::vector<core::Event> Recorder::TakeEvents(std::size_t bulk, bool retry_only, bool* from_retry) {
     std::vector<core::Event> batch;
     {
         std::lock_guard<std::mutex> lock(events_mutex_);
         batch = Take(failed_events_, bulk);
         for (const auto& e : batch) failed_events_bytes_ -= std::min(failed_events_bytes_, e.size);
     }
+    if (from_retry) *from_retry = !batch.empty();
     if (retry_only && !batch.empty()) return batch;
     if (batch.size() < bulk) {
         auto more = PopEvents(bulk - batch.size());

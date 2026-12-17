@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <set>
+#include <string>
+#include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "core/pycompat.hpp"
 #include "core/unicode.hpp"
@@ -359,16 +362,26 @@ std::optional<Input> ValidateAttributes(Logs& logs, const Input& attributes, con
         return std::nullopt;
     }
     if (rules == AttributeRules::kServer) return attributes;
-    Json valid = Json::object();
+    // The entries are kept as they are, not converted through JSON: JSON has no NaN or Infinity, and the evaluator
+    // must see a non-finite number as a value (a numeric rule fails, and its negation matches), as in Dart.
+    std::vector<std::string> keys;
+    std::vector<Input> values;
+    std::unordered_map<std::string, std::size_t> index;
     for (std::size_t i = 0; i < attributes.keys().size(); ++i) {
         const std::string& name = attributes.keys()[i];
         if (name.empty()) {
             AddWarning(logs, op + ": attribute name must be a non-empty string. Ignored entry with empty key.");
             continue;
         }
-        valid[name] = attributes.items()[i].ToJson();
+        const auto [existing, added] = index.emplace(name, keys.size());
+        if (!added) {
+            values[existing->second] = attributes.items()[i];
+            continue;
+        }
+        keys.push_back(name);
+        values.push_back(attributes.items()[i]);
     }
-    return Input::FromJson(std::move(valid));
+    return Input::Map(std::move(keys), std::move(values));
 }
 
 std::optional<std::string> ValidateTrackKey(Logs& logs, const Input& key, AttributeRules rules) {

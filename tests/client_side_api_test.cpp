@@ -344,6 +344,14 @@ SPLIT_TEST(a_key_that_never_loads_times_out_alone) {
     CHECK_EQ(ghost.GetTreatment("vip"), "control");
     CHECK(factory.IsReady());
     CHECK_EQ(alice_timed_out.load(), 0);
+
+    ghost.Destroy();
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(timed_out.load(), 1);
+    std::atomic<int> late_timeout{0};
+    ghost.On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent, const split::EventMetadata*) { ++late_timeout; });
+    CHECK(WaitUntil([&] { return late_timeout == 1; }));
+    CHECK_EQ(timed_out.load(), 1);
     factory.Destroy();
 }
 

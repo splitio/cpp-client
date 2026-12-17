@@ -118,6 +118,18 @@ SPLIT_TEST(key_registry_serves_the_bootstrap_key_and_the_ones_added) {
     CHECK((keys.Keys() == std::vector<std::string>{"first"}));
 }
 
+SPLIT_TEST(key_registry_retires_and_readds_bootstrap) {
+    KeyRegistry keys("first");
+    CHECK(keys.Add("second"));
+    CHECK(keys.Retire("first"));
+    CHECK(!keys.Contains("first"));
+    CHECK((keys.Keys() == std::vector<std::string>{"second"}));
+    CHECK(!keys.Retire("first"));
+    CHECK(keys.Add("first"));
+    CHECK(keys.Contains("first"));
+    CHECK((keys.Keys() == std::vector<std::string>{"first", "second"}));
+}
+
 SPLIT_TEST(key_registry_stops_at_its_limit) {
     KeyRegistry keys("k0");
     for (std::size_t i = 1; i < KeyRegistry::kMaxKeys; ++i) CHECK(keys.Add("k" + std::to_string(i)));
@@ -169,6 +181,14 @@ SPLIT_TEST(runtime_adds_a_key_and_fetches_its_memberships_in_the_background) {
     // Adding again, or adding the first key, changes nothing.
     CHECK(!runtime.AddKey("b"));
     CHECK(!runtime.AddKey("a"));
+
+    CHECK(runtime.RetireKey("a"));
+    CHECK(!flavor->Serves("a"));
+    CHECK(!runtime.snapshot()->MembershipsLoaded("a"));
+    CHECK(!runtime.RetireKey("a"));
+    CHECK(runtime.AddKey("a"));
+    CHECK(WaitFor([&] { return runtime.snapshot()->MembershipsLoaded("a"); }));
+    CHECK(runtime.snapshot()->SegmentContains("in_a", "a"));
 
     CHECK(runtime.RemoveKey("b"));
     CHECK(!flavor->Serves("b"));

@@ -222,6 +222,21 @@ public:
         return true;
     }
 
+    bool RetireKey(const std::string& key) override {
+        std::shared_ptr<KeyMemberships> feed;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!keys_->Retire(key)) return false;
+            const auto it = feeds_.find(key);
+            if (it == feeds_.end()) return false;
+            feed = std::move(it->second);
+            feeds_.erase(it);
+        }
+        feed->Retire();
+        sync_.storage().RemoveMemberships(key);
+        return true;
+    }
+
     void OnMembershipsLoaded(std::function<void(const std::string&)> callback) override {
         std::lock_guard<std::mutex> lock(mutex_);
         on_loaded_ = std::move(callback);

@@ -90,6 +90,7 @@ struct Between {
 struct Set {
     SetOp op;
     StringSet items;
+    AttributeRules rules = AttributeRules::kServer;
 };
 struct String {
     StringOp op;
@@ -101,6 +102,7 @@ struct Dependency {
 };
 struct Boolean {
     Json expected;
+    AttributeRules rules = AttributeRules::kServer;
 };
 struct Regex {
     std::shared_ptr<const CompiledRegex> regex;

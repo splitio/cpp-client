@@ -52,7 +52,7 @@ std::optional<std::string> Client::OptionsProperties(Logs& logs, const Input* pr
     if (properties == nullptr || properties->IsNull()) {
         return std::nullopt;
     }
-    const ValidProperties checked = ValidateProperties(logs, *properties, op);
+    const ValidProperties checked = ValidateProperties(logs, *properties, op, options_.attribute_rules);
     if (!checked.valid || !checked.properties) {
         return std::nullopt;
     }
@@ -125,15 +125,16 @@ Outcome<EvaluationResult> Client::GetTreatmentDetails(Method method, const Input
     const auto invalid = [&](Logs failed) {
         return MakeOutcome(Unevaluated(raw_flag, EvaluationError::kInvalidInput), std::move(failed));
     };
-    const std::optional<ValidKey> parsed = ValidateKey(logs, key, op);
+    const std::optional<ValidKey> parsed = ValidateKey(logs, key, op, options_.attribute_rules);
     if (!parsed) {
         return invalid(std::move(logs));
     }
-    const std::optional<std::string> name = ValidateFeatureFlagName(logs, flag, op);
+    const std::optional<std::string> name = ValidateFeatureFlagName(logs, flag, op, options_.attribute_rules);
     if (!name) {
         return invalid(std::move(logs));
     }
-    if (!ValidateAttributes(logs, attributes, op)) {
+    const auto valid_attributes = ValidateAttributes(logs, attributes, op, options_.attribute_rules);
+    if (!valid_attributes) {
         return invalid(std::move(logs));
     }
     const std::optional<std::string> encoded = OptionsProperties(logs, properties, op);
@@ -143,7 +144,7 @@ Outcome<EvaluationResult> Client::GetTreatmentDetails(Method method, const Input
             WarnFlagNotFound(logs, op, *name);
         }
     }
-    const Json attributes_json = attributes.ToEvaluationJson();
+    const Json attributes_json = valid_attributes->ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
     const EvaluationResult result = Evaluate(parsed->matching, parsed->bucketing, *name, attributes_view);
     Outcome<EvaluationResult> out{result, std::move(logs), {}};
@@ -158,20 +159,22 @@ Outcome<Treatments> Client::GetTreatments(Method method, const Input& key, const
     const std::string op = MethodName(method);
     Logs logs;
     const auto controls = [&](Logs failed) {
-        return MakeOutcome(Fallbacks(ControlTreatmentNames(flags)), std::move(failed));
+        return MakeOutcome(Fallbacks(ControlTreatmentNames(flags, options_.attribute_rules)), std::move(failed));
     };
     if (!CheckUsable(logs)) {
         return controls(std::move(logs));
     }
-    const std::optional<ValidKey> parsed = ValidateKey(logs, key, op);
+    const std::optional<ValidKey> parsed = ValidateKey(logs, key, op, options_.attribute_rules);
     if (!parsed) {
         return controls(std::move(logs));
     }
-    const std::optional<std::vector<std::string>> names = ValidateFeatureFlagsGetTreatments(logs, op, flags);
+    const std::optional<std::vector<std::string>> names =
+        ValidateFeatureFlagsGetTreatments(logs, op, flags, options_.attribute_rules);
     if (!names) {
         return controls(std::move(logs));
     }
-    if (!ValidateAttributes(logs, attributes, op)) {
+    const auto valid_attributes = ValidateAttributes(logs, attributes, op, options_.attribute_rules);
+    if (!valid_attributes) {
         return controls(std::move(logs));
     }
     const std::optional<std::string> encoded = OptionsProperties(logs, properties, op);
@@ -183,7 +186,7 @@ Outcome<Treatments> Client::GetTreatments(Method method, const Input& key, const
             }
         }
     }
-    const Json attributes_json = attributes.ToEvaluationJson();
+    const Json attributes_json = valid_attributes->ToEvaluationJson();
     const Json* attributes_view = attributes_json.is_object() ? &attributes_json : nullptr;
     Outcome<Treatments> out{{}, std::move(logs), {}};
     out.result.reserve(names->size());
@@ -238,10 +241,10 @@ Outcome<std::optional<Event>> Client::Track(const Input& key, const Input& traff
     const bool validate_existence = state_ == SdkState::kReady && !options_.localhost;
     const std::optional<std::string> traffic = ValidateTrafficType(
         logs, traffic_type, validate_existence, [this](std::string_view tt) { return data_.TrafficTypeExists(tt); });
-    const std::optional<std::string> matching = ValidateTrackKey(logs, key);
+    const std::optional<std::string> matching = ValidateTrackKey(logs, key, options_.attribute_rules);
     const std::optional<std::string> event_type_id = ValidateEventType(logs, event_type);
     const ValueResult parsed_value = ValidateValue(logs, value);
-    const ValidProperties checked = ValidateProperties(logs, properties, "track");
+    const ValidProperties checked = ValidateProperties(logs, properties, "track", options_.attribute_rules);
     std::optional<Event> event;
     if (matching && traffic && event_type_id && parsed_value.valid && checked.valid) {
         event =

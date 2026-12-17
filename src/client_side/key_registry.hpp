@@ -26,6 +26,8 @@ public:
     bool Add(const std::string& key);
     // True when `key` was served and no longer is. The bootstrap key cannot be removed.
     bool Remove(const std::string& key);
+    // Retires any served key, including bootstrap when its last client is destroyed. A later Add may re-register it.
+    bool Retire(const std::string& key);
 
     bool Contains(const std::string& key) const;
     // Every served key, the bootstrap key first, the others in the order they were added.
@@ -38,6 +40,7 @@ private:
     const std::string bootstrap_key_;
     mutable std::mutex mutex_;
     std::vector<std::string> others_;
+    bool bootstrap_served_ = true;
     std::uint64_t version_ = 0;
 };
 

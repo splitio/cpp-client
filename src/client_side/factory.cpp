@@ -101,23 +101,16 @@ TreatmentsWithConfig SplitClient::GetTreatmentsWithConfigByFlagSets(const std::v
 
 bool SplitClient::Track(const std::string& traffic_type, const std::string& event_type, std::optional<double> value,
                         const Properties& properties) const {
-    return inner_->Track(key_.matching_key, traffic_type, event_type, value, Optional(properties));
+    return inner_->Track(key_, traffic_type, event_type, value, Optional(properties));
 }
 
 bool SplitClient::Flush(std::chrono::milliseconds timeout) const { return inner_->Flush(timeout); }
 
-void SplitClient::On(SdkEvent event, EventHandler handler) const {
-    inner_->On(key_.matching_key, event, std::move(handler));
-}
+void SplitClient::On(SdkEvent event, EventHandler handler) const { inner_->On(key_, event, std::move(handler)); }
 
-bool SplitClient::IsReady() const { return inner_->KeyReady(key_.matching_key); }
+bool SplitClient::IsReady() const { return inner_->KeyReady(key_); }
 
-void SplitClient::Destroy() const {
-    if (inner_->DestroyKey(key_.matching_key)) return;
-    if (inner_->device_key() && *inner_->device_key() == key_.matching_key) {
-        inner_->logger().Info("client: the first key lives as long as the factory; call Destroy() on the factory");
-    }
-}
+void SplitClient::Destroy() const { inner_->DestroyKey(key_); }
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Key& key, const Config& config)
     : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, detail::ClientProductConfig(config),
@@ -134,13 +127,21 @@ SplitFactory SplitFactory::Create(const std::string& sdk_key, const Key& key, co
     const runtime::Logger logger = detail::MakeLogger(config.logger);
     logger.Error(std::string("factory instantiation failed, the factory does nothing: ") +
                  (created.error ? created.error->what() : "unknown error"));
-    return SplitFactory(detail::Inner::CreateNoOp(config), key);
+    return SplitFactory(detail::Inner::CreateNoOp(config, true), key);
 }
 
-SplitClient SplitFactory::client() const { return SplitClient(inner(), first_key_); }
+SplitClient SplitFactory::client() const {
+    if (inner()->device_key()) {
+        Key first(*inner()->device_key());
+        first.bucketing_key = inner()->bucketing_key();
+        return SplitClient(inner(), std::move(first));
+    }
+    return SplitClient(inner(), first_key_);
+}
 
 SplitClient SplitFactory::client(const Key& key) const {
-    if (inner()->AddKey(key.matching_key, key.bucketing_key)) return SplitClient(inner(), key);
+    Key normalized = key;
+    if (inner()->AddKey(key.matching_key, key.bucketing_key, &normalized)) return SplitClient(inner(), normalized);
     return SplitClient(inner()->SharedNoOp(), key);
 }
 

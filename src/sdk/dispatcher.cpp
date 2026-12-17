@@ -6,6 +6,8 @@
 #include <mutex>
 #include <variant>
 
+#include "runtime/thread_start.hpp"
+
 namespace split::detail {
 
 namespace {
@@ -102,6 +104,7 @@ struct Dispatcher::State {
         // The cache event falls back to the ready one: with no cache it fires together with, and before, kSdkReady.
         std::optional<EventMetadata> ready_metadata;
         std::optional<EventMetadata> cache_metadata;
+        bool timeout_fired = false;
     };
     std::map<std::string, Scope> scopes;
     ImpressionListener listener;
@@ -163,6 +166,10 @@ struct Dispatcher::State {
         for (auto e : scope.manager.NotifyInternalEvent(internal.event)) {
             DeliverEvent(scope, FromCore(e), internal.metadata);
         }
+        if (internal.event == core::SdkInternalEvent::kSdkReadyTimedOut &&
+            scope.manager.ReplaysToLateHandler(core::SdkEvent::kSdkReadyTimedOut)) {
+            scope.timeout_fired = true;
+        }
     }
 
     void Handle(Control& message) {
@@ -182,6 +189,11 @@ struct Dispatcher::State {
             // The handlers may hold SDK handles, so they are released here, on the events thread.
             auto dropped = scopes.find(remove->scope);
             if (dropped == scopes.end()) return;
+            // Client destruction completes Dart's pending timeout future even after READY, but an
+            // already-delivered timeout is not delivered twice.
+            if (!dropped->second.timeout_fired) {
+                DeliverEvent(dropped->second, SdkEvent::kSdkReadyTimedOut, std::nullopt);
+            }
             Scope gone = std::move(dropped->second);
             scopes.erase(dropped);
             gone.manager.Destroy();
@@ -261,7 +273,7 @@ Dispatcher::Dispatcher(ImpressionListener listener, std::string instance_id, std
     state_->sdk_version = std::move(sdk_version);
     state_->logger = std::move(logger);
     auto state = state_;
-    thread_ = std::thread([state] { state->Run(); });
+    thread_ = runtime::StartThread([state] { state->Run(); });
     thread_id_ = thread_.get_id();
 }
 

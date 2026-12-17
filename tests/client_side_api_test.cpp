@@ -344,10 +344,18 @@ SPLIT_TEST(a_key_that_never_loads_times_out_alone) {
     CHECK_EQ(ghost.GetTreatment("vip"), "control");
     CHECK(factory.IsReady());
     CHECK_EQ(alice_timed_out.load(), 0);
+
+    ghost.Destroy();
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(timed_out.load(), 1);
+    std::atomic<int> late_timeout{0};
+    ghost.On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent, const split::EventMetadata*) { ++late_timeout; });
+    CHECK(WaitUntil([&] { return late_timeout == 1; }));
+    CHECK_EQ(timed_out.load(), 1);
     factory.Destroy();
 }
 
-SPLIT_TEST(destroying_a_client_stops_serving_its_key_and_leaves_the_others) {
+SPLIT_TEST(destroying_any_client_is_permanent_and_leaves_the_factory_running) {
     Backend backend;
     backend.MakeVip("alice");
     backend.MakeVip("bob");
@@ -364,15 +372,34 @@ SPLIT_TEST(destroying_a_client_stops_serving_its_key_and_leaves_the_others) {
     CHECK(!split_test::Ready(bob, 10ms));
     CHECK_EQ(factory.client().GetTreatment("vip"), "on");
 
-    // The first key lives as long as the factory.
-    factory.client().Destroy();
-    CHECK_EQ(factory.client().GetTreatment("vip"), "on");
+    // The default client has the same destruction semantics as every other client.
+    auto alice = factory.client();
+    std::atomic<int> alice_timeouts{0};
+    alice.On(split::SdkEvent::kSdkReadyTimedOut,
+             [&](split::SdkEvent, const split::EventMetadata*) { ++alice_timeouts; });
+    alice.Destroy();
+    CHECK_EQ(alice.GetTreatment("vip"), "control");
+    CHECK(!alice.Track("user", "checkout"));
+    CHECK(!alice.IsReady());
     CHECK(!factory.IsDestroyed());
+    CHECK(factory.IsReady());
+    CHECK(WaitUntil([&] { return alice_timeouts == 1; }));
+    std::atomic<int> late_timeouts{0};
+    alice.On(split::SdkEvent::kSdkReadyTimedOut,
+             [&](split::SdkEvent, const split::EventMetadata*) { ++late_timeouts; });
+    CHECK(WaitUntil([&] { return late_timeouts == 1; }));
 
-    // Asking again starts again, from scratch.
+    // Another full identity re-registers the retired bootstrap membership; the old client stays destroyed.
+    auto alice_other = factory.client(split::Key("alice", "other"));
+    CHECK(split_test::Ready(alice_other, 10s));
+    CHECK_EQ(alice_other.GetTreatment("vip"), "on");
+    CHECK_EQ(alice.GetTreatment("vip"), "control");
+
+    // A destroyed full identity stays destroyed when requested again.
     auto again = factory.client("bob");
-    CHECK(split_test::Ready(again, 10s));
-    CHECK_EQ(again.GetTreatment("vip"), "on");
+    CHECK(!split_test::Ready(again, 10ms));
+    CHECK_EQ(again.GetTreatment("vip"), "control");
+    CHECK(!again.IsReady());
     factory.Destroy();
     CHECK_EQ(again.GetTreatment("vip"), "control");
 }
@@ -387,6 +414,57 @@ SPLIT_TEST(a_client_takes_attributes_options_and_properties_by_reference) {
     CHECK_EQ(client.GetTreatments({"f", "g"}, {{"plan", "pro"}}).size(), 2u);
     CHECK_EQ(client.GetTreatmentsByFlagSet("s", {{"plan", "pro"}}).size(), 0u);
     CHECK(!client.Track("user", "checkout", 1.0, split::Properties{{"a", std::string("b")}}));
+}
+
+SPLIT_TEST(client_identity_uses_the_trimmed_key) {
+    Backend backend;
+    backend.MakeVip("alice");
+    backend.MakeVip("bob");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", " alice ", backend.Config(logs));
+    auto alice = factory.client();
+    CHECK(split_test::Ready(alice, 10s));
+    CHECK_EQ(alice.key().matching_key, std::string("alice"));
+    CHECK_EQ(alice.GetTreatment("vip"), "on");
+    CHECK_EQ(alice.GetTreatment("\xEF\xBB\xBFvip\xC2\xA0"), "on");
+
+    auto bob = factory.client(" bob ");
+    CHECK(split_test::Ready(bob, 10s));
+    CHECK_EQ(bob.key().matching_key, std::string("bob"));
+    CHECK_EQ(bob.GetTreatment("vip"), "on");
+    factory.Destroy();
+}
+
+SPLIT_TEST(client_side_track_uses_dart_property_size_accounting) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+    auto client = factory.client();
+
+    const split::Properties at_limit{{"p", std::string(15871, 'x')}};
+    const split::Properties over_limit{{"p", std::string(15872, 'x')}};
+    CHECK(client.Track("user", "checkout", std::nullopt, at_limit));
+    CHECK(!client.Track("user", "checkout", std::nullopt, over_limit));
+    factory.Destroy();
+}
+
+SPLIT_TEST(destroy_is_scoped_to_the_full_matching_and_bucketing_identity) {
+    Backend backend;
+    backend.MakeVip("bob");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
+    auto first = factory.client(split::Key("bob", "first"));
+    auto second = factory.client(split::Key("bob", "second"));
+    CHECK(split_test::Ready(first, 10s));
+    CHECK(split_test::Ready(second, 10s));
+
+    first.Destroy();
+    CHECK_EQ(first.GetTreatment("vip"), "control");
+    CHECK_EQ(second.GetTreatment("vip"), "on");
+    CHECK(second.IsReady());
+    CHECK_EQ(factory.client(split::Key("bob", "first")).GetTreatment("vip"), "control");
+    factory.Destroy();
 }
 
 SPLIT_TEST(an_invalid_key_gets_a_client_that_does_nothing) {

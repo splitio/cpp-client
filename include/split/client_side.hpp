@@ -34,11 +34,9 @@
 // control and records an impression labeled "not ready"; the by-flag-set calls (GetTreatmentsByFlagSet and
 // its variants) instead return an empty map and record nothing.
 //
-// Keys. A key is the matching key and, optionally, a bucketing key. Both are validated, by the factory
-// constructor and by factory.client(key): neither may be empty or longer than 250 characters. Keys are not
-// trimmed ("  a " and "a" are different keys); a key of only whitespace counts as empty and is rejected.
-// (Dart trims; the Harness documentation is silent, so this SDK keeps the key exactly as given, as the Python
-// SDK does, and trimming would silently change which user a key buckets as. Decision: no trim.)
+// Keys. A key is the matching key and, optionally, a bucketing key. Both are trimmed and validated, by the
+// factory constructor and by factory.client(key): neither may be empty or longer than 250 characters after
+// trimming. The trimmed key is used for membership, evaluation, impressions and events, as in Dart.
 // An evaluation with a key over 250 characters returns control, logs an error and records no impression.
 //
 // Limit. Each factory serves at most 100 keys at a time (the first one included), because every key costs a
@@ -48,9 +46,8 @@
 //
 // Readiness timeout. Config::ready_timeout starts when the factory is created and fires kSdkReadyTimedOut
 // for each key that is not ready by then, whether or not anyone waits; see Config::ready_timeout. The client
-// that a factory hands out for an invalid key, or past the key limit, is a NoOp client: it never fires
-// kSdkReadyTimedOut (Dart fires it after the timeout and never fires ready), because there is nothing to wait
-// for; its On() is ignored.
+// that a factory hands out for an invalid key, or past the key limit, is a NoOp client: it never becomes ready
+// and fires kSdkReadyTimedOut after the configured timeout. Factory Destroy() cancels that timer.
 //
 // Differences from the other SDKs, each on purpose:
 //  - HTTP 408 and 429 are retried like a 5xx, as the Dart SDK does (it classes them as transient). The Thin
@@ -137,7 +134,8 @@ public:
     // kSdkReadyFromCache once it has fired (also when it fired together with kSdkReady); kSdkReadyTimedOut
     // only while the key is not ready. (The JavaScript documentation says a listener attached afterwards is
     // never called; the SDK events specification and Dart replay, and this SDK follows them.) Registering
-    // after Destroy() does nothing. A handler that holds a client
+    // after Destroy() does nothing, except that kSdkReadyTimedOut is delivered to a destroyed client. A handler
+    // that holds a client
     // or factory keeps the SDK alive: call Destroy() explicitly.
     void On(SdkEvent event, EventHandler handler) const;
 
@@ -151,15 +149,13 @@ public:
     bool IsReady() const;
 
     // Sends the factory's queued impressions and events (up to Config::flush_timeout; the recorder is
-    // shared, so the data of other keys goes too, as in the Dart client), then stops serving this key: its
-    // memberships and handlers are dropped and later calls return control. The factory's first key lives as
-    // long as the factory, so on that client this does nothing; call SplitFactory::Destroy() to end
-    // everything.
+    // shared, so the data of other keys goes too, as in the Dart client), then destroys only this client:
+    // later calls return control and tracking returns false. This also applies to the default client; the
+    // factory and its other clients remain operational. Membership is released when no live client remains
+    // for its matching key.
     //
-    // Asking factory.client(key) for a destroyed key serves it again, from scratch: a new registration, its
-    // memberships fetched again, a fresh readiness window. (Dart keeps the destroyed client cached and
-    // dead; this SDK deliberately does not.) Handles of the same key share the registration, so a handle
-    // destroyed earlier works again once the key is re-created.
+    // Client identity includes both matching and bucketing keys. Asking factory.client(key) for the same
+    // destroyed identity returns a client that stays destroyed; another bucketing key is independent.
     void Destroy() const;
 
 private:

@@ -35,10 +35,9 @@ struct ProductConfig {
     virtual ~ProductConfig() = default;
 };
 
-// Whether a client-side identity is valid: the matching key and, when there is one, the bucketing key (neither
-// may be empty or longer than 250 characters). Keys are not trimmed. Problems go to `logger`.
-bool ValidIdentity(const std::string& matching, const std::optional<std::string>& bucketing, const char* op,
-                   const runtime::Logger& logger);
+// Validates and trims a client-side identity. The returned key is the one used for membership, evaluation and events.
+std::optional<Key> NormalizedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
+                                      const char* op, const runtime::Logger& logger);
 
 // What differs between the server-side and the client-side SDK, supplied by the library that is linked.
 // The SDK core (`Inner`, `Sanitize`) takes an Edition and never names a product, so a program that links

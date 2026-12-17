@@ -29,7 +29,8 @@ using split::core::Json;
 
 namespace {
 
-Json MakeFlag(const std::string& name, const std::string& treatment, const std::vector<std::string>& sets) {
+Json MakeFlag(const std::string& name, const std::string& treatment, const std::vector<std::string>& sets,
+              const std::string& default_treatment = "off") {
     return Json{
         {"trafficTypeName", "user"},
         {"name", name},
@@ -38,7 +39,7 @@ Json MakeFlag(const std::string& name, const std::string& treatment, const std::
         {"seed", 1},
         {"status", "ACTIVE"},
         {"killed", false},
-        {"defaultTreatment", "off"},
+        {"defaultTreatment", default_treatment},
         {"changeNumber", 10},
         {"algo", 2},
         {"configurations", {{"on", "{\"color\":\"blue\"}"}}},
@@ -81,10 +82,11 @@ struct Logs {
 // Localhost over a JSON file with f1 (on, set s1) and f2 (off, set s2).
 split::server_side::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_shared<Logs>()) {
     const auto dir = MakeTempDir();
-    const Json flags{
-        {"ff",
-         {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"})})}, {"s", -1}, {"t", 10}}},
-        {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
+    const Json flags{{"ff",
+                      {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"}, "fallback")})},
+                       {"s", -1},
+                       {"t", 10}}},
+                     {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
     split::server_side::Config config;
     config.split_file = (dir / "flags.json").string();
@@ -679,6 +681,11 @@ SPLIT_TEST(sdk_manager_exposes_split_views) {
     CHECK((view->sets == std::vector<std::string>{"s1"}));
     CHECK(view->default_treatment == "off" && view->change_number == 10);
     CHECK(!view->killed && !view->impressions_disabled && view->prerequisites.empty());
+    const auto with_default_outside_conditions = manager.Split("f2");
+    CHECK(with_default_outside_conditions.has_value());
+    if (with_default_outside_conditions) {
+        CHECK((with_default_outside_conditions->treatments == std::vector<std::string>{"fallback", "off"}));
+    }
     CHECK(!manager.Split("nope"));
     factory.Destroy();
 }

@@ -2,10 +2,12 @@
 
 #include <utility>
 
+#include "runtime/thread_start.hpp"
+
 namespace split::detail {
 
 ReadyTimer::ReadyTimer(Expired on_expired) : on_expired_(std::move(on_expired)) {
-    thread_ = std::thread([this] { Run(); });
+    thread_ = runtime::StartThread([this] { Run(); });
 }
 
 ReadyTimer::~ReadyTimer() { Stop(); }

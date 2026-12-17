@@ -95,6 +95,7 @@ struct ClientOptions {
     bool labels_enabled = true;
     // Localhost mode skips the traffic type existence check in `track`.
     bool localhost = false;
+    AttributeRules attribute_rules = AttributeRules::kServer;
 };
 
 using Treatments = std::vector<std::pair<std::string, TreatmentWithConfig>>;

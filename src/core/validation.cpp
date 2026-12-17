@@ -14,7 +14,10 @@ namespace {
 
 constexpr std::size_t kMaxLength = 250;
 constexpr std::size_t kMaxPropertiesLengthBytes = 32768;
-constexpr std::size_t kEventSizeWithoutProperties = 1024;
+constexpr std::size_t kBaseEventSize = 1024;
+constexpr std::size_t kStringByteSize = 2;
+constexpr std::size_t kBooleanSize = 4;
+constexpr std::size_t kNumberSize = 8;
 constexpr std::size_t kMaxPropertiesCount = 300;
 constexpr std::size_t kMaxEventTypeLength = 80;
 constexpr std::size_t kMaxFlagSetLength = 50;
@@ -31,10 +34,30 @@ namespace {
 
 std::size_t CodePointCount(std::string_view text) {
     std::size_t count = 0;
-    for (std::size_t i = 0; i < text.size(); ++count) {
-        NextCodePoint(text, i);
+    for (std::size_t i = 0; i < text.size(); ++count) NextCodePoint(text, i);
+    return count;
+}
+
+std::size_t Utf16Length(std::string_view text) {
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char32_t cp = NextCodePoint(text, i);
+        count += cp > 0xFFFF ? 2 : 1;
     }
     return count;
+}
+
+bool DartTrimCharacter(char32_t cp) { return IsWhitespace(cp) || cp == 0xFEFF; }
+
+std::string DartTrim(std::string_view text) {
+    const auto code_points = DecodeUtf8(text);
+    std::size_t first = 0;
+    std::size_t last = code_points.size();
+    while (first < last && DartTrimCharacter(code_points[first])) ++first;
+    while (last > first && DartTrimCharacter(code_points[last - 1])) --last;
+    std::string out;
+    for (std::size_t i = first; i < last; ++i) AppendUtf8(out, code_points[i]);
+    return out;
 }
 
 // ASCII letters only. Rust's to_lowercase and Python's str.lower also change non-ASCII letters,
@@ -142,8 +165,18 @@ std::optional<std::string> CheckCanConvert(Logs& logs, const Input& value, const
     return std::nullopt;
 }
 
-bool CheckValidLength(Logs& logs, std::string_view value, const std::string& name, const std::string& op) {
-    if (CodePointCount(value) > kMaxLength) {
+bool CheckKeyNotEmpty(Logs& logs, std::string_view value, const std::string& name, const std::string& op) {
+    if (DartTrim(value).empty()) {
+        AddError(logs, op + ": you passed an empty " + name + ", " + name + " must be a non-empty string.");
+        return false;
+    }
+    return true;
+}
+
+bool CheckValidLength(Logs& logs, std::string_view value, const std::string& name, const std::string& op,
+                      AttributeRules rules) {
+    const std::size_t length = rules == AttributeRules::kBrowser ? Utf16Length(value) : CodePointCount(value);
+    if (length > kMaxLength) {
         AddError(logs, op + ": " + name + " too long - must be " + std::to_string(kMaxLength) + " characters or less.");
         return false;
     }
@@ -151,29 +184,32 @@ bool CheckValidLength(Logs& logs, std::string_view value, const std::string& nam
 }
 
 std::optional<std::string> CheckValidObjectKey(Logs& logs, const Input& key, const std::string& name,
-                                               const std::string& op) {
+                                               const std::string& op, AttributeRules rules) {
     if (!CheckNotNull(logs, key, name, op)) {
         return std::nullopt;
     }
-    if (const auto text = key.AsStr()) {
-        if (!CheckStringNotEmpty(logs, *text, name, op)) {
+    if (rules == AttributeRules::kServer) {
+        if (const auto text = key.AsStr(); text && !CheckStringNotEmpty(logs, *text, name, op)) {
             return std::nullopt;
         }
     }
     auto converted = CheckCanConvert(logs, key, name, op);
-    if (!converted || !CheckValidLength(logs, *converted, name, op)) {
-        return std::nullopt;
+    if (!converted) return std::nullopt;
+    if (rules == AttributeRules::kBrowser) {
+        *converted = DartTrim(*converted);
+        if (!CheckKeyNotEmpty(logs, *converted, name, op)) return std::nullopt;
     }
+    if (!CheckValidLength(logs, *converted, name, op, rules)) return std::nullopt;
     return converted;
 }
 
-// Trimming reports the original text, quotes included, as Python does.
-std::string RemoveEmptySpaces(Logs& logs, std::string_view value, const std::string& name, const std::string& op) {
-    const std::string_view stripped = PyStrip(value);
+std::string RemoveEmptySpaces(Logs& logs, std::string_view value, const std::string& name, const std::string& op,
+                              AttributeRules rules = AttributeRules::kServer) {
+    std::string stripped = rules == AttributeRules::kBrowser ? DartTrim(value) : std::string(PyStrip(value));
     if (stripped != value) {
         AddWarning(logs, op + ": " + name + " '" + std::string(value) + "' has extra whitespace, trimming.");
     }
-    return std::string(stripped);
+    return stripped;
 }
 
 std::string ConvertStrToLower(Logs& logs, std::string_view value, const std::string& name, const std::string& op) {
@@ -185,37 +221,61 @@ std::string ConvertStrToLower(Logs& logs, std::string_view value, const std::str
     return lower;
 }
 
+Input CleanPropertyValue(Logs& logs, const Input& element, const std::string& source) {
+    if (element.IsPyNumber() || element.AsStr()) return element;
+    AddWarning(logs, source + ": Property " + element.PyStr() + " is of invalid type. Setting value to None");
+    return Input::Null();
+}
+
+std::size_t PropertyValueSize(const Input& value, AttributeRules rules) {
+    if (const auto text = value.AsStr()) {
+        return rules == AttributeRules::kBrowser ? Utf16Length(*text) * kStringByteSize : CodePointCount(*text);
+    }
+    if (rules == AttributeRules::kServer) return 0;
+    if (value.kind() == InputKind::kBool) return kBooleanSize;
+    return value.IsPyNumber() ? kNumberSize : 0;
+}
+
 }  // namespace
 
-std::optional<ValidKey> ValidateKey(Logs& logs, const Input& key, const std::string& op) {
+std::optional<ValidKey> ValidateKey(Logs& logs, const Input& key, const std::string& op, AttributeRules rules) {
     if (!CheckNotNull(logs, key, "key", op)) {
         return std::nullopt;
     }
     if (key.kind() == InputKind::kKey) {
-        auto matching = CheckValidObjectKey(logs, key.KeyMatching(), "matching_key", op);
+        auto matching = CheckValidObjectKey(logs, key.KeyMatching(), "matching_key", op, rules);
         if (!matching) {
             return std::nullopt;
         }
-        auto bucketing = CheckValidObjectKey(logs, key.KeyBucketing(), "bucketing_key", op);
+        auto bucketing = CheckValidObjectKey(logs, key.KeyBucketing(), "bucketing_key", op, rules);
         if (!bucketing) {
             return std::nullopt;
         }
         return ValidKey{std::move(*matching), std::move(*bucketing)};
     }
     auto converted = CheckCanConvert(logs, key, "key", op);
-    if (!converted || !CheckStringNotEmpty(logs, *converted, "key", op) ||
-        !CheckValidLength(logs, *converted, "key", op)) {
+    if (!converted) return std::nullopt;
+    if (rules == AttributeRules::kBrowser) {
+        *converted = DartTrim(*converted);
+        if (!CheckKeyNotEmpty(logs, *converted, "key", op)) return std::nullopt;
+    } else if (!CheckStringNotEmpty(logs, *converted, "key", op)) {
         return std::nullopt;
     }
+    if (!CheckValidLength(logs, *converted, "key", op, rules)) return std::nullopt;
     return ValidKey{std::move(*converted), std::nullopt};
 }
 
-std::optional<std::string> ValidateFeatureFlagName(Logs& logs, const Input& flag, const std::string& op) {
+std::optional<std::string> ValidateFeatureFlagName(Logs& logs, const Input& flag, const std::string& op,
+                                                   AttributeRules rules) {
     const auto name = CheckNonEmptyString(logs, flag, "feature_flag_name", op);
     if (!name) {
         return std::nullopt;
     }
-    return RemoveEmptySpaces(logs, *name, "feature flag name", op);
+    if (rules == AttributeRules::kBrowser && DartTrim(*name).empty()) {
+        AddError(logs, op + ": you passed an empty feature_flag_name, feature_flag_name must be a non-empty string.");
+        return std::nullopt;
+    }
+    return RemoveEmptySpaces(logs, *name, "feature flag name", op, rules);
 }
 
 std::optional<std::string> ValidateManagerFeatureFlagName(Logs& logs, const Input& flag) {
@@ -233,7 +293,7 @@ void WarnFlagNotFound(Logs& logs, const std::string& op, std::string_view flag) 
 }
 
 std::optional<std::vector<std::string>> ValidateFeatureFlagsGetTreatments(Logs& logs, const std::string& op,
-                                                                          const Input& flags) {
+                                                                          const Input& flags, AttributeRules rules) {
     const std::string empty_message = op + ": feature flag names must be a non-empty array.";
     if (flags.kind() != InputKind::kList || flags.items().empty()) {
         AddError(logs, empty_message);
@@ -248,7 +308,21 @@ std::optional<std::vector<std::string>> ValidateFeatureFlagsGetTreatments(Logs& 
         if (!CheckStringNotEmpty(logs, text, "feature flag name", op)) {
             continue;
         }
-        std::string name = RemoveEmptySpaces(logs, text, "feature flag name", op);
+        std::string name;
+        if (rules == AttributeRules::kBrowser) {
+            name = DartTrim(text);
+            if (name.empty()) {
+                AddError(logs,
+                         op + ": you passed an empty feature flag name, feature flag name must be a non-empty string.");
+                continue;
+            }
+            if (name != text) {
+                AddWarning(logs,
+                           op + ": feature flag name '" + std::string(text) + "' has extra whitespace, trimming.");
+            }
+        } else {
+            name = RemoveEmptySpaces(logs, text, "feature flag name", op);
+        }
         if (std::find(names.begin(), names.end(), name) == names.end()) {
             names.push_back(std::move(name));
         }
@@ -260,16 +334,16 @@ std::optional<std::vector<std::string>> ValidateFeatureFlagsGetTreatments(Logs& 
     return names;
 }
 
-std::vector<std::string> ControlTreatmentNames(const Input& flags) {
+std::vector<std::string> ControlTreatmentNames(const Input& flags, AttributeRules rules) {
     std::vector<std::string> names;
     if (flags.kind() != InputKind::kList) {
         return names;
     }
     for (const Input& item : flags.items()) {
         const auto text = item.AsStr();
-        if (!text || PyStrip(*text).empty()) {
-            continue;
-        }
+        if (!text) continue;
+        const bool empty = rules == AttributeRules::kBrowser ? DartTrim(*text).empty() : PyStrip(*text).empty();
+        if (empty) continue;
         if (std::find(names.begin(), names.end(), std::string(*text)) == names.end()) {
             names.emplace_back(*text);
         }
@@ -277,23 +351,39 @@ std::vector<std::string> ControlTreatmentNames(const Input& flags) {
     return names;
 }
 
-bool ValidateAttributes(Logs& logs, const Input& attributes, const std::string& op) {
-    if (attributes.IsNull() || attributes.kind() == InputKind::kMap) {
-        return true;
+std::optional<Input> ValidateAttributes(Logs& logs, const Input& attributes, const std::string& op,
+                                        AttributeRules rules) {
+    if (attributes.IsNull()) return Input::Null();
+    if (attributes.kind() != InputKind::kMap) {
+        AddError(logs, op + ": attributes must be of type dictionary.");
+        return std::nullopt;
     }
-    AddError(logs, op + ": attributes must be of type dictionary.");
-    return false;
+    if (rules == AttributeRules::kServer) return attributes;
+    Json valid = Json::object();
+    for (std::size_t i = 0; i < attributes.keys().size(); ++i) {
+        const std::string& name = attributes.keys()[i];
+        if (name.empty()) {
+            AddWarning(logs, op + ": attribute name must be a non-empty string. Ignored entry with empty key.");
+            continue;
+        }
+        valid[name] = attributes.items()[i].ToJson();
+    }
+    return Input::FromJson(std::move(valid));
 }
 
-std::optional<std::string> ValidateTrackKey(Logs& logs, const Input& key) {
+std::optional<std::string> ValidateTrackKey(Logs& logs, const Input& key, AttributeRules rules) {
     if (!CheckNotNull(logs, key, "key", "track")) {
         return std::nullopt;
     }
     auto converted = CheckCanConvert(logs, key, "key", "track");
-    if (!converted || !CheckStringNotEmpty(logs, *converted, "key", "track") ||
-        !CheckValidLength(logs, *converted, "key", "track")) {
+    if (!converted) return std::nullopt;
+    if (rules == AttributeRules::kBrowser) {
+        *converted = DartTrim(*converted);
+        if (!CheckKeyNotEmpty(logs, *converted, "key", "track")) return std::nullopt;
+    } else if (!CheckStringNotEmpty(logs, *converted, "key", "track")) {
         return std::nullopt;
     }
+    if (!CheckValidLength(logs, *converted, "key", "track", rules)) return std::nullopt;
     return converted;
 }
 
@@ -335,8 +425,9 @@ ValueResult ValidateValue(Logs& logs, const Input& value) {
     return {false, std::nullopt};
 }
 
-ValidProperties ValidateProperties(Logs& logs, const Input& properties, const std::string& source) {
-    std::size_t size = kEventSizeWithoutProperties;
+ValidProperties ValidateProperties(Logs& logs, const Input& properties, const std::string& source,
+                                   AttributeRules rules) {
+    std::size_t size = kBaseEventSize;
     if (properties.IsNull()) {
         return {true, std::nullopt, size};
     }
@@ -351,18 +442,10 @@ ValidProperties ValidateProperties(Logs& logs, const Input& properties, const st
         const std::string& name = keys[i];
         const Input& element = values[i];
         valid[name] = nullptr;
-        size += CodePointCount(name);
-        if (element.IsNull()) {
-            continue;
-        }
-        Input chosen = element;
-        if (!element.IsPyNumber() && !element.AsStr()) {
-            AddWarning(logs, source + ": Property " + element.PyStr() + " is of invalid type. Setting value to None");
-            chosen = Input::Null();
-        }
-        if (const auto text = chosen.AsStr()) {
-            size += CodePointCount(*text);
-        }
+        size += rules == AttributeRules::kBrowser ? Utf16Length(name) * kStringByteSize : CodePointCount(name);
+        if (element.IsNull()) continue;
+        const Input chosen = CleanPropertyValue(logs, element, source);
+        size += PropertyValueSize(chosen, rules);
         valid[name] = chosen.ToJson();
         if (size > kMaxPropertiesLengthBytes) {
             AddError(logs, source + ": The maximum size allowed for the properties is 32768 bytes. Current one is " +

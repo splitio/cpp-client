@@ -764,7 +764,16 @@ SPLIT_TEST(delivery_destroy_does_not_retry_when_the_key_is_refused) {
     Harness h;
     h.Fail("/api/testImpressions/bulk", 401, 100);
     h.Fail("/api/events/bulk", 403, 100);
-    auto rt = Start(h.config());
+    std::mutex mutex;
+    std::vector<std::string> warnings;
+    RuntimeConfig c = h.config();
+    c.logger = Logger([&](LogLevel level, const std::string& m) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (level == LogLevel::kWarning && m.find("Flushing queued data on destroy") != std::string::npos) {
+            warnings.push_back(m);
+        }
+    });
+    auto rt = Start(c);
     rt->recorder()->RecordTreatment(kTreatment, 1, {MakeImpression("k1"), MakeImpression("k2")});
     CHECK(rt->recorder()->RecordEvent(MakeEvent("e1"), 1));
     const auto recorder = rt->recorder();
@@ -777,6 +786,14 @@ SPLIT_TEST(delivery_destroy_does_not_retry_when_the_key_is_refused) {
     // The data is kept, not dropped.
     CHECK(recorder->Pending() == std::make_pair(std::size_t{2}, std::size_t{1}));
     CHECK_EQ(recorder->telemetry().counter(Counter::kImpressionsDropped), static_cast<std::int64_t>(0));
+    // One warning, naming the refused key as the cause rather than a timeout.
+    std::lock_guard<std::mutex> lock(mutex);
+    CHECK_EQ(warnings.size(), static_cast<std::size_t>(1));
+    if (!warnings.empty()) {
+        CHECK(warnings[0].find("timed out") == std::string::npos);
+        CHECK(warnings[0].find("impressions: the SDK key was refused") != std::string::npos);
+        CHECK(warnings[0].find("events: the SDK key was refused") != std::string::npos);
+    }
 }
 
 SPLIT_TEST(delivery_destroy_during_streaming_authentication_logs_no_error) {

@@ -24,10 +24,14 @@ constexpr Millis kFlushRetryMin{100};
 constexpr Millis kFlushRetryMax{1000};
 
 // Runs one kind of the final flush. An exception fails that kind only and is kept in `error`, labelled with the kind:
-// escaping a worker thread would end the process during Destroy.
-bool SendCatching(const char* label, const std::function<bool()>& send, std::string& error) {
+// escaping a worker thread would end the process during Destroy. A kind that stopped because the SDK key was
+// refused is labelled too, so the caller does not report it as a timeout.
+bool SendCatching(const char* label, const std::function<bool()>& send, const std::atomic<bool>& key_refused,
+                  std::string& error) {
     try {
-        return send();
+        if (send()) return true;
+        if (key_refused.load()) error = std::string(label) + ": the SDK key was refused (HTTP 401 or 403)";
+        return false;
     } catch (const std::exception& e) {
         error = std::string(label) + ": " + e.what();
     } catch (...) {
@@ -496,7 +500,8 @@ bool DataSync::FlushAll(Clock::time_point deadline, std::string* failures) {
     std::array<std::string, 5> errors;
     std::vector<std::function<void()>> jobs;
     auto guarded = [&](std::size_t i, std::function<bool()> send) {
-        jobs.push_back([&, i, send = std::move(send)] { results[i] = SendCatching(kLabels[i], send, errors[i]); });
+        jobs.push_back(
+            [&, i, send = std::move(send)] { results[i] = SendCatching(kLabels[i], send, key_refused_, errors[i]); });
     };
     guarded(0, [&] { return retry([&] { return Drain([&] { return SyncImpressions(); }); }); });
     guarded(1, [&] { return retry([&] { return Drain([&] { return SyncEvents(); }); }); });

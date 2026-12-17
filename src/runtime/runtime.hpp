@@ -85,6 +85,8 @@ public:
     // Stops serving a key added with AddKey and forgets its memberships. False for the first key
     // and for a key not served.
     bool RemoveKey(const std::string& key);
+    // Retires any client-side membership, including bootstrap after its last full client is destroyed.
+    bool RetireKey(const std::string& key);
 
     // Sends the queued impressions, events, counts and unique keys now, for at most `timeout`.
     // Returns true when everything queued was delivered. Does nothing before start or after

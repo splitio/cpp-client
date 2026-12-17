@@ -80,14 +80,14 @@ public:
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
     // returns the configured fallback treatment (control when none is configured, or when the configuration
     // itself is what failed), false or nothing, and nothing is recorded or sent. Reports itself destroyed.
-    static std::shared_ptr<Inner> CreateNoOp(const CommonConfig& config);
+    static std::shared_ptr<Inner> CreateNoOp(const CommonConfig& config, bool client_side);
     static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
-                                             std::chrono::milliseconds ready_timeout);
+                                             std::chrono::milliseconds ready_timeout, bool client_side);
     ~Inner();
     Inner(const Inner&) = delete;
     Inner& operator=(const Inner&) = delete;
 
-    bool IsDestroyed() const { return destroyed_.load(); }
+    bool IsDestroyed() const { return noop_ || destroyed_.load(); }
     // Client-side mode's matching key; nullopt otherwise.
     const std::optional<std::string>& device_key() const noexcept { return device_key_; }
     const std::optional<std::string>& bucketing_key() const noexcept { return bucketing_key_; }
@@ -235,6 +235,7 @@ private:
     std::chrono::milliseconds ready_timeout_{0};
     std::chrono::steady_clock::time_point ready_deadline_;
     bool noop_ = false;
+    bool noop_client_side_ = false;
     std::atomic<bool> registered_{false};
     // Client-side mode: which keys are served, from the flavor the runtime uses.
     std::shared_ptr<const runtime::Flavor> flavor_;

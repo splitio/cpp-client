@@ -443,6 +443,22 @@ SPLIT_TEST(sdk_layer_noop_clients_fire_the_configured_ready_timeout) {
     auto late_events = std::make_shared<Events>();
     Watch(another, late_events);
     CHECK(WaitUntil([&] { return late_events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1; }, 1s));
+    CHECK(!logs->Contains("keeps trying in the background"));
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_server_side_noop_factory_does_not_emit_a_timeout) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto config = backend.Config<split::server_side::Config>(logs);
+    config.ready_timeout = 50ms;
+    auto factory = split::server_side::SplitFactory::Create("", config);
+    auto client = factory.client();
+    auto events = std::make_shared<Events>();
+    Watch(client, events);
+    std::this_thread::sleep_for(150ms);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReady), 0);
     factory.Destroy();
 }
 
@@ -667,10 +683,67 @@ SPLIT_TEST(sdk_layer_a_second_concurrent_destroy_waits_for_the_first_flush) {
 namespace {
 // Makes the next N thread starts of the runtime fail, and restores the normal behaviour on exit.
 struct FailThreadStarts {
-    explicit FailThreadStarts(int count) { split::runtime::ThreadStartFailures() = count; }
-    ~FailThreadStarts() { split::runtime::ThreadStartFailures() = 0; }
+    explicit FailThreadStarts(int count, int skips = 0) {
+        split::runtime::ThreadStartSkips() = skips;
+        split::runtime::ThreadStartFailures() = count;
+    }
+    ~FailThreadStarts() {
+        split::runtime::ThreadStartFailures() = 0;
+        split::runtime::ThreadStartSkips() = 0;
+    }
 };
 }  // namespace
+
+SPLIT_TEST(sdk_layer_noop_creation_never_throws_when_a_thread_cannot_start) {
+    split::client_side::Config config;
+    config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    {
+        FailThreadStarts fail(1);
+        auto factory = split::client_side::SplitFactory::Create("", "alice", config);
+        auto client = factory.client();
+        CHECK_EQ(client.GetTreatment("vip"), "fb");
+        client.On(split::SdkEvent::kSdkReadyTimedOut, [](split::SdkEvent, const split::EventMetadata*) {});
+        factory.Destroy();
+    }
+
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto live_config = backend.Config(logs);
+    live_config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", live_config);
+    CHECK(split_test::Ready(factory, 10s));
+    {
+        FailThreadStarts fail(1);
+        auto invalid = factory.client("");
+        CHECK_EQ(invalid.GetTreatment("vip"), "fb");
+        invalid.On(split::SdkEvent::kSdkReadyTimedOut, [](split::SdkEvent, const split::EventMetadata*) {});
+    }
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_noop_factory_destroy_is_safe_from_many_threads) {
+    split::client_side::Config config;
+    config.ready_timeout = 50ms;
+    auto factory = split::client_side::SplitFactory::Create("", "alice", config);
+    auto client = factory.client();
+    std::atomic<int> timed_out{0};
+    client.On(split::SdkEvent::kSdkReadyTimedOut, [&](split::SdkEvent, const split::EventMetadata*) { ++timed_out; });
+    std::atomic<int> errors{0};
+    std::vector<std::thread> workers;
+    for (int i = 0; i < 8; ++i) {
+        workers.emplace_back([&] {
+            try {
+                factory.Destroy();
+            } catch (...) {
+                ++errors;
+            }
+        });
+    }
+    for (auto& worker : workers) worker.join();
+    CHECK_EQ(errors.load(), 0);
+    std::this_thread::sleep_for(100ms);
+    CHECK_EQ(timed_out.load(), 0);
+}
 
 SPLIT_TEST(sdk_layer_flush_on_destroy_works_when_no_thread_can_be_started) {
     Backend backend;
@@ -691,7 +764,7 @@ SPLIT_TEST(sdk_layer_polling_continues_on_one_thread_when_the_segments_thread_ca
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    FailThreadStarts fail(1);
+    FailThreadStarts fail(1, 2);  // The dispatcher and ready timer start before segment polling.
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     CHECK(WaitUntil([&] { return backend.server().Requests("/api/memberships/alice").size() >= 3u; }));

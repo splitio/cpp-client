@@ -159,7 +159,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) {
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config, bool client_side) {
     core::FallbackTreatmentsConfig fallback;
     try {
         // Warnings are dropped: the failed Create already reported what it could.
@@ -168,19 +168,39 @@ std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) {
     } catch (...) {
         fallback = {};  // the configuration is what failed: answer control
     }
-    return CreateNoOp(MakeLogger(config.logger), std::move(fallback), config.ready_timeout);
+    return CreateNoOp(MakeLogger(config.logger), std::move(fallback), config.ready_timeout, client_side);
 }
 
 std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
-                                         std::chrono::milliseconds ready_timeout) {
+                                         std::chrono::milliseconds ready_timeout, bool client_side) {
     std::shared_ptr<Inner> inner(new Inner());
     inner->logger_ = std::move(logger);
     inner->fallback_config_ = fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(fallback));
-    inner->dispatcher_ = std::make_unique<Dispatcher>(nullptr, "", "", 1, inner->logger_);
     inner->noop_ = true;
-    inner->destroyed_ = true;
-    inner->StartReadyTimer(ready_timeout, std::chrono::steady_clock::now());
+    inner->noop_client_side_ = client_side;
+    try {
+        if (client_side) {
+            inner->dispatcher_ = std::make_unique<Dispatcher>(nullptr, "", "", 1, inner->logger_);
+            inner->StartReadyTimer(ready_timeout, std::chrono::steady_clock::now());
+        }
+    } catch (...) {
+        inner->logger_.Error("Could not start the NoOp readiness timeout; the client remains inert");
+        if (inner->ready_timer_) {
+            try {
+                inner->ready_timer_->Stop();
+            } catch (...) {
+            }
+        }
+        if (inner->dispatcher_) {
+            try {
+                inner->dispatcher_->Stop(std::chrono::steady_clock::now());
+            } catch (...) {
+            }
+        }
+        inner->ready_timer_.reset();
+        inner->dispatcher_.reset();
+    }
     return inner;
 }
 
@@ -311,7 +331,8 @@ void Inner::BlockUntilReady(const Key& key, std::chrono::milliseconds timeout) {
 bool Inner::WaitReady(const Key& key, std::chrono::milliseconds timeout) {
     timeout = runtime::ClampDuration(timeout);
     if (noop_ || IsDestroyed() || ClientDestroyed(key) || Forked()) return false;
-    const bool another_key = runtime_ && device_key_ && key.matching_key != *device_key_;
+    const bool another_key =
+        runtime_ && device_key_ && ClientId(key) != ClientId(MakeKey(*device_key_, bucketing_key_));
     if (another_key && !ServesKey(key.matching_key)) return false;
     const bool ready = another_key ? WaitForKey(key.matching_key, timeout) : WaitForBackend(timeout);
     if (ready) return true;
@@ -411,7 +432,7 @@ std::shared_ptr<Inner> Inner::SharedNoOp() {
     std::lock_guard<std::mutex> lock(noop_mutex_);
     if (!shared_noop_) {
         shared_noop_ =
-            CreateNoOp(logger_, fallback_config_, IsDestroyed() ? std::chrono::milliseconds{0} : ready_timeout_);
+            CreateNoOp(logger_, fallback_config_, IsDestroyed() ? std::chrono::milliseconds{0} : ready_timeout_, true);
     }
     return shared_noop_;
 }
@@ -496,7 +517,7 @@ bool Inner::DestroyKey(const Key& key) {
                 break;
             }
         }
-        if (last_client_for_matching_key && runtime_ && runtime_->RemoveKey(key.matching_key)) {
+        if (last_client_for_matching_key && runtime_ && runtime_->RetireKey(key.matching_key)) {
             std::lock_guard<std::mutex> lock(ready_mutex_);
             loaded_keys_.erase(key.matching_key);
         }
@@ -530,8 +551,10 @@ bool Inner::ScopeReady(const std::string& scope) const {
 
 void Inner::OnReadyTimeout(const std::string& scope) {
     if ((IsDestroyed() && !noop_) || Forked() || ScopeReady(scope)) return;
-    logger_.Warning("Ready timeout reached (" + SecondsText(ready_timeout_) +
-                    " s): the SDK is not ready yet; it keeps trying in the background");
+    if (!noop_) {
+        logger_.Warning("Ready timeout reached (" + SecondsText(ready_timeout_) +
+                        " s): the SDK is not ready yet; it keeps trying in the background");
+    }
     dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, scope);
 }
 
@@ -551,8 +574,8 @@ bool Inner::KeyReady(const Key& key) const {
     if (IsDestroyed() || ClientDestroyed(key) || Forked()) return false;
     // SDK_READY semantics: the flags are synchronized and the key's memberships are loaded. Definitions served
     // from the cache do not count, so this agrees with BlockUntilReady and the factory-wide IsReady.
-    return runtime_->IsReady() &&
-           (key.matching_key == *device_key_ || runtime_->snapshot()->MembershipsLoaded(key.matching_key));
+    const bool another_key = ClientId(key) != ClientId(MakeKey(*device_key_, bucketing_key_));
+    return runtime_->IsReady() && (!another_key || runtime_->snapshot()->MembershipsLoaded(key.matching_key));
 }
 
 core::SdkState Inner::StateFor(const Key& key) const {
@@ -561,9 +584,9 @@ core::SdkState Inner::StateFor(const Key& key) const {
     if (Forked()) return core::SdkState::kNotReady;
     if (KeyReady(key)) return core::SdkState::kReady;
     // The cache holds the first key's definitions and memberships; they are good enough to evaluate with.
-    return key.matching_key == *device_key_ && !runtime_->IsReady() && runtime_->ReadyFromCache()
-               ? core::SdkState::kReady
-               : core::SdkState::kNotReady;
+    const bool default_identity = ClientId(key) == ClientId(MakeKey(*device_key_, bucketing_key_));
+    return default_identity && !runtime_->IsReady() && runtime_->ReadyFromCache() ? core::SdkState::kReady
+                                                                                  : core::SdkState::kNotReady;
 }
 
 void Inner::WaitDestroyed() {
@@ -574,11 +597,6 @@ void Inner::WaitDestroyed() {
 }
 
 void Inner::Destroy() {
-    if (noop_) {
-        if (ready_timer_) ready_timer_->Stop();
-        if (dispatcher_) dispatcher_->Stop(std::chrono::steady_clock::now());
-        return;
-    }
     if (destroyed_.exchange(true)) {
         logger_.Info("Factory already destroyed.");
         WaitDestroyed();
@@ -606,7 +624,12 @@ void Inner::Destroy() {
     }
     const auto deadline = std::chrono::steady_clock::now() + flush_timeout_;
     logger_.Info("Factory destroy called, stopping tasks.");
-    if (shared_noop_) shared_noop_->Destroy();
+    std::shared_ptr<Inner> shared_noop;
+    {
+        std::lock_guard<std::mutex> lock(noop_mutex_);
+        shared_noop = shared_noop_;
+    }
+    if (shared_noop) shared_noop->Destroy();
     {
         // Wakes the callers waiting for a key to become ready.
         std::lock_guard<std::mutex> lock(ready_mutex_);
@@ -666,7 +689,9 @@ void Inner::On(SdkEvent event, EventHandler handler) {
 void Inner::On(const Key& key, SdkEvent event, EventHandler handler) {
     if (ForkedCall("on")) return;
     if (noop_) {
-        if (event == SdkEvent::kSdkReadyTimedOut) dispatcher_->RegisterHandler(event, std::move(handler));
+        if (noop_client_side_ && dispatcher_ && event == SdkEvent::kSdkReadyTimedOut) {
+            dispatcher_->RegisterHandler(event, std::move(handler));
+        }
         return;
     }
     if (ClientDestroyed(key)) {

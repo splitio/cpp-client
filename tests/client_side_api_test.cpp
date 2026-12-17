@@ -389,6 +389,12 @@ SPLIT_TEST(destroying_any_client_is_permanent_and_leaves_the_factory_running) {
              [&](split::SdkEvent, const split::EventMetadata*) { ++late_timeouts; });
     CHECK(WaitUntil([&] { return late_timeouts == 1; }));
 
+    // Another full identity re-registers the retired bootstrap membership; the old client stays destroyed.
+    auto alice_other = factory.client(split::Key("alice", "other"));
+    CHECK(split_test::Ready(alice_other, 10s));
+    CHECK_EQ(alice_other.GetTreatment("vip"), "on");
+    CHECK_EQ(alice.GetTreatment("vip"), "control");
+
     // A destroyed full identity stays destroyed when requested again.
     auto again = factory.client("bob");
     CHECK(!split_test::Ready(again, 10ms));

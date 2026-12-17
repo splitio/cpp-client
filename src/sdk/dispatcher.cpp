@@ -6,6 +6,8 @@
 #include <mutex>
 #include <variant>
 
+#include "runtime/thread_start.hpp"
+
 namespace split::detail {
 
 namespace {
@@ -271,7 +273,7 @@ Dispatcher::Dispatcher(ImpressionListener listener, std::string instance_id, std
     state_->sdk_version = std::move(sdk_version);
     state_->logger = std::move(logger);
     auto state = state_;
-    thread_ = std::thread([state] { state->Run(); });
+    thread_ = runtime::StartThread([state] { state->Run(); });
     thread_id_ = thread_.get_id();
 }
 

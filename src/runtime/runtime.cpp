@@ -229,6 +229,16 @@ bool Runtime::RemoveKey(const std::string& key) {
     return sync->segment_feed().RemoveKey(key);
 }
 
+bool Runtime::RetireKey(const std::string& key) {
+    std::shared_ptr<SyncContext> sync;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!Running()) return false;
+        sync = sync_;
+    }
+    return sync->segment_feed().RetireKey(key);
+}
+
 bool Runtime::Flush(Millis timeout) {
     std::shared_ptr<DataSync> data;
     {

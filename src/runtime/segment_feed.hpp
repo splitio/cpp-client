@@ -77,6 +77,8 @@ public:
     // Stops serving `key` and forgets its memberships. False for the first key, for an unknown
     // key and for a server-side feed.
     virtual bool RemoveKey(const std::string&) { return false; }
+    // Retires a key when its last full client identity is destroyed; unlike RemoveKey, bootstrap may be retired.
+    virtual bool RetireKey(const std::string&) { return false; }
     // Calls `callback` with the key, on a sync thread, when the memberships of a key arrive from the
     // service for the first time. Set before synchronization starts.
     virtual void OnMembershipsLoaded(std::function<void(const std::string&)>) {}

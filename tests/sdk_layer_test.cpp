@@ -431,6 +431,9 @@ SPLIT_TEST(sdk_layer_noop_clients_fire_the_configured_ready_timeout) {
     config.ready_timeout = 50ms;
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
+    // On a slow host (QEMU on the RDK pipeline) the real factory can miss its own 50 ms deadline and rightly log
+    // the warning before it becomes ready; only the NoOp clients created below must not add to it.
+    const int warnings_before = logs->Count("keeps trying in the background");
 
     auto invalid = factory.client("");
     auto events = std::make_shared<Events>();
@@ -443,7 +446,7 @@ SPLIT_TEST(sdk_layer_noop_clients_fire_the_configured_ready_timeout) {
     auto late_events = std::make_shared<Events>();
     Watch(another, late_events);
     CHECK(WaitUntil([&] { return late_events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1; }, 1s));
-    CHECK(!logs->Contains("keeps trying in the background"));
+    CHECK_EQ(logs->Count("keeps trying in the background"), warnings_before);
     factory.Destroy();
 }
 

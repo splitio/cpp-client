@@ -25,6 +25,27 @@ std::string SecondsText(std::chrono::milliseconds timeout) {
     return out.str();
 }
 
+Key MakeKey(std::string matching, const std::optional<std::string>& bucketing) {
+    Key key(std::move(matching));
+    key.bucketing_key = bucketing;
+    return key;
+}
+
+std::pair<std::string, std::string> ClientId(const Key& key) {
+    return {key.matching_key, key.bucketing_key.value_or(key.matching_key)};
+}
+
+std::string ClientScope(const Key& key) {
+    const auto id = ClientId(key);
+    std::string scope = id.first;
+    scope.push_back('\0');
+    return scope + id.second;
+}
+
+std::string MatchingFromScope(const std::string& scope) {
+    return scope.substr(0, scope.find('\0'));
+}
+
 // Throws SdkError for an invalid SDK key. Warnings go to `logger`.
 void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
     core::Logs logs;
@@ -50,15 +71,16 @@ void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
 
 }  // namespace
 
-bool ValidIdentity(const std::string& matching, const std::optional<std::string>& bucketing, const char* op,
-                   const runtime::Logger& logger) {
+std::optional<Key> NormalizedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
+                                      const char* op, const runtime::Logger& logger) {
     core::Logs logs;
     const core::Input input = bucketing
                                   ? core::Input::key(core::Input::string(matching), core::Input::string(*bucketing))
                                   : core::Input::string(matching);
-    const auto key = core::ValidateKey(logs, input, op);
+    const auto key = core::ValidateKey(logs, input, op, core::AttributeRules::kBrowser);
     Emit(logger, logs);
-    return key && key->matching == matching && (!bucketing || key->bucketing == bucketing);
+    if (!key) return std::nullopt;
+    return MakeKey(key->matching, key->bucketing);
 }
 
 std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonConfig& config,
@@ -68,11 +90,21 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     const runtime::Logger logger = MakeLogger(config.logger);
     ValidateSdkKey(sdk_key, logger);
     const RolloutPlanSource source = edition.ChooseSource(sdk_key, product);
-    edition.Validate(product, source, device_key, bucketing_key, logger);
+    std::optional<std::string> normalized_device = device_key;
+    std::optional<std::string> normalized_bucketing = bucketing_key;
+    if (device_key) {
+        const auto normalized = NormalizedIdentity(*device_key, bucketing_key, "factory instantiation", logger);
+        if (!normalized) {
+            throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
+        }
+        normalized_device = normalized->matching_key;
+        normalized_bucketing = normalized->bucketing_key;
+    }
+    edition.Validate(product, source, normalized_device, normalized_bucketing, logger);
 
     core::Logs logs;
-    Sanitized sanitized =
-        Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore, device_key);
+    Sanitized sanitized = Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore,
+                                   normalized_device);
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = logger;
@@ -80,12 +112,14 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     std::shared_ptr<Inner> inner(new Inner());
     inner->fork_generation_ = runtime::ForkGeneration();
     inner->sdk_key_ = sdk_key;
-    inner->device_key_ = device_key;
-    if (device_key) inner->flavor_ = rc.flavor;
+    inner->device_key_ = normalized_device;
+    inner->bucketing_key_ = normalized_bucketing;
+    if (normalized_device) inner->flavor_ = rc.flavor;
     inner->logger_ = logger;
     inner->fallback_config_ = sanitized.fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(sanitized.fallback));
-    inner->options_ = core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile};
+    inner->options_ =
+        core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile, rc.flavor->attribute_rules()};
     inner->flush_timeout_ = runtime::ClampDuration(config.flush_timeout);
     const auto [active, redundant] = RegisterFactory(sdk_key, logger);
     inner->registered_ = true;
@@ -95,6 +129,9 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         const auto metadata = runtime::SdkMetadata::FromConfig(rc);
         inner->dispatcher_ = std::make_unique<Dispatcher>(config.impression_listener, metadata.machine_name,
                                                           metadata.sdk_version, rc.impressions_queue_size, logger);
+        if (normalized_device) {
+            inner->clients_.insert(ClientId(MakeKey(*normalized_device, normalized_bucketing)));
+        }
         switch (source) {
             case RolloutPlanSource::kLocalFile:
                 inner->StartFromLocalFile(edition, config, product, std::move(rc));
@@ -119,16 +156,19 @@ std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config) {
     } catch (...) {
         fallback = {};  // the configuration is what failed: answer control
     }
-    return CreateNoOp(MakeLogger(config.logger), std::move(fallback));
+    return CreateNoOp(MakeLogger(config.logger), std::move(fallback), config.ready_timeout);
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback) {
+std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
+                                         std::chrono::milliseconds ready_timeout) {
     std::shared_ptr<Inner> inner(new Inner());
     inner->logger_ = std::move(logger);
     inner->fallback_config_ = fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(fallback));
+    inner->dispatcher_ = std::make_unique<Dispatcher>(nullptr, "", "", 1, inner->logger_);
     inner->noop_ = true;
     inner->destroyed_ = true;
+    inner->StartReadyTimer(ready_timeout, std::chrono::steady_clock::now());
     return inner;
 }
 
@@ -152,13 +192,17 @@ void Inner::StartFromFmeCloud(runtime::RuntimeConfig rc) {
     telemetry_ = runtime_->telemetry();
     if (device_key_) {
         // Readiness and updates are per key: each key has its own events scope.
-        dispatcher_->AddScope(*device_key_);
+        const Key first = MakeKey(*device_key_, bucketing_key_);
+        dispatcher_->AddScope(ScopeOf(first));
         runtime_->OnReady([this] { OnFlagsReady(); });
         runtime_->OnMembershipsLoaded([this](const std::string& key) { OnMembershipsLoaded(key); });
-        runtime_->OnKeySegmentsUpdated(dispatcher_->KeySink());
+        runtime_->OnKeySegmentsUpdated([this](const std::string& key, const runtime::NameSet&) {
+            OnKeySegmentsUpdated(key);
+        });
         // The cache holds the first key only.
-        runtime_->OnReadyFromCache([this] {
-            dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyFromCache, *device_key_, ReadyMetadata(*device_key_));
+        runtime_->OnReadyFromCache([this, first] {
+            dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyFromCache, ScopeOf(first),
+                                ReadyMetadata(first.matching_key));
         });
     } else {
         runtime_->OnReady(dispatcher_->ReadyNotifier([this] { return ReadyMetadata(""); }));
@@ -229,9 +273,11 @@ Status Inner::status() const {
     return out;
 }
 
-void Inner::BlockUntilReady(std::chrono::milliseconds timeout) { BlockUntilReady(device_key_.value_or(""), timeout); }
+void Inner::BlockUntilReady(std::chrono::milliseconds timeout) {
+    BlockUntilReady(device_key_ ? MakeKey(*device_key_, bucketing_key_) : Key(""), timeout);
+}
 
-void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds timeout) {
+void Inner::BlockUntilReady(const Key& key, std::chrono::milliseconds timeout) {
     if (noop_) {
         throw SdkError(SdkError::Kind::kStart, "SDK Initialization: the factory could not be created");
     }
@@ -242,21 +288,23 @@ void Inner::BlockUntilReady(const std::string& key, std::chrono::milliseconds ti
     }
     if (WaitReady(key, timeout)) return;
     // Not a timeout: nothing could become ready any more.
-    if (IsDestroyed()) throw SdkError(SdkError::Kind::kStart, "SDK Initialization: the factory was destroyed");
-    if (device_key_ && key != *device_key_ && !ServesKey(key)) {
+    if (IsDestroyed() || ClientDestroyed(key)) {
+        throw SdkError(SdkError::Kind::kStart, "SDK Initialization: the client was destroyed");
+    }
+    if (device_key_ && key.matching_key != *device_key_ && !ServesKey(key.matching_key)) {
         throw SdkError(SdkError::Kind::kStart, "SDK Initialization: this key is not served any more");
     }
     throw SdkError(SdkError::Kind::kTimeout, "SDK Initialization: time of " + SecondsText(timeout) + " exceeded");
 }
 
-bool Inner::WaitReady(const std::string& key, std::chrono::milliseconds timeout) {
+bool Inner::WaitReady(const Key& key, std::chrono::milliseconds timeout) {
     timeout = runtime::ClampDuration(timeout);
-    if (noop_ || IsDestroyed() || Forked()) return false;
-    const bool another_key = runtime_ && device_key_ && key != *device_key_;
-    if (another_key && !flavor_->Serves(key)) return false;
-    const bool ready = another_key ? WaitForKey(key, timeout) : WaitForBackend(timeout);
+    if (noop_ || IsDestroyed() || ClientDestroyed(key) || Forked()) return false;
+    const bool another_key = runtime_ && device_key_ && key.matching_key != *device_key_;
+    if (another_key && !ServesKey(key.matching_key)) return false;
+    const bool ready = another_key ? WaitForKey(key.matching_key, timeout) : WaitForBackend(timeout);
     if (ready) return true;
-    if (IsDestroyed()) return false;
+    if (IsDestroyed() || ClientDestroyed(key)) return false;
     telemetry_->RecordBurTimeout();
     dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, ScopeOf(key));
     return false;
@@ -275,7 +323,7 @@ bool Inner::WaitForBackend(std::chrono::milliseconds timeout) {
     return false;
 }
 
-std::string Inner::ScopeOf(const std::string& key) const { return device_key_ ? key : std::string(); }
+std::string Inner::ScopeOf(const Key& key) const { return device_key_ ? ClientScope(key) : std::string(); }
 
 EventMetadata Inner::ReadyMetadata(const std::string& key) const {
     EventMetadata metadata;
@@ -290,20 +338,27 @@ EventMetadata Inner::ReadyMetadata(const std::string& key) const {
 }
 
 void Inner::OnFlagsReady() {
-    std::vector<std::string> keys;
+    std::vector<std::pair<std::string, std::string>> scopes;
     {
+        std::lock_guard<std::mutex> key_lock(keys_mutex_);
         std::lock_guard<std::mutex> lock(ready_mutex_);
         flags_ready_ = true;
         // The first key's memberships are part of the first sync.
         loaded_keys_.insert(*device_key_);
-        keys.assign(loaded_keys_.begin(), loaded_keys_.end());
+        for (const auto& id : clients_) {
+            if (loaded_keys_.count(id.first) > 0 && destroyed_clients_.count(id) == 0) {
+                scopes.emplace_back(ClientScope(Key(id.first, id.second)), id.first);
+            }
+        }
     }
     ready_cv_.notify_all();
-    for (const auto& key : keys) dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, key, ReadyMetadata(key));
+    for (const auto& [scope, key] : scopes) {
+        dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, scope, ReadyMetadata(key));
+    }
 }
 
 void Inner::OnMembershipsLoaded(const std::string& key) {
-    bool ready = false;
+    std::vector<std::string> scopes;
     {
         // A load that finishes after its key was removed (or removed and added again) is stale: the key counts
         // as loaded only while it is served and its memberships are stored, which is what KeyReady reads.
@@ -311,38 +366,77 @@ void Inner::OnMembershipsLoaded(const std::string& key) {
         if (!ServesKey(key) || !runtime_ || !runtime_->snapshot()->MembershipsLoaded(key)) return;
         std::lock_guard<std::mutex> lock(ready_mutex_);
         loaded_keys_.insert(key);
-        ready = flags_ready_;
+        if (flags_ready_) {
+            for (const auto& id : clients_) {
+                if (id.first == key && destroyed_clients_.count(id) == 0) {
+                    scopes.push_back(ClientScope(Key(id.first, id.second)));
+                }
+            }
+        }
     }
     ready_cv_.notify_all();
-    if (ready) dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, key, ReadyMetadata(key));
+    for (const auto& scope : scopes) {
+        dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, scope, ReadyMetadata(key));
+    }
+}
+
+void Inner::OnKeySegmentsUpdated(const std::string& key) {
+    std::vector<std::string> scopes;
+    {
+        std::lock_guard<std::mutex> lock(keys_mutex_);
+        for (const auto& id : clients_) {
+            if (id.first == key && destroyed_clients_.count(id) == 0) {
+                scopes.push_back(ClientScope(Key(id.first, id.second)));
+            }
+        }
+    }
+    for (const auto& scope : scopes) {
+        dispatcher_->Notify(core::SdkInternalEvent::kSegmentsUpdated, scope,
+                            EventMetadata{EventMetadata::Type::kSegmentsUpdate, {}});
+    }
 }
 
 std::shared_ptr<Inner> Inner::SharedNoOp() {
     std::lock_guard<std::mutex> lock(noop_mutex_);
-    if (!shared_noop_) shared_noop_ = CreateNoOp(logger_, fallback_config_);
+    if (!shared_noop_) {
+        shared_noop_ = CreateNoOp(logger_, fallback_config_, IsDestroyed() ? std::chrono::milliseconds{0} : ready_timeout_);
+    }
     return shared_noop_;
 }
 
-bool Inner::AddKey(const std::string& key, const std::optional<std::string>& bucketing_key) {
+bool Inner::AddKey(std::string key, std::optional<std::string> bucketing_key, Key* normalized_key) {
     if (noop_ || !device_key_ || !runtime_ || IsDestroyed()) return false;
     if (ForkedCall("client")) return false;
-    if (!ValidIdentity(key, bucketing_key, "client", logger_)) {
+    const auto normalized = NormalizedIdentity(key, bucketing_key, "client", logger_);
+    if (!normalized) {
         logger_.Error("client: the key is invalid; no client was created for it");
         return false;
     }
+    if (normalized_key) *normalized_key = *normalized;
+    key = normalized->matching_key;
+    bucketing_key = normalized->bucketing_key;
+    const auto id = ClientId(*normalized);
+    const std::string scope = ClientScope(*normalized);
     // One key operation at a time (never held while waiting or calling user code), so a key being added and
     // removed together cannot be left half-served.
     std::lock_guard<std::mutex> key_lock(keys_mutex_);
-    if (flavor_->Serves(key)) return true;
+    if (destroyed_clients_.count(id) > 0 || clients_.count(id) > 0) return true;
+    clients_.insert(id);
     // The scope goes first so the events of the key's memberships find it.
-    dispatcher_->AddScope(key);
-    if (runtime_->AddKey(key)) {
-        runtime::KeyRegisteredHook::Run(key);
-        ArmReadyTimer(key);
+    dispatcher_->AddScope(scope);
+    if (flavor_->Serves(key)) {
+        if (runtime_->IsReady() && runtime_->snapshot()->MembershipsLoaded(key)) {
+            dispatcher_->Notify(core::SdkInternalEvent::kSdkReady, scope, ReadyMetadata(key));
+        }
         return true;
     }
-    if (flavor_->Serves(key)) return true;
-    dispatcher_->RemoveScope(key);
+    if (runtime_->AddKey(key)) {
+        runtime::KeyRegisteredHook::Run(key);
+        ArmReadyTimer(scope);
+        return true;
+    }
+    clients_.erase(id);
+    dispatcher_->RemoveScope(scope);
     logger_.Error("client: the key could not be added: this factory serves at most " +
                   std::to_string(runtime::kMaxClientKeys) +
                   " keys (destroy a client you no longer need first), or a thread could not be started");
@@ -358,15 +452,45 @@ bool Inner::RemoveKey(const std::string& key) {
         std::lock_guard<std::mutex> lock(ready_mutex_);
         loaded_keys_.erase(key);
     }
-    if (ready_timer_) ready_timer_->Cancel(key);
-    dispatcher_->RemoveScope(key);
+    for (auto it = clients_.begin(); it != clients_.end();) {
+        if (it->first != key) {
+            ++it;
+            continue;
+        }
+        const std::string scope = ClientScope(Key(it->first, it->second));
+        if (ready_timer_) ready_timer_->Cancel(scope);
+        dispatcher_->RemoveScope(scope);
+        destroyed_clients_.erase(*it);
+        destroyed_timeout_scopes_.erase(scope);
+        it = clients_.erase(it);
+    }
     return true;
 }
 
-bool Inner::DestroyKey(const std::string& key) {
-    if (noop_ || !device_key_ || IsDestroyed() || Forked() || key == *device_key_ || !ServesKey(key)) return false;
+bool Inner::DestroyKey(const Key& key) {
+    if (noop_ || !device_key_ || IsDestroyed() || Forked()) return false;
+    const auto id = ClientId(key);
+    const std::string scope = ClientScope(key);
+    {
+        std::lock_guard<std::mutex> key_lock(keys_mutex_);
+        if (clients_.count(id) == 0 || destroyed_clients_.count(id) > 0) return false;
+        destroyed_clients_.insert(id);
+        if (ready_timer_) ready_timer_->Cancel(scope);
+        dispatcher_->RemoveScope(scope);
+        bool last_client_for_matching_key = true;
+        for (const auto& other : clients_) {
+            if (other.first == key.matching_key && other != id && destroyed_clients_.count(other) == 0) {
+                last_client_for_matching_key = false;
+                break;
+            }
+        }
+        if (last_client_for_matching_key && runtime_ && runtime_->RemoveKey(key.matching_key)) {
+            std::lock_guard<std::mutex> lock(ready_mutex_);
+            loaded_keys_.erase(key.matching_key);
+        }
+    }
     Flush(flush_timeout_);
-    return RemoveKey(key);
+    return true;
 }
 
 void Inner::StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created) {
@@ -375,7 +499,7 @@ void Inner::StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::stea
     ready_timeout_ = timeout;
     ready_deadline_ = created + timeout;
     ready_timer_ = std::make_unique<ReadyTimer>([this](const std::string& scope) { OnReadyTimeout(scope); });
-    ArmReadyTimer(device_key_.value_or(""));
+    ArmReadyTimer(device_key_ ? ScopeOf(MakeKey(*device_key_, bucketing_key_)) : std::string());
 }
 
 void Inner::ArmReadyTimer(const std::string& scope) {
@@ -387,12 +511,13 @@ void Inner::ArmReadyTimer(const std::string& scope) {
 
 bool Inner::ScopeReady(const std::string& scope) const {
     if (!device_key_) return IsReady();
+    const std::string key = MatchingFromScope(scope);
     std::lock_guard<std::mutex> lock(ready_mutex_);
-    return flags_ready_ && loaded_keys_.count(scope) > 0;
+    return flags_ready_ && loaded_keys_.count(key) > 0;
 }
 
 void Inner::OnReadyTimeout(const std::string& scope) {
-    if (IsDestroyed() || Forked() || ScopeReady(scope)) return;
+    if ((IsDestroyed() && !noop_) || Forked() || ScopeReady(scope)) return;
     logger_.Warning("Ready timeout reached (" + SecondsText(ready_timeout_) +
                     " s): the SDK is not ready yet; it keeps trying in the background");
     dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, scope);
@@ -403,22 +528,30 @@ bool Inner::ServesKey(const std::string& key) const {
     return !flavor_ || flavor_->Serves(key);
 }
 
-bool Inner::KeyReady(const std::string& key) const {
-    if (!device_key_ || !runtime_ || noop_) return StateFor(key) == core::SdkState::kReady;
-    if (IsDestroyed() || Forked()) return false;
-    // SDK_READY semantics: the flags are synchronized and the key's memberships are loaded. Definitions served
-    // from the cache do not count, so this agrees with BlockUntilReady and the factory-wide IsReady.
-    return runtime_->IsReady() && (key == *device_key_ || runtime_->snapshot()->MembershipsLoaded(key));
+bool Inner::ClientDestroyed(const Key& key) const {
+    if (!device_key_) return false;
+    std::lock_guard<std::mutex> lock(keys_mutex_);
+    return destroyed_clients_.count(ClientId(key)) > 0;
 }
 
-core::SdkState Inner::StateFor(const std::string& key) const {
+bool Inner::KeyReady(const Key& key) const {
+    if (!device_key_ || !runtime_ || noop_) return StateFor(key) == core::SdkState::kReady;
+    if (IsDestroyed() || ClientDestroyed(key) || Forked()) return false;
+    // SDK_READY semantics: the flags are synchronized and the key's memberships are loaded. Definitions served
+    // from the cache do not count, so this agrees with BlockUntilReady and the factory-wide IsReady.
+    return runtime_->IsReady() &&
+           (key.matching_key == *device_key_ || runtime_->snapshot()->MembershipsLoaded(key.matching_key));
+}
+
+core::SdkState Inner::StateFor(const Key& key) const {
     if (!device_key_ || !runtime_ || noop_) return state();
-    if (IsDestroyed()) return core::SdkState::kDestroyed;
+    if (IsDestroyed() || ClientDestroyed(key)) return core::SdkState::kDestroyed;
     if (Forked()) return core::SdkState::kNotReady;
     if (KeyReady(key)) return core::SdkState::kReady;
     // The cache holds the first key's definitions and memberships; they are good enough to evaluate with.
-    return key == *device_key_ && !runtime_->IsReady() && runtime_->ReadyFromCache() ? core::SdkState::kReady
-                                                                                     : core::SdkState::kNotReady;
+    return key.matching_key == *device_key_ && !runtime_->IsReady() && runtime_->ReadyFromCache()
+               ? core::SdkState::kReady
+               : core::SdkState::kNotReady;
 }
 
 void Inner::WaitDestroyed() {
@@ -429,7 +562,11 @@ void Inner::WaitDestroyed() {
 }
 
 void Inner::Destroy() {
-    if (noop_) return;
+    if (noop_) {
+        if (ready_timer_) ready_timer_->Stop();
+        if (dispatcher_) dispatcher_->Stop(std::chrono::steady_clock::now());
+        return;
+    }
     if (destroyed_.exchange(true)) {
         logger_.Info("Factory already destroyed.");
         WaitDestroyed();
@@ -457,6 +594,7 @@ void Inner::Destroy() {
     }
     const auto deadline = std::chrono::steady_clock::now() + flush_timeout_;
     logger_.Info("Factory destroy called, stopping tasks.");
+    if (shared_noop_) shared_noop_->Destroy();
     {
         // Wakes the callers waiting for a key to become ready.
         std::lock_guard<std::mutex> lock(ready_mutex_);
@@ -509,10 +647,29 @@ UserConsent Inner::user_consent() const {
     return UserConsent::kGranted;
 }
 
-void Inner::On(SdkEvent event, EventHandler handler) { On(device_key_.value_or(""), event, std::move(handler)); }
+void Inner::On(SdkEvent event, EventHandler handler) {
+    On(device_key_ ? MakeKey(*device_key_, bucketing_key_) : Key(""), event, std::move(handler));
+}
 
-void Inner::On(const std::string& key, SdkEvent event, EventHandler handler) {
-    if (noop_ || ForkedCall("on")) return;
+void Inner::On(const Key& key, SdkEvent event, EventHandler handler) {
+    if (ForkedCall("on")) return;
+    if (noop_) {
+        if (event == SdkEvent::kSdkReadyTimedOut) dispatcher_->RegisterHandler(event, std::move(handler));
+        return;
+    }
+    if (ClientDestroyed(key)) {
+        if (event != SdkEvent::kSdkReadyTimedOut) return;
+        const std::string scope = ScopeOf(key);
+        bool notify = false;
+        {
+            std::lock_guard<std::mutex> lock(keys_mutex_);
+            notify = destroyed_timeout_scopes_.insert(scope).second;
+        }
+        if (notify) dispatcher_->AddScope(scope);
+        dispatcher_->RegisterHandler(scope, event, std::move(handler));
+        if (notify) dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, scope);
+        return;
+    }
     dispatcher_->RegisterHandler(ScopeOf(key), event, std::move(handler));
 }
 
@@ -566,7 +723,7 @@ core::Input NamesInput(const std::vector<std::string>& names) {
 }  // namespace
 
 template <typename R, typename Run, typename Fallback>
-R Inner::Evaluate(core::Method method, const std::string& key, const Attributes* attributes, Fallback fallback,
+R Inner::Evaluate(core::Method method, const Key& key, const Attributes* attributes, Fallback fallback,
                   Run run) {
     if (ForkedCall(core::MethodName(method))) return fallback();
     const core::SdkState st = StateFor(key);
@@ -592,23 +749,27 @@ R Inner::Evaluate(core::Method method, const std::string& key, const Attributes*
     return fallback();
 }
 
-bool Inner::AcceptsKey(const std::string& matching_key, const char* op) const {
-    if (!device_key_ || flavor_->Serves(matching_key)) return true;
-    logger_.Error(
-        std::string(op) +
-        ": this factory does not serve that key (its client was destroyed, or it was never requested: ask for "
-        "factory.client(key) first); nothing is evaluated or recorded");
+bool Inner::AcceptsKey(const Key& key, const char* op) const {
+    if (!device_key_) return true;
+    if (ClientDestroyed(key)) {
+        logger_.Error(std::string(op) + ": Client has already been destroyed - no calls possible.");
+        return false;
+    }
+    if (flavor_->Serves(key.matching_key)) return true;
+    logger_.Error(std::string(op) +
+                  ": this factory does not serve that key (it was never requested: ask for factory.client(key) "
+                  "first); nothing is evaluated or recorded");
     return false;
 }
 
 core::EvaluationResult Inner::Treatment(core::Method method, const Key& key, const std::string& flag,
                                         const Attributes* attributes, const EvaluationOptions* options) {
     if (noop_) return evaluator_->ControlResult(flag, std::nullopt, core::EvaluationError::kNotReady);
-    if (!AcceptsKey(key.matching_key, core::MethodName(method))) {
+    if (!AcceptsKey(key, core::MethodName(method))) {
         return evaluator_->ControlResult(flag, std::nullopt, core::EvaluationError::kInvalidInput);
     }
     return Evaluate<core::EvaluationResult>(
-        method, key.matching_key, attributes, [&] { return ExceptionResult(flag); },
+        method, key, attributes, [&] { return ExceptionResult(flag); },
         [&](const core::Client& c) {
             const auto props = PropertiesInput(options);
             return c.GetTreatmentDetails(method, KeyInput(key), core::Input::string(flag), AttributesInput(attributes),
@@ -618,7 +779,7 @@ core::EvaluationResult Inner::Treatment(core::Method method, const Key& key, con
 
 // Nothing resolves a flag set before the key is ready (Dart `treatmentsByFlagSets`): the answer is an empty map
 // and no impression is recorded, unlike a single flag or a list, which answer control and record "not ready".
-bool Inner::FlagSetsNotReady(core::Method method, const std::string& key) {
+bool Inner::FlagSetsNotReady(core::Method method, const Key& key) {
     if (Forked() || StateFor(key) != core::SdkState::kNotReady) return false;
     telemetry_->RecordNotReadyUsage();
     logger_.Warning(std::string(core::MethodName(method)) +
@@ -640,10 +801,10 @@ core::Treatments Inner::treatments(core::Method method, const Key& key, const st
         return out;
     };
     if (noop_) return controls(core::EvaluationError::kNotReady);
-    if (!AcceptsKey(key.matching_key, core::MethodName(method))) return controls(core::EvaluationError::kInvalidInput);
-    if (by_sets && FlagSetsNotReady(method, key.matching_key)) return {};
+    if (!AcceptsKey(key, core::MethodName(method))) return controls(core::EvaluationError::kInvalidInput);
+    if (by_sets && FlagSetsNotReady(method, key)) return {};
     const auto fallback = [&] { return controls(std::nullopt); };
-    return Evaluate<core::Treatments>(method, key.matching_key, attributes, fallback, [&](const core::Client& c) {
+    return Evaluate<core::Treatments>(method, key, attributes, fallback, [&](const core::Client& c) {
         const auto props = PropertiesInput(options);
         const auto* p = props ? &*props : nullptr;
         if (by_sets) {
@@ -654,7 +815,7 @@ core::Treatments Inner::treatments(core::Method method, const Key& key, const st
     });
 }
 
-bool Inner::Track(const std::string& key, const std::string& traffic_type, const std::string& event_type,
+bool Inner::Track(const Key& key, const std::string& traffic_type, const std::string& event_type,
                   std::optional<double> value, const Properties* properties) {
     if (noop_ || !AcceptsKey(key, "track")) return false;
     if (ForkedCall("track")) return false;
@@ -665,7 +826,8 @@ bool Inner::Track(const std::string& key, const std::string& traffic_type, const
         const auto snap = data();
         const core::Client client(st, *snap, *evaluator_, options_, runtime::NowMs());
         auto outcome =
-            client.Track(core::Input::string(key), core::Input::string(traffic_type), core::Input::string(event_type),
+            client.Track(core::Input::string(key.matching_key), core::Input::string(traffic_type),
+                         core::Input::string(event_type),
                          value ? core::Input::Floating(*value) : core::Input::Null(),
                          properties ? core::Input::FromJson(ToJson(*properties)) : core::Input::Null());
         Emit(logger_, outcome.logs);
@@ -692,6 +854,7 @@ SplitView ToView(const core::Flag& flag) {
     for (const auto& c : flag.conditions) {
         for (const auto& p : c.partitions) treatments.insert(p.treatment);
     }
+    treatments.insert(flag.default_treatment);
     view.treatments.assign(treatments.begin(), treatments.end());
     view.change_number = flag.change_number;
     for (const auto& [t, c] : flag.configurations) {

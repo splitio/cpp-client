@@ -424,6 +424,41 @@ SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) 
     factory.Destroy();
 }
 
+SPLIT_TEST(sdk_layer_noop_clients_fire_the_configured_ready_timeout) {
+    Backend backend;
+    auto logs = std::make_shared<Logs>();
+    auto config = backend.Config(logs);
+    config.ready_timeout = 50ms;
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
+    CHECK(split_test::Ready(factory, 10s));
+
+    auto invalid = factory.client("");
+    auto events = std::make_shared<Events>();
+    Watch(invalid, events);
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1; }, 1s));
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReady), 0);
+    CHECK(!invalid.IsReady());
+
+    auto another = factory.client(" ");
+    auto late_events = std::make_shared<Events>();
+    Watch(another, late_events);
+    CHECK(WaitUntil([&] { return late_events->Count(split::SdkEvent::kSdkReadyTimedOut) == 1; }, 1s));
+    factory.Destroy();
+}
+
+SPLIT_TEST(sdk_layer_noop_factory_destroy_cancels_its_ready_timeout) {
+    split::client_side::Config config;
+    config.ready_timeout = 50ms;
+    auto factory = split::client_side::SplitFactory::Create("", "alice", config);
+    auto client = factory.client();
+    auto events = std::make_shared<Events>();
+    Watch(client, events);
+    factory.Destroy();
+    std::this_thread::sleep_for(150ms);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReadyTimedOut), 0);
+    CHECK_EQ(events->Count(split::SdkEvent::kSdkReady), 0);
+}
+
 // ---- key validation ----
 
 SPLIT_TEST(sdk_layer_client_validates_the_matching_and_the_bucketing_key) {
@@ -569,10 +604,16 @@ SPLIT_TEST(sdk_layer_destroying_a_non_first_client_flushes_its_pending_data_firs
     const auto impressions = backend.server().Requests("/testImpressions/bulk");
     CHECK_EQ(impressions.size(), 1u);
     CHECK(!impressions.empty() && impressions[0].body.find("\"bob\"") != std::string::npos);
+
+    CHECK(factory.client().Track("user", "default-client", 1.0));
+    factory.client().Destroy();
+    const auto after_default = backend.server().Requests("/events/bulk");
+    CHECK_EQ(after_default.size(), 2u);
+    CHECK(after_default.back().body.find("\"alice\"") != std::string::npos);
     factory.Destroy();
 }
 
-SPLIT_TEST(sdk_layer_a_destroyed_key_asked_for_again_is_served_again) {
+SPLIT_TEST(sdk_layer_a_destroyed_key_asked_for_again_stays_destroyed) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
@@ -583,10 +624,10 @@ SPLIT_TEST(sdk_layer_a_destroyed_key_asked_for_again_is_served_again) {
     CHECK(!bob.IsReady());
 
     auto again = factory.client("bob");
-    CHECK(split_test::Ready(again, 10s));
-    CHECK_EQ(again.GetTreatment("vip"), "off");
-    // Handles of one key share the registration, so the old one is live again too.
-    CHECK_EQ(bob.GetTreatment("vip"), "off");
+    CHECK(!split_test::Ready(again, 10ms));
+    CHECK_EQ(again.GetTreatment("vip"), "control");
+    CHECK(!again.IsReady());
+    CHECK_EQ(bob.GetTreatment("vip"), "control");
     factory.Destroy();
 }
 
@@ -821,7 +862,7 @@ SPLIT_TEST(sdk_layer_a_key_removed_while_it_is_being_added_leaves_no_ready_timer
     inner->Destroy();
 }
 
-SPLIT_TEST(sdk_layer_adding_and_removing_one_key_concurrently_still_leaves_it_usable) {
+SPLIT_TEST(sdk_layer_concurrent_destroy_and_lookup_keep_the_client_destroyed) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", backend.Config(logs));
@@ -840,7 +881,8 @@ SPLIT_TEST(sdk_layer_adding_and_removing_one_key_concurrently_still_leaves_it_us
     auto client = factory.client("k");
     auto events = std::make_shared<Events>();
     Watch(client, events);
-    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReady) >= 1; }));
-    CHECK(client.IsReady());
+    CHECK(WaitUntil([&] { return events->Count(split::SdkEvent::kSdkReadyTimedOut) >= 1; }));
+    CHECK(!client.IsReady());
+    CHECK_EQ(client.GetTreatment("vip"), "control");
     factory.Destroy();
 }

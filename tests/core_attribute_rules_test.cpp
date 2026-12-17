@@ -225,54 +225,60 @@ SPLIT_TEST(attribute_rules_between_refuses_an_attribute_that_is_not_an_integer) 
     CHECK_EQ(Server(between, true), std::string("off"));
 }
 
-SPLIT_TEST(attribute_rules_set_matchers_follow_python_set_semantics) {
-    const Json items = Json::array({"a", "b"});
-    // equal to set: same members, nothing else, and an empty list is not equal to a non-empty one.
+SPLIT_TEST(attribute_rules_set_matchers_follow_dart_iterable_semantics) {
+    const Json items = Json::array({"a", "b", "1", "true", "null", "[a]"});
     const Json equal = Whitelist("EQUAL_TO_SET", items);
-    CHECK_EQ(Server(equal, Json::array({"a", "b"})), std::string("on"));
-    CHECK_EQ(Server(equal, Json::array({"b", "a", "a"})), std::string("on"));
-    CHECK_EQ(Server(equal, Json::array({"a"})), std::string("off"));
-    CHECK_EQ(Server(equal, Json::array()), std::string("off"));
-    CHECK_EQ(Server(equal, Json::array({"a", "b", 1})), std::string("off"));
-    CHECK_EQ(Server(equal, Json::object({{"a", 1}, {"b", 2}})), std::string("on"));
-    CHECK_EQ(Server(equal, Json::object({{"a", 1}})), std::string("off"));
-    // part of set: every member is in the rule's list; a non-string member or an empty list is not.
+    CHECK_EQ(Browser(equal, Json::array({"a", "b", 1, true, nullptr, Json::array({"a"})})), std::string("on"));
+    CHECK_EQ(Browser(equal, Json::array({"a"})), std::string("off"));
+    CHECK_EQ(Browser(equal, Json::array()), std::string("off"));
+    CHECK_EQ(Browser(equal, Json::object({{"a", 1}})), std::string("off"));
+    CHECK_EQ(Browser(equal, "a"), std::string("off"));
+    CHECK_EQ(Browser(equal, 5), std::string("off"));
+
     const Json part = Whitelist("PART_OF_SET", items);
-    CHECK_EQ(Server(part, Json::array({"a"})), std::string("on"));
-    CHECK_EQ(Server(part, Json::array({"a", "c"})), std::string("off"));
-    CHECK_EQ(Server(part, Json::array({"a", 1})), std::string("off"));
-    CHECK_EQ(Server(part, Json::array()), std::string("off"));
-    // contains all / any
-    CHECK_EQ(Server(Whitelist("CONTAINS_ALL_OF_SET", items), Json::array({"a", "b", "c"})), std::string("on"));
-    CHECK_EQ(Server(Whitelist("CONTAINS_ALL_OF_SET", items), Json::array({"a"})), std::string("off"));
-    CHECK_EQ(Server(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c", "b"})), std::string("on"));
-    CHECK_EQ(Server(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c"})), std::string("off"));
-    // a number or a nested list makes Python raise, so the rule does not match
-    CHECK_EQ(Server(equal, 5), std::string("off"));
-    CHECK_EQ(Server(equal, Json::array({Json::array({"a"})})), std::string("off"));
+    CHECK_EQ(Browser(part, Json::array({"a"})), std::string("on"));
+    CHECK_EQ(Browser(part, Json::array({"a", 1, true, nullptr})), std::string("on"));
+    CHECK_EQ(Browser(part, Json::array({"a", "c"})), std::string("off"));
+    CHECK_EQ(Browser(part, Json::array()), std::string("off"));
+    CHECK_EQ(Browser(part, "a"), std::string("off"));
+
+    CHECK_EQ(Browser(Whitelist("CONTAINS_ALL_OF_SET", Json::array({"a", "1"})), Json::array({"a", 1})),
+             std::string("on"));
+    CHECK_EQ(Browser(Whitelist("CONTAINS_ALL_OF_SET", Json::array()), Json::array({"a"})), std::string("off"));
+    CHECK_EQ(Browser(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c", false, 1})), std::string("on"));
+    CHECK_EQ(Browser(Whitelist("CONTAINS_ANY_OF_SET", items), Json::array({"c"})), std::string("off"));
 }
 
-SPLIT_TEST(attribute_rules_boolean_matcher_trims_all_whitespace_and_ignores_case) {
+SPLIT_TEST(attribute_rules_server_set_matchers_keep_python_semantics) {
+    const Json items = Json::array({"a", "b"});
+    CHECK_EQ(Server(Whitelist("EQUAL_TO_SET", items), "ab"), std::string("on"));
+    CHECK_EQ(Server(Whitelist("EQUAL_TO_SET", items), Json::object({{"a", 1}, {"b", 2}})), std::string("on"));
+    CHECK_EQ(Server(Whitelist("EQUAL_TO_SET", items), Json::array({"a", "b", 1})), std::string("off"));
+    CHECK_EQ(Server(Whitelist("PART_OF_SET", items), Json::array({"a", 1})), std::string("off"));
+}
+
+SPLIT_TEST(attribute_rules_boolean_matcher_ignores_case_but_does_not_trim) {
     const auto boolean = [](const Json& expected) {
         return Json{{"matcherType", "EQUAL_TO_BOOLEAN"},
                     {"negate", false},
                     {"keySelector", {{"trafficType", "user"}, {"attribute", "a"}}},
                     {"booleanMatcherData", expected}};
     };
-    CHECK_EQ(Server(boolean(true), "true"), std::string("on"));
+    CHECK_EQ(Browser(boolean(true), "true"), std::string("on"));
+    CHECK_EQ(Browser(boolean(true), "TRUE"), std::string("on"));
+    CHECK_EQ(Browser(boolean(true), "  TRUE\t"), std::string("off"));
+    CHECK_EQ(Browser(boolean(true), "\ntrue\r"), std::string("off"));
+    CHECK_EQ(Browser(boolean(true), "\r\n true \n\r"), std::string("off"));
+    CHECK_EQ(Browser(boolean(true), "yes"), std::string("off"));
+    CHECK_EQ(Browser(boolean(false), "False"), std::string("on"));
+    CHECK_EQ(Browser(boolean(true), true), std::string("on"));
+    CHECK_EQ(Browser(boolean(true), false), std::string("off"));
+    CHECK_EQ(Browser(boolean(true), 1), std::string("off"));
+    CHECK_EQ(Browser(boolean(1), "true"), std::string("on"));
+    CHECK_EQ(Browser(boolean(0), "true"), std::string("off"));
+    CHECK_EQ(Browser(boolean(0), "false"), std::string("on"));
+    CHECK_EQ(Browser(boolean("true"), "true"), std::string("off"));
     CHECK_EQ(Server(boolean(true), "  TRUE\t"), std::string("on"));
-    CHECK_EQ(Server(boolean(true), "\ntrue\r"), std::string("on"));
-    CHECK_EQ(Server(boolean(true), "\r\n true \n\r"), std::string("on"));
-    CHECK_EQ(Server(boolean(true), "yes"), std::string("off"));
-    CHECK_EQ(Server(boolean(false), "False"), std::string("on"));
-    CHECK_EQ(Server(boolean(true), true), std::string("on"));
-    CHECK_EQ(Server(boolean(true), false), std::string("off"));
-    CHECK_EQ(Server(boolean(true), 1), std::string("off"));
-    // a number in the rule is compared with 1 and 0
-    CHECK_EQ(Server(boolean(1), "true"), std::string("on"));
-    CHECK_EQ(Server(boolean(0), "true"), std::string("off"));
-    CHECK_EQ(Server(boolean(0), "false"), std::string("on"));
-    CHECK_EQ(Server(boolean("true"), "true"), std::string("off"));
 }
 
 SPLIT_TEST(attribute_rules_matcher_wire_form_checks_negate_and_numeric_value) {

@@ -59,9 +59,31 @@ SPLIT_TEST(validate_key_rules) {
     CHECK(OnlyLog(logs, LogLevel::kError, "get_treatment: you passed an invalid key, key must be a non-empty string."));
 
     logs.clear();
-    const auto pair = ValidateKey(logs, Input::key(Input::string("mk"), Input::string("bk")), "get_treatment");
+    const auto pair = ValidateKey(logs, Input::key(Input::string(" mk "), Input::string(" bk ")), "get_treatment",
+                                  split::core::AttributeRules::kBrowser);
     CHECK(pair && pair->matching == "mk" && pair->bucketing == std::string("bk"));
     CHECK(logs.empty());
+
+    logs.clear();
+    CHECK(!ValidateKey(logs, Input::string("\xEF\xBB\xBF"), "get_treatment",
+                       split::core::AttributeRules::kBrowser));
+    CHECK(OnlyLog(logs, LogLevel::kError, "get_treatment: you passed an empty key, key must be a non-empty string."));
+
+    logs.clear();
+    const std::string padded(249, 'k');
+    const auto trimmed = ValidateKey(logs, Input::string(" " + padded + " "), "get_treatment",
+                                     split::core::AttributeRules::kBrowser);
+    CHECK(trimmed && trimmed->matching == padded);
+    CHECK(logs.empty());
+
+    std::string utf16_limit;
+    for (int i = 0; i < 125; ++i) utf16_limit += "\xF0\x9F\x98\x80";
+    logs.clear();
+    CHECK(ValidateKey(logs, Input::string(utf16_limit), "get_treatment", split::core::AttributeRules::kBrowser)
+              .has_value());
+    CHECK(!ValidateKey(logs, Input::string(utf16_limit + "\xF0\x9F\x98\x80"), "get_treatment",
+                       split::core::AttributeRules::kBrowser)
+               .has_value());
 
     logs.clear();
     CHECK(!ValidateKey(logs, Input::key(Input::string("mk"), Input::Null()), "get_treatment"));
@@ -74,6 +96,16 @@ SPLIT_TEST(validate_flag_names) {
     CHECK(ValidateFeatureFlagName(logs, Input::string("  my_flag "), "get_treatment") == std::string("my_flag"));
     CHECK(OnlyLog(logs, LogLevel::kWarning,
                   "get_treatment: feature flag name '  my_flag ' has extra whitespace, trimming."));
+
+    logs.clear();
+    CHECK(ValidateFeatureFlagName(logs, Input::string("\xEF\xBB\xBFmy_flag\xC2\xA0"), "get_treatment",
+                                  split::core::AttributeRules::kBrowser) == std::string("my_flag"));
+    CHECK_EQ(logs.size(), std::size_t{1});
+
+    logs.clear();
+    CHECK(!ValidateFeatureFlagName(logs, Input::string("\xEF\xBB\xBF"), "get_treatment",
+                                   split::core::AttributeRules::kBrowser));
+    CHECK_EQ(logs.size(), std::size_t{1});
 
     logs.clear();
     CHECK(!ValidateManagerFeatureFlagName(logs, Input::string("")));
@@ -91,6 +123,23 @@ SPLIT_TEST(validate_flag_names) {
     CHECK(!ValidateFeatureFlagsGetTreatments(logs, "get_treatments", Input::List({Input::Null(), Input::string("")})));
     CHECK_EQ(logs.size(), std::size_t{2});
     CHECK(logs.size() == 2 && logs[1].message == "get_treatments: feature flag names must be a non-empty array.");
+}
+
+SPLIT_TEST(validate_attributes_drops_only_empty_names) {
+    Logs logs;
+    const auto attributes = ValidateAttributes(
+        logs,
+        Input::Map({"", " plan ", "other"}, {Input::string("ignored"), Input::string("pro"), Input::boolean(true)}),
+        "get_treatment", split::core::AttributeRules::kBrowser);
+    CHECK(attributes.has_value());
+    if (attributes) {
+        const split::core::Json normalized = attributes->ToEvaluationJson();
+        CHECK(!normalized.contains(""));
+        CHECK_EQ(normalized.at(" plan ").get<std::string>(), std::string("pro"));
+        CHECK(normalized.at("other").get<bool>());
+    }
+    CHECK_EQ(logs.size(), std::size_t{1});
+    CHECK(logs[0].level == LogLevel::kWarning);
 }
 
 SPLIT_TEST(validate_track_inputs) {
@@ -155,11 +204,23 @@ SPLIT_TEST(validate_limits_are_inclusive_at_their_edges) {
     CHECK(ValidateFlagSets(logs, Input::List({Input::string("9")}), "op").size() == 1);
     CHECK(ValidateFlagSets(logs, Input::List({Input::string("_a")}), "op").empty());
 
-    // properties: the size counts 1024 bytes for the event, the names and the text values
+    // Dart estimates a 1024-byte event base, two bytes per UTF-16 code unit, eight per number and four per bool.
     logs.clear();
-    CHECK(ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(31743, 'x'))}), "track").valid);
+    CHECK(ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(15871, 'x'))}), "track",
+                             split::core::AttributeRules::kBrowser)
+              .valid);
     CHECK(logs.empty());
-    CHECK(!ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(31744, 'x'))}), "track").valid);
+    CHECK(!ValidateProperties(logs, Input::Map({"p"}, {Input::string(std::string(15872, 'x'))}), "track",
+                              split::core::AttributeRules::kBrowser)
+               .valid);
+    CHECK_EQ(ValidateProperties(logs, Input::Null(), "track", split::core::AttributeRules::kBrowser).size,
+             std::size_t{1024});
+    logs.clear();
+    const auto mixed = ValidateProperties(
+        logs, Input::Map({"n", "b"}, {Input::Integer(Int128::FromI64(1)), Input::boolean(true)}), "track",
+        split::core::AttributeRules::kBrowser);
+    CHECK(mixed.valid);
+    CHECK_EQ(mixed.size, std::size_t{1040});
 
     // properties: a warning only above 300 of them
     logs.clear();

@@ -21,14 +21,11 @@ public:
         return sdk_key == "localhost" ? RolloutPlanSource::kLocalFile : RolloutPlanSource::kFmeCloud;
     }
 
-    void Validate(const ProductConfig& product, RolloutPlanSource source, const std::optional<std::string>& device_key,
-                  const std::optional<std::string>& bucketing_key, const runtime::Logger& logger) const override {
+    void Validate(const ProductConfig& product, RolloutPlanSource source, const std::optional<std::string>&,
+                  const std::optional<std::string>&, const runtime::Logger&) const override {
         if (source == RolloutPlanSource::kLocalFile) {
             throw SdkError(SdkError::Kind::kStart,
                            "factory instantiation: a client-side factory cannot use the localhost key");
-        }
-        if (!device_key || !ValidIdentity(*device_key, bucketing_key, "factory instantiation", logger)) {
-            throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
         }
         if (Own(product).device_max_response_bytes == 0) {
             throw SdkError(SdkError::Kind::kStart,

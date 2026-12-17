@@ -182,6 +182,7 @@ struct Dispatcher::State {
             // The handlers may hold SDK handles, so they are released here, on the events thread.
             auto dropped = scopes.find(remove->scope);
             if (dropped == scopes.end()) return;
+            DeliverEvent(dropped->second, SdkEvent::kSdkReadyTimedOut, std::nullopt);
             Scope gone = std::move(dropped->second);
             scopes.erase(dropped);
             gone.manager.Destroy();

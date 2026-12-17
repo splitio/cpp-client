@@ -86,7 +86,7 @@ Against Dart the list is empty: every Dart client-side feature has a C++ counter
 | TLS pinning, custom CA, client certificate, proxy | Keep: needed on devices. Neither SDK has certificate pinning in its config (Android and iOS do, per `client-side-parity.md`). |
 | `BlockUntilReady` (throws on timeout) | Server-side only: Go, Java, Ruby and Python have the same blocking wait (`BlockUntilReady`, `blockUntilReady`, `block_until_ready`). JavaScript and Dart (the client-side SDKs) are asynchronous and have none, so the client-side SDK has none either: it was removed from `client_side::SplitClient` and from client-side factories (December 2026). |
 | `WaitUntilReady` (returns false on timeout) | Removed (20 November 2026): no other SDK has it. Hosts without exceptions poll `IsReady()` or use the `kSdkReady` event. The client-side SDK has no blocking wait; see the next row. |
-| Destroyed key can be served again; 100-key limit | Deliberate and documented in `client_side.hpp`. |
+| Destroyed full client identities stay destroyed; 100-key membership limit | Dart-compatible destruction; the membership cap is deliberate and documented in `client_side.hpp`. |
 | Bulk sizes, flush timeout, retry switch | Keep: tuning knobs with defaults. |
 
 ## Gaps in the Dart SDK itself (useful when Dart is the reference)

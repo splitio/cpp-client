@@ -99,13 +99,13 @@ std::optional<Matcher> CompileMatcher(const Json& raw, AttributeRules rules) {
         const DataType dt = ParseDataType(d.at("dataType").get<std::string>());
         m.kind = kind::Between{dt, ParseNumber(d.at("start"), dt, rules), ParseNumber(d.at("end"), dt, rules), rules};
     } else if (t == "EQUAL_TO_SET")
-        m.kind = kind::Set{SetOp::kEqualTo, ToStringSet(whitelist())};
+        m.kind = kind::Set{SetOp::kEqualTo, ToStringSet(whitelist()), rules};
     else if (t == "PART_OF_SET")
-        m.kind = kind::Set{SetOp::kPartOf, ToStringSet(whitelist())};
+        m.kind = kind::Set{SetOp::kPartOf, ToStringSet(whitelist()), rules};
     else if (t == "CONTAINS_ALL_OF_SET")
-        m.kind = kind::Set{SetOp::kContainsAll, ToStringSet(whitelist())};
+        m.kind = kind::Set{SetOp::kContainsAll, ToStringSet(whitelist()), rules};
     else if (t == "CONTAINS_ANY_OF_SET")
-        m.kind = kind::Set{SetOp::kContainsAny, ToStringSet(whitelist())};
+        m.kind = kind::Set{SetOp::kContainsAny, ToStringSet(whitelist()), rules};
     else if (t == "STARTS_WITH")
         m.kind = kind::String{StringOp::kStartsWith, Strings(whitelist())};
     else if (t == "ENDS_WITH")
@@ -117,7 +117,7 @@ std::optional<Matcher> CompileMatcher(const Json& raw, AttributeRules rules) {
         m.kind = kind::Dependency{d.at("split").get<std::string>(), d.at("treatments").get<std::vector<std::string>>()};
     } else if (t == "EQUAL_TO_BOOLEAN") {
         const Json* b = field::Optional(raw, "booleanMatcherData");
-        m.kind = kind::Boolean{b ? *b : Json()};
+        m.kind = kind::Boolean{b ? *b : Json(), rules};
     } else if (t == "MATCHES_STRING")
         m.kind = kind::Regex{std::make_shared<const CompiledRegex>(string_data())};
     else if (t == "EQUAL_TO_SEMVER")
@@ -171,31 +171,59 @@ StringSet Chars(std::string_view s) {
     return out;
 }
 
-// Python set(value): string items, plus whether a non-string hashable item was present.
-// nullopt when Python would raise TypeError.
-std::optional<std::pair<StringSet, bool>> AsSet(const MatchValue& input) {
+std::optional<std::pair<StringSet, bool>> ServerSet(const MatchValue& input) {
     if (input.attribute == nullptr) return std::make_pair(Chars(input.key), false);
-    const Json& v = *input.attribute;
-    if (v.is_string()) return std::make_pair(Chars(v.get_ref<const std::string&>()), false);
-    if (v.is_object()) {
+    const Json& value = *input.attribute;
+    if (value.is_string()) return std::make_pair(Chars(value.get_ref<const std::string&>()), false);
+    if (value.is_object()) {
         StringSet keys;
-        for (auto it = v.begin(); it != v.end(); ++it) keys.insert(it.key());
+        for (auto it = value.begin(); it != value.end(); ++it) keys.insert(it.key());
         return std::make_pair(std::move(keys), false);
     }
-    if (v.is_array()) {
-        StringSet set;
-        bool other = false;
-        for (const auto& item : v) {
-            if (item.is_string())
-                set.insert(item.get<std::string>());
-            else if (item.is_array() || item.is_object())
-                return std::nullopt;
-            else
-                other = true;
+    if (!value.is_array()) return std::nullopt;
+    StringSet set;
+    bool other = false;
+    for (const auto& item : value) {
+        if (item.is_string()) {
+            set.insert(item.get<std::string>());
+        } else if (item.is_array() || item.is_object()) {
+            return std::nullopt;
+        } else {
+            other = true;
         }
-        return std::make_pair(std::move(set), other);
     }
-    return std::nullopt;
+    return std::make_pair(std::move(set), other);
+}
+
+std::string DartToString(const Json& value) {
+    if (value.is_string()) return value.get<std::string>();
+    if (value.is_boolean()) return value.get<bool>() ? "true" : "false";
+    if (value.is_null()) return "null";
+    if (value.is_array()) {
+        std::string out = "[";
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            if (i != 0) out += ", ";
+            out += DartToString(value[i]);
+        }
+        return out + "]";
+    }
+    if (value.is_object()) {
+        std::string out = "{";
+        std::size_t i = 0;
+        for (auto it = value.begin(); it != value.end(); ++it, ++i) {
+            if (i != 0) out += ", ";
+            out += it.key() + ": " + DartToString(it.value());
+        }
+        return out + "}";
+    }
+    return value.dump();
+}
+
+std::optional<StringSet> BrowserSet(const MatchValue& input) {
+    if (input.attribute == nullptr || !input.attribute->is_array()) return std::nullopt;
+    StringSet set;
+    for (const auto& item : *input.attribute) set.insert(DartToString(item));
+    return set;
 }
 
 Int128 Truncate(const Int128& value, DataType dt, std::uint32_t unit) {
@@ -217,21 +245,23 @@ std::optional<int> Cmp(const Int128& input, const Number& value) {
     return CmpIntFloat(input, std::get<double>(value));
 }
 
-std::optional<bool> DecodeBool(const MatchValue& input) {
+std::optional<bool> DecodeBool(const MatchValue& input, AttributeRules rules) {
     if (input.attribute != nullptr && input.attribute->is_boolean()) return input.attribute->get<bool>();
     if (input.attribute != nullptr && !input.attribute->is_string()) return std::nullopt;
     std::string s = AsString(input);
     for (auto& c : s) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    const auto ws = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
-    std::size_t b = 0;
-    std::size_t e = s.size();
-    while (b < e && ws(s[b])) ++b;
-    while (e > b && ws(s[e - 1])) --e;
-    const std::string_view t(s.data() + b, e - b);
-    if (t == "true") return true;
-    if (t == "false") return false;
+    if (rules == AttributeRules::kServer) {
+        const auto ws = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+        std::size_t first = 0;
+        std::size_t last = s.size();
+        while (first < last && ws(s[first])) ++first;
+        while (last > first && ws(s[last - 1])) --last;
+        s = s.substr(first, last - first);
+    }
+    if (s == "true") return true;
+    if (s == "false") return false;
     return std::nullopt;
 }
 
@@ -378,17 +408,27 @@ std::optional<bool> MatchInput(const MatcherKind& k, const MatchValue& input) {
                Le(Cmp(v, TruncateNumber(m->end, m->data_type, 60.0)));
     }
     if (const auto* m = std::get_if<kind::Set>(&k)) {
-        const auto parsed = AsSet(input);
-        if (!parsed) return false;
-        const StringSet& set = parsed->first;
-        const bool other = parsed->second;
+        StringSet set;
+        bool other = false;
+        if (m->rules == AttributeRules::kBrowser) {
+            auto parsed = BrowserSet(input);
+            if (!parsed) return false;
+            set = std::move(*parsed);
+        } else {
+            auto parsed = ServerSet(input);
+            if (!parsed) return false;
+            set = std::move(parsed->first);
+            other = parsed->second;
+        }
         const auto in_items = [&](const std::string& s) { return m->items.count(s) > 0; };
         const auto in_set = [&](const std::string& s) { return set.count(s) > 0; };
         switch (m->op) {
             case SetOp::kEqualTo:
                 return !other && set.size() == m->items.size() && std::all_of(set.begin(), set.end(), in_items);
             case SetOp::kPartOf: return !other && !set.empty() && std::all_of(set.begin(), set.end(), in_items);
-            case SetOp::kContainsAll: return std::all_of(m->items.begin(), m->items.end(), in_set);
+            case SetOp::kContainsAll:
+                return (m->rules == AttributeRules::kServer || !m->items.empty()) &&
+                       std::all_of(m->items.begin(), m->items.end(), in_set);
             case SetOp::kContainsAny: return std::any_of(m->items.begin(), m->items.end(), in_set);
         }
         return false;
@@ -406,7 +446,7 @@ std::optional<bool> MatchInput(const MatcherKind& k, const MatchValue& input) {
         });
     }
     if (const auto* m = std::get_if<kind::Boolean>(&k)) {
-        const auto b = DecodeBool(input);
+        const auto b = DecodeBool(input, m->rules);
         return b && BoolEquals(*b, m->expected);
     }
     if (const auto* m = std::get_if<kind::Regex>(&k)) {

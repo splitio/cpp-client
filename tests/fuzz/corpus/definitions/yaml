@@ -1,0 +1,4 @@
+- my_flag:
+    treatment: "on"
+    keys: ["a","b"]
+    config: "{}"

@@ -1,0 +1,26 @@
+# Writes the version files the install rules would write and checks which requests they accept.
+# Run: cmake -DWORK_DIR=<dir> -P check-package-compat.cmake
+include(CMakePackageConfigHelpers)
+include(${CMAKE_CURRENT_LIST_DIR}/package-compat.cmake)
+
+function(check installed requested expect_compatible)
+    split_package_compatibility(${installed} mode)
+    set(file ${WORK_DIR}/${installed}-config-version.cmake)
+    write_basic_package_version_file(${file} VERSION ${installed} COMPATIBILITY ${mode})
+    set(PACKAGE_FIND_VERSION ${requested})
+    string(REGEX MATCH "^([0-9]+)\\.([0-9]+)\\.([0-9]+)" _ ${requested})
+    set(PACKAGE_FIND_VERSION_MAJOR ${CMAKE_MATCH_1})
+    set(PACKAGE_FIND_VERSION_MINOR ${CMAKE_MATCH_2})
+    set(PACKAGE_FIND_VERSION_PATCH ${CMAKE_MATCH_3})
+    include(${file})
+    if(expect_compatible AND NOT PACKAGE_VERSION_COMPATIBLE OR NOT expect_compatible AND PACKAGE_VERSION_COMPATIBLE)
+        message(FATAL_ERROR "installed ${installed}, requested ${requested}: compatible=${PACKAGE_VERSION_COMPATIBLE}, expected ${expect_compatible}")
+    endif()
+endfunction()
+
+check(0.1.0 0.1.0 TRUE)
+check(0.1.5 0.1.0 TRUE)
+check(0.2.0 0.1.0 FALSE)
+check(0.1.0 0.2.0 FALSE)
+check(1.2.0 1.0.0 TRUE)
+check(2.0.0 1.0.0 FALSE)

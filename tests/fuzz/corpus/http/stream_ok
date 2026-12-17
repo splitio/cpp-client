@@ -1,0 +1,7 @@
+HTTP/1.1 200 OK
+Content-Type: text/event-stream
+
+id:1
+event:message
+data:{"data":"{}"}
+

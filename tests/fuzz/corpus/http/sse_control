@@ -1,0 +1,3 @@
+event:message
+data:{"data":"{\"type\":\"CONTROL\",\"controlType\":\"STREAMING_PAUSED\"}"}
+

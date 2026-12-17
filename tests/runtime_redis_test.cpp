@@ -731,6 +731,55 @@ SPLIT_TEST(redis_fake_list_writes_work_on_redis_6_and_set_the_ttl_once) {
     }
 }
 
+SPLIT_TEST(redis_fake_expire_error_replies_are_logged_and_the_write_still_succeeds) {
+    const IgnoreSigpipe guard;
+    // The user may write lists but not set TTLs: Redis answers EXPIRE with an error reply.
+    std::mutex mutex;
+    std::map<int, std::vector<std::string>> queued;
+    FakeRedis node([&](int conn, const std::vector<std::string>& cmd) -> FakeRedis::Reply {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (cmd[0] == "MULTI") {
+            queued[conn].clear();
+            return {"+OK\r\n"};
+        }
+        if (cmd[0] == "EXEC") {
+            const auto names = queued[conn];
+            queued.erase(conn);
+            std::string out = "*" + std::to_string(names.size()) + "\r\n";
+            for (const auto& name : names) out += name == "TTL" ? ":-2\r\n" : ":1\r\n";
+            return {out};
+        }
+        if (queued.count(conn) > 0) {
+            queued[conn].push_back(cmd[0]);
+            return {"+QUEUED\r\n"};
+        }
+        if (cmd[0] == "EXPIRE" && cmd[1].find("events") != std::string::npos) {
+            return {"-NOPERM User has no permissions to run the 'expire' command\r\n"};
+        }
+        return {":1\r\n"};
+    });
+    std::mutex log_mutex;
+    std::vector<std::string> lines;
+    Logger logger{[&](LogLevel, const std::string& message) {
+        std::lock_guard<std::mutex> lock(log_mutex);
+        lines.push_back(message);
+    }};
+    RedisBackend backend(Local(node.port()), logger);
+    backend.write(
+        {Write{Write::Kind::kImpressions, {"i0"}, {}, {}, {}}, Write{Write::Kind::kEvents, {"e0"}, {}, {}, {}}});
+    CHECK_EQ(node.Count("RPUSH"), 2);
+    CHECK_EQ(node.Count("EXPIRE"), 2);
+    std::lock_guard<std::mutex> lock(log_mutex);
+    int ttl_warnings = 0;
+    for (const auto& l : lines) {
+        if (l.find("Could not set the TTL of") == std::string::npos) continue;
+        ++ttl_warnings;
+        CHECK(l.find("SPLITIO.events") != std::string::npos);
+        CHECK(l.find("NOPERM") != std::string::npos);
+    }
+    CHECK_EQ(ttl_warnings, 1);
+}
+
 SPLIT_TEST(redis_fake_idle_connection_closed_by_the_server_is_not_reused) {
     const IgnoreSigpipe guard;
     // The server closes connections once idle, here right after PING.

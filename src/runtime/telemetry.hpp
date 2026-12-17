@@ -66,6 +66,8 @@ inline constexpr std::size_t kMaxTags = 10;
 
 // `get_latency_bucket_index`: first bucket whose bound is at least `latency_us`.
 std::size_t LatencyBucket(std::int64_t latency_us);
+// The same bucket for a latency in milliseconds, converted to microseconds without overflow.
+std::size_t LatencyBucketMs(std::int64_t latency_ms);
 
 // Backend resource of an HTTP call (`HTTPExceptionsAndLatencies`).
 enum class HttpResource { kSplit, kSegment, kImpression, kImpressionCount, kEvent, kTelemetry, kToken };

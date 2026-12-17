@@ -110,7 +110,7 @@ std::string Metadata::event(const core::Event& e) const {
 }
 
 std::string Metadata::LatencyField(Operation operation, std::int64_t latency_ms) const {
-    return Field() + "/" + MethodValue(operation) + "/" + std::to_string(LatencyBucket(latency_ms));
+    return Field() + "/" + MethodValue(operation) + "/" + std::to_string(LatencyBucketMs(latency_ms));
 }
 
 std::string Metadata::ExceptionField(Operation operation) const { return Field() + "/" + MethodValue(operation); }

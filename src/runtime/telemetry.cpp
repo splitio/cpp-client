@@ -52,6 +52,8 @@ std::size_t LatencyBucket(std::int64_t latency_us) {
     return std::min<std::size_t>(static_cast<std::size_t>(it - kBuckets.begin()), kLatencyBuckets - 1);
 }
 
+std::size_t LatencyBucketMs(std::int64_t latency_ms) { return LatencyBucket(MillisToMicros(latency_ms)); }
+
 void TelemetryStorage::RecordCounter(Counter counter, std::int64_t amount) {
     std::lock_guard<std::mutex> lock(mutex_);
     counters_[static_cast<std::size_t>(counter)] += amount;
@@ -64,7 +66,7 @@ std::int64_t TelemetryStorage::counter(Counter counter) const {
 
 void TelemetryStorage::RecordLatency(Operation operation, std::int64_t latency_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ++method_latencies_[Index(operation)][LatencyBucket(MillisToMicros(latency_ms))];
+    ++method_latencies_[Index(operation)][LatencyBucketMs(latency_ms)];
 }
 
 void TelemetryStorage::RecordException(Operation operation) {
@@ -74,7 +76,7 @@ void TelemetryStorage::RecordException(Operation operation) {
 
 void TelemetryStorage::RecordSyncLatency(HttpResource resource, std::int64_t latency_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
-    ++http_latencies_[Index(resource)][LatencyBucket(MillisToMicros(latency_ms))];
+    ++http_latencies_[Index(resource)][LatencyBucketMs(latency_ms)];
 }
 
 void TelemetryStorage::RecordSuccessfulSync(HttpResource resource, std::int64_t timestamp_ms) {

@@ -3,6 +3,7 @@
 // formats written for the Synchronizer, a storage that never answers, and a wrapper that misbehaves.
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -338,6 +339,11 @@ SPLIT_TEST(consumer_payloads_match_what_the_synchronizer_reads) {
     for (const auto& [method, name] : names) CHECK_EQ(std::string(MethodValue(Operation::Eval(method))), name);
     CHECK_EQ(m.ExceptionField(Operation::TrackCall()), "cpp-1.0/host-a/10.0.0.1/track");
     CHECK_EQ(m.LatencyField(Operation::Eval(Method::kTreatment), 0), "cpp-1.0/host-a/10.0.0.1/treatment/0");
+    // The latency is in milliseconds and the buckets in microseconds: 900 ms falls in the 985261 µs bucket.
+    CHECK_EQ(m.LatencyField(Operation::Eval(Method::kTreatment), 2), "cpp-1.0/host-a/10.0.0.1/treatment/2");
+    CHECK_EQ(m.LatencyField(Operation::Eval(Method::kTreatment), 900), "cpp-1.0/host-a/10.0.0.1/treatment/17");
+    CHECK_EQ(m.LatencyField(Operation::TrackCall(), std::numeric_limits<std::int64_t>::max()),
+             "cpp-1.0/host-a/10.0.0.1/track/22");
     CHECK_EQ(m.InitConfig(2, 1, "pluggable"), R"({"aF": 2, "rF": 1, "sT": "pluggable", "oM": 1, "t": []})");
 
     split::core::UniqueKeysTracker tracker(10);

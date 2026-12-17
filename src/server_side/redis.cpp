@@ -721,7 +721,16 @@ void RedisBackend::write(const std::vector<Write>& writes) {
     }
     if (expire.empty()) return;
     try {
-        Pipeline(expire, true);
+        // A refused command (NOPERM, READONLY, ...) comes back as an error reply, not an exception, and would
+        // otherwise leave the key without a TTL.
+        const auto replies = Pipeline(expire, true);
+        for (std::size_t i = 0; i < keys.size(); ++i) {
+            if (i >= replies.size()) {
+                logger_.Warning("Could not set the TTL of " + keys[i] + ": no reply from Redis");
+            } else if (replies[i].type == RedisReply::Type::kError) {
+                logger_.Warning("Could not set the TTL of " + keys[i] + ": " + replies[i].str);
+            }
+        }
     } catch (const StoreError& e) {
         std::string list;
         for (const auto& k : keys) list += (list.empty() ? "" : ", ") + k;

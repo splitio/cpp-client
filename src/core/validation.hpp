@@ -59,8 +59,7 @@ void WarnFlagNotFound(Logs& logs, const std::string& op, std::string_view flag);
 std::optional<std::vector<std::string>> ValidateFeatureFlagsGetTreatments(
     Logs& logs, const std::string& op, const Input& flags, AttributeRules rules = AttributeRules::kServer);
 // Names that get a `control` result when a `GetTreatments*` call cannot evaluate.
-std::vector<std::string> ControlTreatmentNames(const Input& flags,
-                                                AttributeRules rules = AttributeRules::kServer);
+std::vector<std::string> ControlTreatmentNames(const Input& flags, AttributeRules rules = AttributeRules::kServer);
 std::optional<Input> ValidateAttributes(Logs& logs, const Input& attributes, const std::string& op,
                                         AttributeRules rules = AttributeRules::kServer);
 std::optional<std::string> ValidateTrackKey(Logs& logs, const Input& key,

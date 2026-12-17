@@ -106,9 +106,7 @@ bool SplitClient::Track(const std::string& traffic_type, const std::string& even
 
 bool SplitClient::Flush(std::chrono::milliseconds timeout) const { return inner_->Flush(timeout); }
 
-void SplitClient::On(SdkEvent event, EventHandler handler) const {
-    inner_->On(key_, event, std::move(handler));
-}
+void SplitClient::On(SdkEvent event, EventHandler handler) const { inner_->On(key_, event, std::move(handler)); }
 
 bool SplitClient::IsReady() const { return inner_->KeyReady(key_); }
 

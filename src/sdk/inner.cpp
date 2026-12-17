@@ -42,9 +42,7 @@ std::string ClientScope(const Key& key) {
     return scope + id.second;
 }
 
-std::string MatchingFromScope(const std::string& scope) {
-    return scope.substr(0, scope.find('\0'));
-}
+std::string MatchingFromScope(const std::string& scope) { return scope.substr(0, scope.find('\0')); }
 
 // Throws SdkError for an invalid SDK key. Warnings go to `logger`.
 void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
@@ -103,8 +101,8 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     edition.Validate(product, source, normalized_device, normalized_bucketing, logger);
 
     core::Logs logs;
-    Sanitized sanitized = Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore,
-                                   normalized_device);
+    Sanitized sanitized =
+        Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore, normalized_device);
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = logger;
@@ -196,9 +194,8 @@ void Inner::StartFromFmeCloud(runtime::RuntimeConfig rc) {
         dispatcher_->AddScope(ScopeOf(first));
         runtime_->OnReady([this] { OnFlagsReady(); });
         runtime_->OnMembershipsLoaded([this](const std::string& key) { OnMembershipsLoaded(key); });
-        runtime_->OnKeySegmentsUpdated([this](const std::string& key, const runtime::NameSet&) {
-            OnKeySegmentsUpdated(key);
-        });
+        runtime_->OnKeySegmentsUpdated(
+            [this](const std::string& key, const runtime::NameSet&) { OnKeySegmentsUpdated(key); });
         // The cache holds the first key only.
         runtime_->OnReadyFromCache([this, first] {
             dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyFromCache, ScopeOf(first),
@@ -399,7 +396,8 @@ void Inner::OnKeySegmentsUpdated(const std::string& key) {
 std::shared_ptr<Inner> Inner::SharedNoOp() {
     std::lock_guard<std::mutex> lock(noop_mutex_);
     if (!shared_noop_) {
-        shared_noop_ = CreateNoOp(logger_, fallback_config_, IsDestroyed() ? std::chrono::milliseconds{0} : ready_timeout_);
+        shared_noop_ =
+            CreateNoOp(logger_, fallback_config_, IsDestroyed() ? std::chrono::milliseconds{0} : ready_timeout_);
     }
     return shared_noop_;
 }
@@ -723,8 +721,7 @@ core::Input NamesInput(const std::vector<std::string>& names) {
 }  // namespace
 
 template <typename R, typename Run, typename Fallback>
-R Inner::Evaluate(core::Method method, const Key& key, const Attributes* attributes, Fallback fallback,
-                  Run run) {
+R Inner::Evaluate(core::Method method, const Key& key, const Attributes* attributes, Fallback fallback, Run run) {
     if (ForkedCall(core::MethodName(method))) return fallback();
     const core::SdkState st = StateFor(key);
     if (st == core::SdkState::kNotReady) telemetry_->RecordNotReadyUsage();
@@ -827,8 +824,7 @@ bool Inner::Track(const Key& key, const std::string& traffic_type, const std::st
         const core::Client client(st, *snap, *evaluator_, options_, runtime::NowMs());
         auto outcome =
             client.Track(core::Input::string(key.matching_key), core::Input::string(traffic_type),
-                         core::Input::string(event_type),
-                         value ? core::Input::Floating(*value) : core::Input::Null(),
+                         core::Input::string(event_type), value ? core::Input::Floating(*value) : core::Input::Null(),
                          properties ? core::Input::FromJson(ToJson(*properties)) : core::Input::Null());
         Emit(logger_, outcome.logs);
         return outcome.result && RecordEvent(std::move(*outcome.result), ElapsedMs(start));

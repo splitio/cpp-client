@@ -65,14 +65,13 @@ SPLIT_TEST(validate_key_rules) {
     CHECK(logs.empty());
 
     logs.clear();
-    CHECK(!ValidateKey(logs, Input::string("\xEF\xBB\xBF"), "get_treatment",
-                       split::core::AttributeRules::kBrowser));
+    CHECK(!ValidateKey(logs, Input::string("\xEF\xBB\xBF"), "get_treatment", split::core::AttributeRules::kBrowser));
     CHECK(OnlyLog(logs, LogLevel::kError, "get_treatment: you passed an empty key, key must be a non-empty string."));
 
     logs.clear();
     const std::string padded(249, 'k');
-    const auto trimmed = ValidateKey(logs, Input::string(" " + padded + " "), "get_treatment",
-                                     split::core::AttributeRules::kBrowser);
+    const auto trimmed =
+        ValidateKey(logs, Input::string(" " + padded + " "), "get_treatment", split::core::AttributeRules::kBrowser);
     CHECK(trimmed && trimmed->matching == padded);
     CHECK(logs.empty());
 
@@ -216,9 +215,9 @@ SPLIT_TEST(validate_limits_are_inclusive_at_their_edges) {
     CHECK_EQ(ValidateProperties(logs, Input::Null(), "track", split::core::AttributeRules::kBrowser).size,
              std::size_t{1024});
     logs.clear();
-    const auto mixed = ValidateProperties(
-        logs, Input::Map({"n", "b"}, {Input::Integer(Int128::FromI64(1)), Input::boolean(true)}), "track",
-        split::core::AttributeRules::kBrowser);
+    const auto mixed =
+        ValidateProperties(logs, Input::Map({"n", "b"}, {Input::Integer(Int128::FromI64(1)), Input::boolean(true)}),
+                           "track", split::core::AttributeRules::kBrowser);
     CHECK(mixed.valid);
     CHECK_EQ(mixed.size, std::size_t{1040});
 

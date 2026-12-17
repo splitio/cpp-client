@@ -82,12 +82,11 @@ struct Logs {
 // Localhost over a JSON file with f1 (on, set s1) and f2 (off, set s2).
 split::server_side::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs = std::make_shared<Logs>()) {
     const auto dir = MakeTempDir();
-    const Json flags{
-        {"ff",
-         {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"}, "fallback")})},
-          {"s", -1},
-          {"t", 10}}},
-        {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
+    const Json flags{{"ff",
+                      {{"d", Json::array({MakeFlag("f1", "on", {"s1"}), MakeFlag("f2", "off", {"s2"}, "fallback")})},
+                       {"s", -1},
+                       {"t", 10}}},
+                     {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
     split::server_side::Config config;
     config.split_file = (dir / "flags.json").string();

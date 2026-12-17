@@ -278,8 +278,7 @@ void WarnFlagNotFound(Logs& logs, const std::string& op, std::string_view flag) 
 }
 
 std::optional<std::vector<std::string>> ValidateFeatureFlagsGetTreatments(Logs& logs, const std::string& op,
-                                                                          const Input& flags,
-                                                                          AttributeRules rules) {
+                                                                          const Input& flags, AttributeRules rules) {
     const std::string empty_message = op + ": feature flag names must be a non-empty array.";
     if (flags.kind() != InputKind::kList || flags.items().empty()) {
         AddError(logs, empty_message);

@@ -244,6 +244,29 @@ SPLIT_TEST(client_side_clients_are_bound_to_their_key) {
     factory.Destroy();
 }
 
+// As in the JavaScript and Dart client-side SDKs, a factory serves any number of keys: the ones past 100
+// (the old cap) get real clients that load their own memberships, not the client that does nothing.
+SPLIT_TEST(client_side_factory_serves_more_than_one_hundred_keys) {
+    constexpr int kKeys = 120;
+    Backend backend;
+    backend.MakeVip("user-110");
+    auto logs = std::make_shared<Logs>();
+    auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "user-0", backend.Config(logs));
+    CHECK(split_test::Ready(factory, 10s));
+
+    std::vector<split::client_side::SplitClient> clients;
+    for (int i = 1; i < kKeys; ++i) clients.push_back(factory.client("user-" + std::to_string(i)));
+    for (const auto& client : clients) CHECK(split_test::Ready(client, 10s));
+    CHECK_EQ(factory.client("user-110").GetTreatment("vip"), "on");
+    CHECK_EQ(factory.client("user-119").GetTreatment("vip"), "off");
+    CHECK_EQ(factory.client("user-1").GetTreatment("vip"), "off");
+    {
+        std::lock_guard<std::mutex> lock(logs->mutex);
+        for (const auto& line : logs->lines) CHECK(line.find("could not be added") == std::string::npos);
+    }
+    factory.Destroy();
+}
+
 SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     Backend backend;
     backend.MakeVip("alice");

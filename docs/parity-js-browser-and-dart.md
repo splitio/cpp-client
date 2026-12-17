@@ -26,7 +26,7 @@ Dart is used as the reference.
 | `getTreatmentsByFlagSet` (one set) and `...WithConfigByFlagSet` | Yes | **No**: only the `...ByFlagSets` (list) forms | Yes |
 | `getTreatmentsByFlagSets`, `...WithConfigByFlagSets` | Yes | Yes | Yes |
 | `track` argument order | `track(trafficType, eventType, value?, properties?)` | `track(eventType, trafficType, {value, properties})` | `Track(traffic_type, event_type, value, properties)`: the JavaScript order, not Dart's |
-| Several keys per factory | `factory.client(key)` | `factory.client([key])` | `factory.client(key)`, up to 100 |
+| Several keys per factory | `factory.client(key)` | `factory.client([key])` | `factory.client(key)`, no limit |
 | Attributes bound to the client (`setAttribute`, `getAttribute(s)`, `clearAttributes`) | **Yes** | No; the Dart spec says it must not exist | No |
 | Attributes per call, evaluation options (properties) | Yes | Yes | Yes |
 | `Flush` without destroying | No client `flush` in the types | Yes | Yes |
@@ -86,7 +86,7 @@ Against Dart the list is empty: every Dart client-side feature has a C++ counter
 | TLS pinning, custom CA, client certificate, proxy | Keep: needed on devices. Neither SDK has certificate pinning in its config (Android and iOS do, per `client-side-parity.md`). |
 | `BlockUntilReady` (throws on timeout) | Server-side only: Go, Java, Ruby and Python have the same blocking wait (`BlockUntilReady`, `blockUntilReady`, `block_until_ready`). JavaScript and Dart (the client-side SDKs) are asynchronous and have none, so the client-side SDK has none either: it was removed from `client_side::SplitClient` and from client-side factories (December 2026). |
 | `WaitUntilReady` (returns false on timeout) | Removed (20 November 2026): no other SDK has it. Hosts without exceptions poll `IsReady()` or use the `kSdkReady` event. The client-side SDK has no blocking wait; see the next row. |
-| Destroyed full client identities stay destroyed; 100-key membership limit | Dart-compatible destruction; the membership cap is deliberate and documented in `client_side.hpp`. |
+| Destroyed full client identities stay destroyed | Dart-compatible destruction. There is no cap on the number of keys, as in JavaScript and Dart (the 100-key cap was removed in December 2026). |
 | Bulk sizes, flush timeout, retry switch | Keep: tuning knobs with defaults. |
 
 ## Gaps in the Dart SDK itself (useful when Dart is the reference)

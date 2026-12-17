@@ -16,7 +16,6 @@ bool KeyRegistry::Add(const std::string& key) {
         return true;
     }
     if (std::find(others_.begin(), others_.end(), key) != others_.end()) return false;
-    if (others_.size() + (bootstrap_served_ ? 1 : 0) >= kMaxKeys) return false;
     others_.push_back(key);
     ++version_;
     return true;

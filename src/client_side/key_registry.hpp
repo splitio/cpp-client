@@ -7,22 +7,19 @@
 #include <string>
 #include <vector>
 
-#include "runtime/flavor.hpp"
-
 namespace split::runtime {
 
 // The matching keys a client-side SDK serves. The first one, the bootstrap key, is given when the
 // factory is created and lives as long as it does. Others are added and removed as the application
-// asks for clients of other keys. Safe to call from any thread.
+// asks for clients of other keys. There is no limit on their number, as in the JavaScript and Dart
+// client-side SDKs. Safe to call from any thread.
 class KeyRegistry {
 public:
-    static constexpr std::size_t kMaxKeys = kMaxClientKeys;
-
     explicit KeyRegistry(std::string bootstrap_key);
 
     const std::string& bootstrap_key() const noexcept { return bootstrap_key_; }
 
-    // True when `key` was not served and is now. False when it already was or the limit is reached.
+    // True when `key` was not served and is now. False when it already was.
     bool Add(const std::string& key);
     // True when `key` was served and no longer is. The bootstrap key cannot be removed.
     bool Remove(const std::string& key);

@@ -11,6 +11,8 @@ service. Requires `split-commons`.
 - `split::client_side::SplitFactory` (`client()`, `client(key)`), `SplitClient` (bound to its key), `Config`.
 - Headers in `split/client_side.hpp` and `split/client_side/config.hpp`.
 - `Create` never throws; an invalid key gives a client that does nothing.
+- No limit on the number of keys a factory serves, as in the Dart and JavaScript client SDKs. The 100-key cap
+  (where `client(key)` for the 101st key returned a client that did nothing) is removed.
 - No blocking wait: like the Dart and JavaScript client SDKs, the client-side SDK is asynchronous. Wait with
   `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::ready_timeout`) or poll `IsReady()`. `SplitClient::BlockUntilReady`,
   `Factory::BlockUntilReady` on a client-side factory and `SplitManager::BlockUntilReady` do not exist; `BlockUntilReady`

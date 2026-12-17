@@ -17,7 +17,7 @@ Verdicts: **MATCH**, **INTENTIONAL-DIFFERENCE** (a reason is written in the note
 | # | Behaviour | Doc source | C++ implementation | C++ test | Verdict | Note |
 |---|---|---|---|---|---|---|
 | 1 | Client-side SDK is bound to one key per client, with an optional bucketing key | SDK Basics; HDH JS/Browser "Instantiate the SDK" | `include/split/types.hpp` `Key`; `src/sdk/client_side.cpp` `SplitClient` (key_) | `client_side_clients_are_bound_to_their_key` | MATCH | |
-| 2 | `factory.client(key)` creates more clients that share the factory (no hard limit, 1-2 recommended) | HDH JS "no limitation, we recommend 1 or 2" | `src/runtime/key_registry.hpp:19` `kMaxKeys = 100`; `key_registry.cpp:13`; `inner.cpp:358-377` (error text at :374) | `key_registry_stops_at_its_limit` | INTENTIONAL-DIFFERENCE | Each key costs memberships polling and a stream subscription on a device. The 101st key gets the NoOp client and an error log. Documented in `client_side.hpp:42` and `docs/client-side-parity.md` row 1; README names the cap. |
+| 2 | `factory.client(key)` creates more clients that share the factory (no hard limit, 1-2 recommended) | HDH JS "no limitation, we recommend 1 or 2" | `src/client_side/key_registry.cpp` `Add` has no cap | `key_registry_has_no_limit` | CONFORMS | The 100-key cap was removed in December 2026 to match JavaScript and Dart. `client_side.hpp` recommends keeping the number small. |
 | 3 | Asking for the same key again returns a client on the same state | JS docs (one client per key); Dart `factory.client(key)` caches | `client_side.hpp:157`; `inner.cpp:358-377` | `sdk_layer_a_destroyed_key_asked_for_again_is_served_again` | MATCH | The registration is keyed by matching key only, so two `Key(m, b1)` / `Key(m, b2)` handles share readiness and memberships. Each handle keeps its own bucketing key for evaluation. Dart makes one client per `m#b`. Not documented, harmless. |
 | 4 | Invalid key gives a NoOp client, an ERROR log, and never throws | SDK Spec template (never throw); Dart spec §16 | `inner.cpp:58-66` `ValidIdentity`, `inner.cpp:352` `SharedNoOp`; `client_side.cpp` `SplitFactory::client` | `sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error`; `an_invalid_key_gets_a_client_that_does_nothing` | MATCH | One shared NoOp inner for all invalid keys (verified at `inner.cpp:352-356`). |
 | 5 | Key max 250 chars, for both the matching and the bucketing key | Task brief (Thin spec / HDH validation) | `src/core/validation.cpp:15,145-150,190-211` | `sdk_layer_client_validates_the_matching_and_the_bucketing_key`; `validate_limits_are_inclusive_at_their_edges` | MATCH | 250 is accepted, 251 rejected. C++ counts code points. JS/Dart count UTF-16 units, so astral characters (emoji) differ. Only matters at the edge. |
@@ -152,7 +152,6 @@ Status: all five are closed in code with tests (rows 36, 34, 38, 41 and 7). The 
 
 | Difference (row) | Already documented? |
 |---|---|
-| 100-key cap (2) | Yes: `client_side.hpp:42`, `docs/client-side-parity.md`, README |
 | Blocking wait on the client side (49) | No: removed (December 2026); `client_side.hpp` has events and `IsReady()` only |
 | Localhost, redis and storage wrapper not supported (74) | Yes: `client_side.hpp:20` |
 | 429 and 408 are retried (65) | Yes: README, `client_side.hpp`, `api.hpp` |

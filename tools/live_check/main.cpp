@@ -792,7 +792,7 @@ int Parity(split::client_side::SplitFactory& factory, int argc, char** argv) {
                 ++lines;
             }
         }
-        client.Destroy();  // a factory serves at most 100 keys at once
+        client.Destroy();  // each served key costs a memberships fetch per poll
     }
     Say("wrote " + std::to_string(lines) + " lines for " + std::to_string(flags.size()) + " flags");
     return 0;

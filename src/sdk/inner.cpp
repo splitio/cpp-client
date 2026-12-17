@@ -470,9 +470,7 @@ bool Inner::AddKey(std::string key, std::optional<std::string> bucketing_key, Ke
     }
     clients_.erase(id);
     dispatcher_->RemoveScope(scope);
-    logger_.Error("client: the key could not be added: this factory serves at most " +
-                  std::to_string(runtime::kMaxClientKeys) +
-                  " keys (destroy a client you no longer need first), or a thread could not be started");
+    logger_.Error("client: the key could not be added: the factory is stopping or a thread could not be started");
     return false;
 }
 

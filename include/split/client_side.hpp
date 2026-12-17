@@ -39,14 +39,13 @@
 // trimming. The trimmed key is used for membership, evaluation, impressions and events, as in Dart.
 // An evaluation with a key over 250 characters returns control, logs an error and records no impression.
 //
-// Limit. Each factory serves at most 100 keys at a time (the first one included), because every key costs a
-// memberships fetch per poll and a share of the streaming token. Asking for the 101st logs an error and
-// returns a client that does nothing, as for an invalid key; nothing else is affected. Destroying a client
-// (Destroy()) frees its slot.
+// Number of keys. A factory serves any number of keys, as in the JavaScript and Dart client-side SDKs. Each
+// key costs a memberships fetch per poll and a share of the streaming token, so keep the number small (one
+// or two, as the JavaScript documentation recommends) and Destroy() clients of keys no longer needed.
 //
 // Readiness timeout. Config::ready_timeout starts when the factory is created and fires kSdkReadyTimedOut
 // for each key that is not ready by then, whether or not anyone waits; see Config::ready_timeout. The client
-// that a factory hands out for an invalid key, or past the key limit, is a NoOp client: it never becomes ready
+// that a factory hands out for an invalid key is a NoOp client: it never becomes ready
 // and fires kSdkReadyTimedOut after the configured timeout. Factory Destroy() cancels that timer.
 //
 // Differences from the other SDKs, each on purpose:
@@ -194,7 +193,7 @@ public:
     // The client of another key. The key starts being served: its memberships are fetched in the
     // background and the streaming connection is renewed to cover it. Returns at once; use
     // SplitClient::On(kSdkReady) or IsReady() to wait. Asking again for a served key returns a handle to the same
-    // registration. An invalid key (see "Keys" above), a factory serving 100 keys or a destroyed factory
+    // registration. An invalid key (see "Keys" above) or a destroyed factory
     // logs an error and returns a client that does nothing, like a failed Create; all of them share one
     // such client per factory. Never throws.
     SplitClient client(const Key& key) const;

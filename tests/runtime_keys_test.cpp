@@ -130,13 +130,18 @@ SPLIT_TEST(key_registry_retires_and_readds_bootstrap) {
     CHECK((keys.Keys() == std::vector<std::string>{"first", "second"}));
 }
 
-SPLIT_TEST(key_registry_stops_at_its_limit) {
+// No cap on the number of keys, as in the JavaScript and Dart client-side SDKs.
+SPLIT_TEST(key_registry_has_no_limit) {
+    constexpr std::size_t kMany = 250;
     KeyRegistry keys("k0");
-    for (std::size_t i = 1; i < KeyRegistry::kMaxKeys; ++i) CHECK(keys.Add("k" + std::to_string(i)));
-    CHECK(!keys.Add("one-too-many"));
-    CHECK_EQ(keys.Keys().size(), KeyRegistry::kMaxKeys);
+    for (std::size_t i = 1; i < kMany; ++i) CHECK(keys.Add("k" + std::to_string(i)));
+    CHECK(keys.Add("one-more"));
+    CHECK_EQ(keys.Keys().size(), kMany + 1);
+    CHECK(!keys.Add("k5"));
     CHECK(keys.Remove("k5"));
-    CHECK(keys.Add("one-too-many"));
+    CHECK(!keys.Contains("k5"));
+    CHECK(keys.Add("k5"));
+    CHECK_EQ(keys.Keys().size(), kMany + 1);
 }
 
 SPLIT_TEST(client_flavor_serves_and_authenticates_for_every_key_of_its_registry) {

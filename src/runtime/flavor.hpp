@@ -19,10 +19,6 @@ namespace split::runtime {
 
 struct CacheConfig;
 
-// Most matching keys one client-side factory serves. Each key costs a memberships fetch on every poll
-// and a share of the streaming token, so the number is bounded.
-inline constexpr std::size_t kMaxClientKeys = 100;
-
 // The standalone backend serves two products: the server-side SDK, which evaluates for any key,
 // and the client-side SDK, which evaluates for one key fixed at creation (a device). Everything
 // else in the runtime is shared. A Flavor is the one place that says how they differ, so the

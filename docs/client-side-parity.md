@@ -15,7 +15,7 @@ backend.
 | Client-side SDK key, never a server key | Yes | Yes (documented; not detectable) |
 | Rules downloaded from `/splitChanges`, evaluated in-process | Yes | Yes |
 | Segments from `/memberships/{key}` only, never `/segmentChanges` | Yes | Yes |
-| One client bound to one matching key; several keys per factory (JavaScript, Java, Dart: `factory.client(key)`) | Yes | Yes: `factory.client()` and `factory.client(key)`, up to 100 keys, readiness and events per key |
+| One client bound to one matching key; several keys per factory (JavaScript, Java, Dart: `factory.client(key)`) | Yes | Yes: `factory.client()` and `factory.client(key)`, any number of keys, readiness and events per key |
 | Impressions (optimized, debug, none), events, listener, `Destroy()` flush | Yes | Yes |
 | Fallback treatments, flag sets, flag-set filter, `sync_enabled` | Yes | Yes |
 | Ready timeout that keeps retrying, `SDK_UPDATE` with metadata | Yes | Yes |

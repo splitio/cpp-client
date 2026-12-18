@@ -10,7 +10,7 @@
 //
 // A server-side factory takes a server-side SDK key and serves any key: the key is passed on every
 // call. It synchronizes with Harness and keeps definitions in memory. The SDK key "localhost" reads
-// Config::split_file and sends nothing; Config::redis and Config::storage_wrapper select consumer
+// Config::set_split_file and sends nothing; Config::redis and Config::set_storage_wrapper select consumer
 // mode. Use a client-side key with <split/client_side.hpp> instead; the SDK cannot tell the two
 // kinds apart from the string.
 
@@ -32,7 +32,7 @@ public:
     explicit SplitFactory(const std::string& sdk_key, const Config& config = {});
 
     // Never throws. When the constructor would throw, the problem is logged (through
-    // Config::logger, or to stderr) and the result is a factory that does nothing: IsDestroyed() is
+    // Config::set_logger, or to stderr) and the result is a factory that does nothing: IsDestroyed() is
     // true, evaluations return control, tracking returns false and nothing is sent.
     static SplitFactory Create(const std::string& sdk_key, const Config& config = {});
 

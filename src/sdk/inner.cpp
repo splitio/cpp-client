@@ -103,7 +103,7 @@ std::optional<Key> NormalizedIdentity(const std::string& matching, const std::op
     return MakeKey(key->matching, key->bucketing);
 }
 
-std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonConfig& config,
+std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonSettings& config,
                                      const ProductConfig& product, const std::optional<std::string>& device_key,
                                      const std::optional<std::string>& bucketing_key) {
     const auto created = std::chrono::steady_clock::now();
@@ -159,7 +159,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonConfig& config, bool client_side) {
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonSettings& config, bool client_side) {
     core::FallbackTreatmentsConfig fallback;
     try {
         // Warnings are dropped: the failed Create already reported what it could.
@@ -214,7 +214,7 @@ std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackT
     return inner;
 }
 
-void Inner::StartFromLocalFile(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+void Inner::StartFromLocalFile(const Edition& edition, const CommonSettings& config, const ProductConfig& product,
                                runtime::RuntimeConfig rc) {
     local_ = edition.MakeLocalFile(config, product, rc, dispatcher_->Sink(), logger_);
     telemetry_ = local_->telemetry();

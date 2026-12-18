@@ -302,26 +302,27 @@ struct DeviceBackend {
 };
 
 // A client-side configuration plus the device key to create its factory with.
-struct DeviceConfig : split::client_side::Config {
+struct DeviceConfig {
+    split::client_side::Config config;
     std::string key;
 };
 
 split::client_side::SplitFactory MakeDeviceFactory(const std::string& sdk_key, const DeviceConfig& config) {
-    return split::client_side::SplitFactory(sdk_key, config.key, config);
+    return split::client_side::SplitFactory(sdk_key, config.key, config.config);
 }
 
 DeviceConfig MakeDeviceConfig(const DeviceBackend& backend, const std::string& key, const std::shared_ptr<Logs>& logs) {
     DeviceConfig config;
     config.key = key;
-    config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
-    config.streaming_enabled = false;
-    config.features_refresh_rate = 50ms;
-    config.segments_refresh_rate = 50ms;
-    config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.logger = [logs](split::LogLevel, const std::string& message) {
+    config.config.set_split_proxy(backend.server->Url());
+    config.config.set_streaming_enabled(false);
+    config.config.set_features_refresh_rate(50ms);
+    config.config.set_segments_refresh_rate(50ms);
+    config.config.set_impressions_mode(split::ImpressionsMode::kDebug);
+    config.config.set_logger([logs](split::LogLevel, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.push_back(message);
-    };
+    });
     return config;
 }
 
@@ -333,7 +334,7 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
     auto logs = std::make_shared<Logs>();
     const DeviceConfig config = MakeDeviceConfig(backend, "dev-1", logs);
 
-    auto created = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", config);
+    auto created = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", config.config);
     CHECK(created.ok() && !created.error);
     split_test::AwaitReady(*created.value, 10s);
     CHECK_EQ(created.value->client().key().matching_key, "dev-1");
@@ -341,28 +342,28 @@ SPLIT_TEST(device_factory_try_create_returns_the_factory_or_the_error_without_th
     created.value->Destroy();
 
     // Each condition the constructor rejects comes back as an error of the same kind.
-    const auto bad_sdk_key = split::client_side::SplitFactory::TryCreate("", "dev-1", config);
+    const auto bad_sdk_key = split::client_side::SplitFactory::TryCreate("", "dev-1", config.config);
     CHECK(!bad_sdk_key.ok() && bad_sdk_key.error->kind() == split::SdkError::Kind::kInvalidSdkKey);
-    const auto bad_device_key = split::client_side::SplitFactory::TryCreate("device-sdk-key", "", config);
+    const auto bad_device_key = split::client_side::SplitFactory::TryCreate("device-sdk-key", "", config.config);
     CHECK(!bad_device_key.ok() && bad_device_key.error->kind() == split::SdkError::Kind::kStart);
-    const auto localhost = split::client_side::SplitFactory::TryCreate("localhost", "dev-1", config);
+    const auto localhost = split::client_side::SplitFactory::TryCreate("localhost", "dev-1", config.config);
     CHECK(!localhost.ok() && localhost.error->kind() == split::SdkError::Kind::kStart);
     DeviceConfig no_limit = config;
-    no_limit.device_max_response_bytes = 0;
-    const auto zero_limit = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", no_limit);
+    no_limit.config.set_device_max_response_bytes(0);
+    const auto zero_limit = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", no_limit.config);
     CHECK(!zero_limit.ok() && zero_limit.error->kind() == split::SdkError::Kind::kStart);
 
     // A pin that cannot be applied is rejected at creation instead of leaving the host unpinned.
     for (const std::vector<std::string>& pins : std::vector<std::vector<std::string>>{{}, {""}, {"sha256//a;b"}}) {
         DeviceConfig pinned = config;
-        pinned.tls.pinned_public_keys["sdk.split.io"] = pins;
-        const auto bad_pins = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", pinned);
+        pinned.config.set_tls_pinned_public_keys("sdk.split.io", pins);
+        const auto bad_pins = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", pinned.config);
         CHECK(!bad_pins.ok() && bad_pins.error->kind() == split::SdkError::Kind::kStart);
         CHECK(std::string(bad_pins.error->what()).find("sdk.split.io") != std::string::npos);
     }
     DeviceConfig good_pins = config;
-    good_pins.tls.pinned_public_keys["other.example.com"] = {"sha256//AAAA"};
-    const auto pinned_ok = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", good_pins);
+    good_pins.config.set_tls_pinned_public_keys("other.example.com", {"sha256//AAAA"});
+    const auto pinned_ok = split::client_side::SplitFactory::TryCreate("device-sdk-key", "dev-1", good_pins.config);
     CHECK(pinned_ok.ok() && !pinned_ok.error);
     if (pinned_ok.value) pinned_ok.value->Destroy();
 }
@@ -488,7 +489,7 @@ SPLIT_TEST(device_rejects_unsupported_configurations) {
     auto logs = std::make_shared<Logs>();
     const auto rejected = [&](const std::string& sdk_key, const DeviceConfig& config) {
         try {
-            split::client_side::SplitFactory factory(sdk_key, config.key, config);
+            split::client_side::SplitFactory factory(sdk_key, config.key, config.config);
         } catch (const split::SdkError&) {
             return true;
         }
@@ -499,7 +500,7 @@ SPLIT_TEST(device_rejects_unsupported_configurations) {
     CHECK(rejected("device-sdk-key", MakeDeviceConfig(backend, "", logs)));
     CHECK(rejected("device-sdk-key", MakeDeviceConfig(backend, std::string(251, 'k'), logs)));
     auto zero = MakeDeviceConfig(backend, "dev", logs);
-    zero.device_max_response_bytes = 0;
+    zero.config.set_device_max_response_bytes(0);
     CHECK(rejected("device-sdk-key", zero));
     CHECK(backend.MembershipRequests() == 0);
 }
@@ -524,8 +525,8 @@ DeviceConfig QuietDeviceConfig(const DeviceBackend& backend, const std::string& 
                                const std::shared_ptr<Logs>& logs) {
     // Periodic delivery is far away, so only Flush() and Destroy() send.
     auto config = MakeDeviceConfig(backend, key, logs);
-    config.impressions_refresh_rate = std::chrono::minutes(10);
-    config.events_push_rate = std::chrono::minutes(10);
+    config.config.set_impressions_refresh_rate(std::chrono::minutes(10));
+    config.config.set_events_push_rate(std::chrono::minutes(10));
     return config;
 }
 
@@ -565,8 +566,8 @@ SPLIT_TEST(flush_waits_for_a_send_the_delivery_thread_already_has_in_flight) {
     backend.hold_impressions = true;
     auto logs = std::make_shared<Logs>();
     auto config = MakeDeviceConfig(backend, "dev", logs);
-    config.impressions_refresh_rate = 50ms;  // the delivery thread sends on its own
-    config.events_push_rate = std::chrono::minutes(10);
+    config.config.set_impressions_refresh_rate(50ms);  // the delivery thread sends on its own
+    config.config.set_events_push_rate(std::chrono::minutes(10));
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
@@ -686,8 +687,8 @@ SPLIT_TEST(flush_stops_waiting_for_an_in_flight_send_at_its_deadline) {
     backend.hold_impressions = true;
     auto logs = std::make_shared<Logs>();
     auto config = MakeDeviceConfig(backend, "dev", logs);
-    config.impressions_refresh_rate = 50ms;
-    config.events_push_rate = std::chrono::minutes(10);
+    config.config.set_impressions_refresh_rate(50ms);
+    config.config.set_events_push_rate(std::chrono::minutes(10));
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
@@ -710,8 +711,8 @@ SPLIT_TEST(user_consent_declined_records_nothing_and_the_listener_hears_nothing)
     auto logs = std::make_shared<Logs>();
     std::atomic<int> listened{0};
     auto config = QuietDeviceConfig(backend, "dev", logs);
-    config.user_consent = split::UserConsent::kDeclined;
-    config.impression_listener = [&](const split::ImpressionData&) { ++listened; };
+    config.config.set_user_consent(split::UserConsent::kDeclined);
+    config.config.set_impression_listener([&](const split::ImpressionData&) { ++listened; });
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     split_test::AwaitReady(factory, 10s);
     CHECK(factory.user_consent() == split::UserConsent::kDeclined);
@@ -739,7 +740,7 @@ SPLIT_TEST(user_consent_unknown_queues_until_granted_and_declined_discards) {
     backend.set("dev", MembershipsBody({"s1"}, {}));
     auto logs = std::make_shared<Logs>();
     auto config = QuietDeviceConfig(backend, "dev", logs);
-    config.user_consent = split::UserConsent::kUnknown;
+    config.config.set_user_consent(split::UserConsent::kUnknown);
     auto factory = MakeDeviceFactory("device-sdk-key", config);
     split_test::AwaitReady(factory, 10s);
     auto client = factory.client();
@@ -874,8 +875,7 @@ void WriteAll(const std::filesystem::path& p, const std::string& body) {
 DeviceConfig CachedConfig(const DeviceBackend& backend, const std::string& key, const std::shared_ptr<Logs>& logs,
                           const TempDir& dir) {
     auto config = MakeDeviceConfig(backend, key, logs);
-    config.device_cache = split::client_side::Config::DeviceCacheConfig{};
-    config.device_cache->directory = dir.Str();
+    config.config.set_device_cache_directory(dir.Str());
     return config;
 }
 
@@ -1156,8 +1156,8 @@ SPLIT_TEST(device_cache_clear_on_init_discards_it_once_a_day_and_expiry_has_a_mi
     PrimeCache(backend, "dev", logs, dir);
     backend.fail = true;
     auto config = CachedConfig(backend, "dev", logs, dir);
-    config.device_cache->clear_on_init = true;
-    config.device_cache->expiration = std::chrono::hours(1);  // raised to the one-day minimum
+    config.config.set_device_cache_clear_on_init(true);
+    config.config.set_device_cache_expiration(std::chrono::hours(1));  // raised to the one-day minimum
     {
         // Never cleared before: discarded.
         auto factory = MakeDeviceFactory("device-sdk-key", config);

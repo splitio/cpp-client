@@ -6,17 +6,17 @@
 //     auto factory = split::client_side::SplitFactory::Create("YOUR_CLIENT_SIDE_KEY", "device-1");
 //     auto client = factory.client();
 //     client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags usable for device-1 */ });
-//     client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* not ready within Config::ready_timeout */ });
-//     if (client.GetTreatment("new_checkout") == "on") { ... }   // control until ready
-//     client.Track("user", "checkout", 42.0);
+//     client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* not ready within Config::set_ready_timeout */
+//     }); if (client.GetTreatment("new_checkout") == "on") { ... }   // control until ready client.Track("user",
+//     "checkout", 42.0);
 //
 //     auto other = factory.client("user-2");   // a second identity on the same factory
 //
 // It needs a client-side SDK key, never a server-side one. The flags come from splitChanges once and
 // are evaluated locally; the segments a key belongs to come from /memberships, and no segment
-// definitions are downloaded. Streaming (Config::streaming_enabled) delivers flag and membership
+// definitions are downloaded. Streaming (Config::set_streaming_enabled) delivers flag and membership
 // changes as they happen, and polling is the fallback. The machine name and IP are never sent.
-// Config::device_cache keeps the first key's flags and memberships between runs, so the next start can
+// Config::set_device_cache keeps the first key's flags and memberships between runs, so the next start can
 // evaluate at once (kSdkReadyFromCache). The "localhost" SDK key is not supported; Redis and a storage
 // wrapper exist only in server_side::Config.
 //
@@ -24,7 +24,7 @@
 // from the Harness mobile (Android and iOS) SDKs: flags and memberships poll every 60 s (Android: 3600 s and
 // 1800 s), and the queues hold 10,000 impressions and 10,000 events
 // (mobile: 30,000 impressions; events 10,000 on Android, 500 in JavaScript). There is no background pause: a
-// box has no app lifecycle, so Config::sync_enabled and Flush() are the controls. Config::ready_timeout is
+// box has no app lifecycle, so Config::set_sync_enabled and Flush() are the controls. Config::set_ready_timeout is
 // 10 s. Everything can be set in Config; docs/client-side-parity.md lists each difference.
 //
 // Like the Dart, JavaScript and Java client SDKs, one factory serves several keys: factory.client(key)
@@ -43,8 +43,8 @@
 // key costs a memberships fetch per poll and a share of the streaming token, so keep the number small (one
 // or two, as the JavaScript documentation recommends) and Destroy() clients of keys no longer needed.
 //
-// Readiness timeout. Config::ready_timeout starts when the factory is created and fires kSdkReadyTimedOut
-// for each key that is not ready by then, whether or not anyone waits; see Config::ready_timeout. The client
+// Readiness timeout. Config::set_ready_timeout starts when the factory is created and fires kSdkReadyTimedOut
+// for each key that is not ready by then, whether or not anyone waits; see Config::set_ready_timeout. The client
 // that a factory hands out for an invalid key is a NoOp client: it never becomes ready
 // and fires kSdkReadyTimedOut after the configured timeout. Factory Destroy() cancels that timer.
 //
@@ -140,14 +140,14 @@ public:
 
     // There is no blocking wait on a client-side client, as in the Dart and JavaScript client SDKs: they are
     // asynchronous (whenReady(), SDK_READY). Register On(kSdkReady) and On(kSdkReadyTimedOut) (the timeout is
-    // Config::ready_timeout, which fires the event without any waiter), or poll IsReady().
+    // Config::set_ready_timeout, which fires the event without any waiter), or poll IsReady().
     // True once kSdkReady has fired (or would fire) for this key: the flags are synchronized and this key's
     // memberships are loaded. It agrees with the kSdkReady event and with Factory::IsReady. Definitions served
-    // from Config::device_cache (kSdkReadyFromCache) do not make it true, although evaluations already use
+    // from Config::set_device_cache (kSdkReadyFromCache) do not make it true, although evaluations already use
     // them.
     bool IsReady() const;
 
-    // Sends the factory's queued impressions and events (up to Config::flush_timeout; the recorder is
+    // Sends the factory's queued impressions and events (up to Config::set_flush_timeout; the recorder is
     // shared, so the data of other keys goes too, as in the Dart client), then destroys only this client:
     // later calls return control and tracking returns false. This also applies to the default client; the
     // factory and its other clients remain operational. Membership is released when no live client remains
@@ -175,12 +175,12 @@ public:
     // Validates the keys and configuration, then starts synchronization in the background. Does not wait
     // for readiness. `key` is the first key the factory serves: it is the one the factory waits for,
     // persists and reports readiness by. Throws SdkError for an invalid SDK key or key, the "localhost" SDK
-    // key (not supported on a device), a zero Config::device_max_response_bytes, or a
+    // key (not supported on a device), a zero Config::set_device_max_response_bytes, or a
     // background thread or HTTP configuration that cannot start. For a host that does not use exceptions,
     // use Create or TryCreate.
     SplitFactory(const std::string& sdk_key, const Key& key, const Config& config = {});
 
-    // Never throws. When the constructor would throw, the problem is logged (through Config::logger, or to
+    // Never throws. When the constructor would throw, the problem is logged (through Config::set_logger, or to
     // stderr) and the result is a factory that does nothing: IsDestroyed() is true, its clients return
     // control, tracking returns false and nothing is sent.
     static SplitFactory Create(const std::string& sdk_key, const Key& key, const Config& config = {});

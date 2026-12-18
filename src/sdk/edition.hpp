@@ -10,7 +10,7 @@
 #include "runtime/flavor.hpp"
 #include "runtime/local_backend.hpp"
 #include "runtime/sync.hpp"
-#include "split/config.hpp"
+#include "sdk/settings.hpp"
 
 namespace split::detail {
 
@@ -29,7 +29,7 @@ enum class RolloutPlanSource {
 };
 
 // The settings only one product has: what `server_side::Config` and `client_side::Config` add to
-// `CommonConfig`. The SDK core passes it to the Edition without looking inside, so it never names a product's
+// `CommonSettings`. The SDK core passes it to the Edition without looking inside, so it never names a product's
 // options; each Edition knows the one type it is given.
 struct ProductConfig {
     virtual ~ProductConfig() = default;
@@ -60,12 +60,12 @@ public:
                           const std::optional<std::string>& device_key, const std::optional<std::string>& bucketing_key,
                           const runtime::Logger& logger) const = 0;
     // Applies the settings only this product reads (for example the client-side cache). Warnings go to `logs`.
-    virtual void Configure(const CommonConfig& common, const ProductConfig& product, runtime::RuntimeConfig& rc,
+    virtual void Configure(const CommonSettings& common, const ProductConfig& product, runtime::RuntimeConfig& rc,
                            core::Logs& logs) const = 0;
 
     // Localhost mode and consumer mode. The client-side edition does not have them: `Validate` rejects the
     // localhost key before these are asked for, and they throw SdkError.
-    virtual std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonConfig& common,
+    virtual std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonSettings& common,
                                                                  const ProductConfig& product,
                                                                  const runtime::RuntimeConfig& rc,
                                                                  runtime::EventSink sink,

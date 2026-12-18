@@ -40,7 +40,7 @@ factory.Destroy();  // flushes impressions, events and telemetry
 
 **Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` on a server-side factory throws `split::SdkError(kTimeout)` when the SDK is not ready in time. The client-side SDK is asynchronous, like Dart and JavaScript: use `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
 
-The SDK key `localhost` reads definitions from `Config::split_file` (JSON, YAML or the legacy `.split` format) and sends nothing. Evaluation uses local memory in standalone and localhost modes. Redis and pluggable consumers perform storage I/O during evaluation, so their latency depends on the backend. Evaluation errors return control or a configured fallback rather than throwing.
+The SDK key `localhost` reads definitions from `Config::set_split_file` (JSON, YAML or the legacy `.split` format) and sends nothing. Evaluation uses local memory in standalone and localhost modes. Redis and pluggable consumers perform storage I/O during evaluation, so their latency depends on the backend. Evaluation errors return control or a configured fallback rather than throwing.
 
 ### Client-side devices
 
@@ -52,7 +52,7 @@ The same treatments, configs, details, attributes, flag sets and tracking API, w
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1");
 auto client = factory.client();
 client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags are ready */ });   // no blocking wait, as in Dart and JS
-client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* Config::ready_timeout passed */ });
+client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* Config::set_ready_timeout passed */ });
 auto treatment = client.GetTreatment("new_checkout");   // control until ready; IsReady() polls
 
 // Another identity on the same factory, connection and streaming channel.
@@ -69,8 +69,7 @@ With a device cache and the cache-ready event, a typical start looks like this:
 #include <split/client_side.hpp>
 
 split::client_side::Config config;
-config.device_cache = split::client_side::Config::DeviceCacheConfig{};     // persist state across restarts
-config.device_cache->directory = "/var/lib/myapp/split";
+config.set_device_cache_directory("/var/lib/myapp/split");     // persist state across restarts
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1", config);
 auto client = factory.client();
@@ -87,7 +86,7 @@ factory.Destroy();
 - To end an identity completely, destroy its client or the factory; a handle to a destroyed client returns control, and requesting the same full key again does not revive it.
 - Flags come from `/splitChanges`; regular and large-segment memberships come from `/memberships/{encoded-key}`. Device mode never requests `/segmentChanges` or `/largeSegmentDefinition`. Readiness requires successful flag and membership synchronization.
 - Device updates use streaming (client-side auth with `users=<key>`; SSE at `/sse`) with polling fallback. Flag, rule-based-segment and membership notifications (all four membership strategies, gzip/zlib payloads, per-key delay) are handled; polling uses `features_refresh_rate` for flags and `segments_refresh_rate` for memberships (both 60 s unless set, on both factories). A failed first sync is retried with a wait that doubles from 2 s up to 60 s, randomized, so a device with no network at boot recovers within about a minute of the network returning. Set `streaming_enabled=false` for polling only. The `/sse` endpoint and `users=` parameter follow the Harness client SDKs and have been checked against staging, not production. Machine name and IP reporting are disabled, even if configured explicitly. Redis, pluggable consumers and the localhost key are incompatible with device mode.
-- Successful in-memory data remains usable during a network outage. With `Config::device_cache` set, flags, rule-based segments and memberships are saved to a single owner-only file (`split-cache-<hash>.json`, atomic writes, keyed by a hash of SDK key, device key and flag sets; keys are never stored). A restart loads it, fires `kSdkReadyFromCache` and evaluates immediately while the first sync runs. The cache expires after `expiration` (default 240 h, minimum 24 h) and `clear_on_init` wipes it at most once per 24 h. Without a cache, cold starts require connectivity. Before readiness, evaluation returns control or the configured fallback. Failed membership refreshes retain the last successful snapshot.
+- Successful in-memory data remains usable during a network outage. With `Config::set_device_cache` set, flags, rule-based segments and memberships are saved to a single owner-only file (`split-cache-<hash>.json`, atomic writes, keyed by a hash of SDK key, device key and flag sets; keys are never stored). A restart loads it, fires `kSdkReadyFromCache` and evaluates immediately while the first sync runs. The cache expires after `expiration` (default 240 h, minimum 24 h) and `clear_on_init` wipes it at most once per 24 h. Without a cache, cold starts require connectivity. Before readiness, evaluation returns control or the configured fallback. Failed membership refreshes retain the last successful snapshot.
 - Rules and targeting definitions are downloaded to the device. Confirm this is acceptable before deployment; local evaluation does not keep rules secret. Attributes are evaluated locally, but impression listeners receive the evaluation attributes and tracking properties are sent when supplied.
 
 [`examples/device`](examples/device) is a networked C++20 consumer using a credential file rather than a command-line key. Build it against the installed native SDK; OpenFeature and Redis are not required. Running it contacts FME and generates impressions, so use an approved test environment.
@@ -101,7 +100,7 @@ Each difference is on purpose. `docs/client-side-docs-conformance.md` has the fu
 - **429 and 408 are retried** like a 5xx, as the Dart SDK does. The Thin clients spec lists 429 as not retried, but it is written for the remote-evaluator thin client; a local-evaluation SDK that gives up on "too many requests" leaves the device without data.
 - **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 s and no separate first-push window. JavaScript and mobile use 30,000 impressions, 500 (JS) or 10,000 (mobile) events and 60 s (JS, Dart) or 1800 s (mobile) pushes. The smaller bounds fit device memory; the short period sends data from short-lived sessions soon.
 - **A failed impressions or events batch is retried once, then dropped**, as in Dart and JavaScript. It is put back and sent again on the next scheduled run; if that fails too it is dropped with a warning. A permanent 4xx (other than 401, 403, 408 and 429) drops it at once; 401 and 403 follow the retry-once-then-drop path. A device that is offline for about two push or refresh periods loses the failed batch (the device default for events is a 10 s push, so about 20 s). `Destroy()` and `Flush()` still try the queued data and leave failures queued. A full queue also drops data.
-- **No blocking wait on the client side.** Like the Dart and JavaScript client SDKs, the client-side SDK is asynchronous: use `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::ready_timeout`) or poll `IsReady()`. `BlockUntilReady` exists only on `server_side::SplitFactory`, as in Go, Java, Python and Ruby.
+- **No blocking wait on the client side.** Like the Dart and JavaScript client SDKs, the client-side SDK is asynchronous: use `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::set_ready_timeout`) or poll `IsReady()`. `BlockUntilReady` exists only on `server_side::SplitFactory`, as in Go, Java, Python and Ruby.
 - **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
 - **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones. The JavaScript documentation says a listener attached afterwards is never called; the SDK events specification and Dart replay, and this SDK follows them.
 - **`server_side::SplitClient::Destroy()` destroys the whole factory.** Dart's server-side client only flushes and closes itself, but here the server-side client is a thin view over the factory, so there is nothing smaller to destroy; the Java and Go clients' `destroy()` behave the same way. The key-bound `client_side::SplitClient` does what Dart's client does and ends only its own key.
@@ -129,20 +128,20 @@ A localhost YAML file lists a treatment per flag, optionally for given keys and 
     treatment: "off"
 ```
 
-Consumer mode reads flags and segments that the Split Synchronizer writes to Redis, and writes impressions and events back. Set `Config::redis` (a `split::RedisConfig`: single node, URL, Sentinel or Cluster) instead of syncing over HTTP. It needs a build with `SPLIT_REDIS=ON`, the default. `Config::storage_wrapper` does the same over a store you implement (`split::StorageWrapper` in `split/storage.hpp`).
+Consumer mode reads flags and segments that the Split Synchronizer writes to Redis, and writes impressions and events back. Choose Redis with the `set_redis_*` setters on `server_side::Config` (`set_redis_host`, `set_redis_url`, `set_redis_sentinels` or `set_redis_cluster_nodes`) instead of syncing over HTTP. It needs a build with `SPLIT_REDIS=ON`, the default. `Config::set_storage_wrapper` does the same over a store you implement (`split::StorageWrapper` in `split/storage.hpp`).
 
 Consumer delivery is not exactly once. A failed write is retried once only when the backend reports that it did not take effect. A batch that may have been partly or fully stored is not replayed; uncertain impression counts and unique keys are not restored. This avoids duplicate retries but can lose analytics. A `StorageWrapper` must only throw from a write when that call did not take effect; throwing after a successful write can still cause duplicates on retry.
 
 Storage I/O limits in consumer mode:
 
-- `RedisConfig::socket_timeout` bounds each socket wait (the TLS handshake and each command), not a whole call. One call may connect, retry and follow Cluster `MOVED` or `ASK` redirections, so it can take several timeouts.
-- `Config::flush_timeout` applies to each of the two flush phases of `Destroy()` (the delivery thread ending, then the final flush), so `Destroy()` may take up to about twice `flush_timeout` plus the time to join threads; it is not a total shutdown limit; it cannot cancel a backend call already in progress. Redis socket waits have their own timeouts. A `StorageWrapper` must bound its own I/O, because the SDK cannot interrupt it.
+- `Config::set_redis_socket_timeout` bounds each socket wait (the TLS handshake and each command), not a whole call. One call may connect, retry and follow Cluster `MOVED` or `ASK` redirections, so it can take several timeouts.
+- `Config::set_flush_timeout` applies to each of the two flush phases of `Destroy()` (the delivery thread ending, then the final flush), so `Destroy()` may take up to about twice `flush_timeout` plus the time to join threads; it is not a total shutdown limit; it cannot cancel a backend call already in progress. Redis socket waits have their own timeouts. A `StorageWrapper` must bound its own I/O, because the SDK cannot interrupt it.
 
 ### Configuration safeguards
 
-`Config::impressions_queue_size` and `Config::events_queue_size` must be greater than zero. A zero value logs a warning and uses the default capacity of 10,000; it does not select an unbounded queue. The impression listener uses the sanitized impressions capacity too.
+`Config::set_impressions_queue_size` and `Config::set_events_queue_size` must be greater than zero. A zero value logs a warning and uses the default capacity of 10,000; it does not select an unbounded queue. The impression listener uses the sanitized impressions capacity too.
 
-Device HTTP responses are limited to `Config::device_max_response_bytes` (8 MiB by default, greater than zero), measured after decompression. Oversized responses fail without replacing cached state. This is a response-content bound, not a total SDK heap budget; parsed rules, queues and snapshots need additional memory. Qualify the chosen limit and queue sizes against the actual device and flag environment.
+Device HTTP responses are limited to `Config::set_device_max_response_bytes` (8 MiB by default, greater than zero), measured after decompression. Oversized responses fail without replacing cached state. This is a response-content bound, not a total SDK heap budget; parsed rules, queues and snapshots need additional memory. Qualify the chosen limit and queue sizes against the actual device and flag environment.
 
 Device mode uses a 500-entry impression deduplication cache instead of the server's 500,000 entries. Failed event batches are bounded by both queue capacity and the event-byte limit; restored impression counts and unique-key batches also have limits. Analytics can be dropped when these limits are reached, so delivery is not lossless during a prolonged outage. These safeguards do not replace measurement against the customer's memory and reporting budgets. Library size and memory numbers are in [`docs/building-for-devices.md`](docs/building-for-devices.md#footprint--size).
 

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "server_side/consumer.hpp"
+#include "server_side/redis_config.hpp"
 #include "split/server_side/storage.hpp"
 
 namespace split::runtime {

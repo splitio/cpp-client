@@ -96,3 +96,29 @@ pipeline:
                         ctest --test-dir "$work/build" --output-on-failure
                       done
                   timeout: 45m
+              - step:
+                  type: Run
+                  name: ABI check
+                  identifier: abi_check
+                  description: abidiff of each shared library against its newest release tag (tools/check-abi.sh). Fails when the ABI changes but the soname does not.
+                  spec:
+                    connectorRef: dockerhub
+                    image: ubuntu:22.04
+                    shell: Bash
+                    command: |
+                      set -euo pipefail
+                      export DEBIAN_FRONTEND=noninteractive
+                      apt-get update -qq
+                      apt-get install -y -qq --no-install-recommends build-essential git ca-certificates ninja-build \
+                        python3-pip libcurl4-openssl-dev zlib1g-dev abigail-tools >/dev/null
+                      PIP_BREAK_SYSTEM_PACKAGES=1 pip3 install -q 'cmake>=3.24'
+                      abidiff --version
+                      git config --global --add safe.directory "$PWD"
+
+                      # The clone can be shallow and without tags; the check compares with the release tags.
+                      git fetch --tags --force --unshallow origin 2>/dev/null || git fetch --tags --force origin
+                      for prefix in split-commons split-client-side split-server-side; do
+                        if ! git tag -l "$prefix-v*" | grep -q .; then echo "no $prefix-v* tag to compare with"; exit 1; fi
+                      done
+                      tools/check-abi.sh
+                  timeout: 45m

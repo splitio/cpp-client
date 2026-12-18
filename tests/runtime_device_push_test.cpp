@@ -407,20 +407,21 @@ bool Until(F cond, std::chrono::milliseconds limit = 5s) {
 }
 
 // A client-side configuration plus the device key to create its factory with.
-struct DeviceConfig : split::client_side::Config {
+struct DeviceConfig {
+    split::client_side::Config config;
     std::string key;
 };
 
 DeviceConfig StreamingConfig(const Backend& backend, const std::string& key) {
     DeviceConfig config;
     config.key = key;
-    config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
-    config.urls.streaming = backend.server->Url();
-    config.streaming_enabled = true;
-    config.features_refresh_rate = 100ms;
-    config.segments_refresh_rate = 100ms;
-    config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.config.set_split_proxy(backend.server->Url());
+    config.config.set_streaming_url(backend.server->Url());
+    config.config.set_streaming_enabled(true);
+    config.config.set_features_refresh_rate(100ms);
+    config.config.set_segments_refresh_rate(100ms);
+    config.config.set_impressions_mode(split::ImpressionsMode::kDebug);
+    config.config.set_logger([](split::LogLevel, const std::string&) {});
     return config;
 }
 
@@ -434,10 +435,9 @@ struct Streaming {
         : backend(b), factory("device-sdk-key", key, [&] {
               auto config = StreamingConfig(b, key);
               if (!cache_dir.empty()) {
-                  config.device_cache = split::client_side::Config::DeviceCacheConfig{};
-                  config.device_cache->directory = cache_dir;
+                  config.config.set_device_cache_directory(cache_dir);
               }
-              return config;
+              return config.config;
           }()) {
         split_test::AwaitReady(factory, 10s);
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
@@ -555,13 +555,13 @@ SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
     auto config = StreamingConfig(backend, "dev");
     std::mutex mutex;
     std::vector<std::string> errors;
-    config.logger = [&](split::LogLevel level, const std::string& message) {
+    config.config.set_logger([&](split::LogLevel level, const std::string& message) {
         if (level != split::LogLevel::kError) return;
         std::lock_guard<std::mutex> lock(mutex);
         errors.push_back(message);
-    };
+    });
     {
-        split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+        split::client_side::SplitFactory factory("device-sdk-key", "dev", config.config);
         split_test::AwaitReady(factory, 10s);
         CHECK(Until([&] { return backend.hub.Connections() == 1; }));
         for (int i = 0; i < 3; ++i) {
@@ -586,12 +586,12 @@ SPLIT_TEST(device_destroy_during_a_membership_fetch_logs_no_error) {
     auto config = StreamingConfig(backend, "dev");
     std::mutex mutex;
     std::vector<std::string> errors;
-    config.logger = [&](split::LogLevel level, const std::string& message) {
+    config.config.set_logger([&](split::LogLevel level, const std::string& message) {
         if (level != split::LogLevel::kError) return;
         std::lock_guard<std::mutex> lock(mutex);
         errors.push_back(message);
-    };
-    split::client_side::SplitFactory factory("device-sdk-key", "dev", config);
+    });
+    split::client_side::SplitFactory factory("device-sdk-key", "dev", config.config);
     split_test::AwaitReady(factory, 10s);
     backend.membership_delay_ms = 3000;
     const auto fetches = backend.MembershipFetches();
@@ -706,7 +706,7 @@ SPLIT_TEST(device_streaming_falls_back_to_polling_when_authentication_fails) {
     Backend backend;
     backend.auth_status = 500;
     backend.SetMemberships({"s1"}, 1, {}, 1);
-    split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev"));
+    split::client_side::SplitFactory factory("device-sdk-key", "dev", StreamingConfig(backend, "dev").config);
     split_test::AwaitReady(factory, 10s);
     CHECK_EQ(factory.client().GetTreatment("seg"), "on");
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
@@ -720,8 +720,8 @@ SPLIT_TEST(device_streaming_can_be_turned_off) {
     Backend backend;
     backend.SetMemberships({"s1"}, 1, {}, 1);
     auto config = StreamingConfig(backend, "dev");
-    config.streaming_enabled = false;
-    split::client_side::SplitFactory factory("device-sdk-key", config.key, config);
+    config.config.set_streaming_enabled(false);
+    split::client_side::SplitFactory factory("device-sdk-key", config.key, config.config);
     split_test::AwaitReady(factory, 10s);
     CHECK(Until([&] { return factory.status().mode == split::SyncMode::kPolling; }));
     CHECK(backend.server->Requests("/v2/auth").empty());
@@ -871,13 +871,13 @@ namespace {
 
 split::client_side::Config ClientConfig(const Backend& backend) {
     split::client_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(backend.server->Url());
-    config.urls.streaming = backend.server->Url();
-    config.streaming_enabled = false;
-    config.features_refresh_rate = 100ms;
-    config.segments_refresh_rate = 100ms;
-    config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.set_split_proxy(backend.server->Url());
+    config.set_streaming_url(backend.server->Url());
+    config.set_streaming_enabled(false);
+    config.set_features_refresh_rate(100ms);
+    config.set_segments_refresh_rate(100ms);
+    config.set_impressions_mode(split::ImpressionsMode::kDebug);
+    config.set_logger([](split::LogLevel, const std::string&) {});
     return config;
 }
 
@@ -895,8 +895,8 @@ SPLIT_TEST(client_events_first_push_window_sends_before_a_full_period) {
     Backend backend;
     backend.SetMemberships({"s1"}, 1, {}, 1);
     auto config = ClientConfig(backend);
-    config.events_push_rate = std::chrono::minutes(10);
-    config.events_first_push_window = 300ms;
+    config.set_events_push_rate(std::chrono::minutes(10));
+    config.set_events_first_push_window(300ms);
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev"), config);
     split_test::AwaitReady(factory, 10s);
     CHECK(factory.client().Track("user", "checkout"));

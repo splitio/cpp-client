@@ -60,11 +60,11 @@ cat >"$work/main.cpp" <<'CPP'
 
 int main() {
     split::client_side::Config client_config;
-    client_config.logger = [](split::LogLevel, const std::string&) {};
+    client_config.set_logger([](split::LogLevel, const std::string&) {});
     auto client = split::client_side::SplitFactory::Create("", "device-1", client_config);
     split::server_side::Config server_config;
-    server_config.split_file = "/nonexistent/package-acceptance.json";
-    server_config.logger = [](split::LogLevel, const std::string&) {};
+    server_config.set_split_file("/nonexistent/package-acceptance.json");
+    server_config.set_logger([](split::LogLevel, const std::string&) {});
     auto server = split::server_side::SplitFactory::Create("localhost", server_config);
     const bool ok = client.client().GetTreatment("flag") == "control" &&
                     server.client().GetTreatment("user", "flag") == "control";

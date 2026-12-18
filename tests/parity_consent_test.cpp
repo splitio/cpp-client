@@ -20,8 +20,8 @@ struct Setup {
     split::client_side::SplitFactory Start(split::UserConsent consent) {
         backend.MakeVip("alice");
         split::client_side::Config config = backend.Config(logs);
-        config.user_consent = consent;
-        config.impression_listener = listened.Listener();
+        config.set_user_consent(consent);
+        config.set_impression_listener(listened.Listener());
         auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
         CHECK(split_test::Ready(factory, 10s));
         CHECK(split_test::Ready(factory.client("bob"), 10s));

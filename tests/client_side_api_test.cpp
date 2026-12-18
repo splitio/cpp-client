@@ -121,15 +121,15 @@ public:
 
     split::client_side::Config Config(const std::shared_ptr<Logs>& logs) const {
         split::client_side::Config config;
-        config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
-        config.streaming_enabled = false;
-        config.features_refresh_rate = 50ms;
-        config.segments_refresh_rate = 50ms;
-        config.impressions_mode = split::ImpressionsMode::kDebug;
-        config.logger = [logs](split::LogLevel, const std::string& message) {
+        config.set_split_proxy(server_.Url());
+        config.set_streaming_enabled(false);
+        config.set_features_refresh_rate(50ms);
+        config.set_segments_refresh_rate(50ms);
+        config.set_impressions_mode(split::ImpressionsMode::kDebug);
+        config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);
-        };
+        });
         return config;
     }
 
@@ -162,11 +162,12 @@ Json MinorFlag() {
 
 SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     auto logs = std::make_shared<Logs>();
-    split::client_side::Config config;
-    config.logger = [logs](split::LogLevel, const std::string& message) {
+    const split::Logger logger = [logs](split::LogLevel, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.push_back(message);
     };
+    split::client_side::Config config;
+    config.set_logger(logger);
 
     auto client_factory = split::client_side::SplitFactory::Create("", "device-1", config);
     CHECK(logs->Contains("factory instantiation failed"));
@@ -192,7 +193,7 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     client_factory.Destroy();
 
     split::server_side::Config server_config;
-    server_config.logger = config.logger;
+    server_config.set_logger(logger);
     auto server_factory = split::server_side::SplitFactory::Create("", server_config);
     CHECK(server_factory.IsDestroyed());
     CHECK(!split_test::Ready(server_factory, 10ms));
@@ -218,8 +219,8 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
 // answers with the fallback treatments of its configuration, not with control.
 SPLIT_TEST(a_failed_factory_answers_with_the_configured_fallback_treatments) {
     split::client_side::Config config;
-    config.fallback_treatments.global = split::FallbackTreatment{"off", std::nullopt};
-    config.fallback_treatments.by_flag["vip"] = split::FallbackTreatment{"on", std::string("{\"a\":1}")};
+    config.set_fallback_treatment("off");
+    config.set_flag_fallback_treatment("vip", "on", std::string("{\"a\":1}"));
 
     auto factory = split::client_side::SplitFactory::Create("", "device-1", config);
     CHECK(factory.IsDestroyed());
@@ -236,7 +237,7 @@ SPLIT_TEST(a_failed_factory_answers_with_the_configured_fallback_treatments) {
     factory.Destroy();
 
     split::server_side::Config server_config;
-    server_config.fallback_treatments.global = split::FallbackTreatment{"off", std::nullopt};
+    server_config.set_fallback_treatment("off");
     auto server_factory = split::server_side::SplitFactory::Create("", server_config);
     CHECK(server_factory.IsDestroyed());
     CHECK_EQ(server_factory.client().GetTreatment("user-1", "vip"), "off");
@@ -299,17 +300,17 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
     auto not_ready_level = std::make_shared<std::atomic<int>>(-1);
-    config.logger = [logs, not_ready_level](split::LogLevel level, const std::string& message) {
+    config.set_logger([logs, not_ready_level](split::LogLevel level, const std::string& message) {
         if (message.find("Client is not ready") != std::string::npos) *not_ready_level = static_cast<int>(level);
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.push_back(message);
-    };
+    });
     std::mutex mutex;
     std::vector<split::Impression> impressions;
-    config.impression_listener = [&](const split::ImpressionData& data) {
+    config.set_impression_listener([&](const split::ImpressionData& data) {
         std::lock_guard<std::mutex> lock(mutex);
         impressions.push_back(data.impression);
-    };
+    });
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
 

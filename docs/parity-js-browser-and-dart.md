@@ -33,10 +33,10 @@ Dart is used as the reference.
 | `Destroy` flushes | Yes | Yes | Yes |
 | Manager: names, one flag, all flags | `names`, `split`, `splits` | `names`, `split`, `splits` | `Names`, `Split`, `Splits`: same as the client-side SDKs (`SplitNames` was renamed to `Names` on 20 November 2026; Go, Python and Ruby say `splitNames`). |
 | Fallback treatments (global and per flag) | Yes (`fallbackTreatments`) | **Spec says required (§15.1, §17.1); no code found** | Yes |
-| User consent | `UserConsent.setStatus/getStatus` and config | `UserConsentManager` and config | `SetUserConsent` and `Config::user_consent` |
+| User consent | `UserConsent.setStatus/getStatus` and config | `UserConsentManager` and config | `SetUserConsent` and `Config::set_user_consent` |
 | Impression listener, impressions modes (optimized, debug, none) | Yes | Yes | Yes |
 | Ready, timed out, update events | `SDK_READY`, `SDK_READY_TIMED_OUT`, `SDK_UPDATE`, listeners and promises | `whenReady`, `whenTimeout`, `whenUpdated` (list of flag names) | `On(event, handler)` with replay and `IsReady()`; no blocking wait on the client side (`BlockUntilReady` is server-side only, as in Go, Java, Python and Ruby) |
-| Ready from cache | `SDK_READY_FROM_CACHE`, `whenReadyFromCache` | Not in v1 (no persistence) | Yes (`Config::device_cache`) |
+| Ready from cache | `SDK_READY_FROM_CACHE`, `whenReadyFromCache` | Not in v1 (no persistence) | Yes (`Config::set_device_cache`) |
 | Update event carries the changed flags | Yes (metadata) | Yes (names) | Yes (metadata) |
 | Status query | `getStatus()` | `isReady` | `IsReady()`, `status()` |
 | Preload from a rollout plan (`initialRolloutPlan`) | **Yes** | No | No |
@@ -69,7 +69,7 @@ Dart is used as the reference.
 | # | Missing | Worth adding? |
 | --- | --- | --- |
 | 1 | Attributes bound to the client | No. Dart does not have it either and its spec forbids it; per-call attributes cover the need. |
-| 2 | `initialRolloutPlan` (start from a preloaded plan) | No for a device: `Config::device_cache` already starts from disk. Only a server-rendered page needs it. Decided not required (20 November 2026). |
+| 2 | `initialRolloutPlan` (start from a preloaded plan) | No for a device: `Config::set_device_cache` already starts from disk. Only a server-rendered page needs it. Decided not required (20 November 2026). |
 | 3 | Startup tuning (`requestTimeoutBeforeReady`, `retriesOnFailureBeforeReady`) and `pushRetryBackoffBase` | No. Dart has none; `connection_timeout` (5 s) matches the JS pre-ready timeout, `retry_enabled` retries the first sync until it succeeds, and `ready_timeout` exists. Decided not required (20 November 2026). |
 | 4 | Default traffic type | Optional convenience. Neither Dart nor the C++ device SDK offers it. |
 | 5 | `flagSpecVersion`, `IPAddressesEnabled` | No: the SDK pins its own wire version, and sending no machine name or IP is a deliberate privacy choice. |

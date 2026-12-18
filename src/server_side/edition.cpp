@@ -24,32 +24,32 @@ public:
 
     RolloutPlanSource ChooseSource(const std::string& sdk_key, const ProductConfig& product) const override {
         if (sdk_key == "localhost") return RolloutPlanSource::kLocalFile;
-        const server_side::Config& config = Own(product);
+        const server_side::Settings& config = Own(product);
         return (config.redis || config.storage_wrapper) ? RolloutPlanSource::kSharedStore
                                                         : RolloutPlanSource::kFmeCloud;
     }
 
     void Validate(const ProductConfig& product, RolloutPlanSource source, const std::optional<std::string>&,
                   const std::optional<std::string>&, const runtime::Logger&) const override {
-        const server_side::Config& config = Own(product);
+        const server_side::Settings& config = Own(product);
         if (source == RolloutPlanSource::kSharedStore && config.redis && config.storage_wrapper) {
             throw SdkError(SdkError::Kind::kStorage, "storage: set either Config::redis or Config::storage_wrapper");
         }
     }
 
     // A server reports its host unless told not to, and may name it.
-    void Configure(const CommonConfig&, const ProductConfig& product, runtime::RuntimeConfig& rc,
+    void Configure(const CommonSettings&, const ProductConfig& product, runtime::RuntimeConfig& rc,
                    core::Logs&) const override {
-        const server_side::Config& config = Own(product);
+        const server_side::Settings& config = Own(product);
         rc.ip_addresses_enabled = config.ip_addresses_enabled;
         rc.machine_name = config.machine_name;
         rc.machine_ip = config.machine_ip;
     }
 
-    std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonConfig& common, const ProductConfig& product,
+    std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonSettings& common, const ProductConfig& product,
                                                          const runtime::RuntimeConfig& rc, runtime::EventSink sink,
                                                          const runtime::Logger& logger) const override {
-        const server_side::Config& config = Own(product);
+        const server_side::Settings& config = Own(product);
         runtime::LocalhostConfig lc;
         const std::string home = HomeDirectory();
         lc.split_file = config.split_file.empty() ? home + "/.split" : config.split_file;
@@ -63,7 +63,7 @@ public:
 
     std::unique_ptr<runtime::LocalBackend> MakeSharedStore(const ProductConfig& product, runtime::RuntimeConfig rc,
                                                            const runtime::Logger& logger) const override {
-        const server_side::Config& config = Own(product);
+        const server_side::Settings& config = Own(product);
         std::shared_ptr<runtime::ConsumerBackend> backend;
         std::optional<std::chrono::milliseconds> cache;
         if (config.storage_wrapper) {
@@ -81,7 +81,7 @@ public:
     }
 
 private:
-    static const server_side::Config& Own(const ProductConfig& product) {
+    static const server_side::Settings& Own(const ProductConfig& product) {
         return static_cast<const ServerProductConfig&>(product).config;
     }
 };

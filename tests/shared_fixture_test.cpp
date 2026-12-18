@@ -298,16 +298,16 @@ void RunSuite(const std::string& suite) {
     std::mutex log_mutex;
     std::vector<std::string> logs;
     split::client_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(backend.Url());
-    config.streaming_enabled = false;
-    config.features_refresh_rate = std::chrono::seconds(9999);
-    config.segments_refresh_rate = std::chrono::seconds(9999);
-    config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.logger = [&](split::LogLevel level, const std::string& message) {
+    config.set_split_proxy(backend.Url());
+    config.set_streaming_enabled(false);
+    config.set_features_refresh_rate(std::chrono::seconds(9999));
+    config.set_segments_refresh_rate(std::chrono::seconds(9999));
+    config.set_impressions_mode(split::ImpressionsMode::kDebug);
+    config.set_logger([&](split::LogLevel level, const std::string& message) {
         if (level == split::LogLevel::kDebug || level == split::LogLevel::kInfo) return;
         std::lock_guard<std::mutex> lock(log_mutex);
         logs.push_back(message);
-    };
+    });
 
     // Dart creates the factory for user_c, whose memberships carry the segment cases.
     auto factory = split::client_side::SplitFactory::Create("fake-api-key", "user_c", config);

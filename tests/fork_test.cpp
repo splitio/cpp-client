@@ -93,11 +93,11 @@ std::atomic<int> fork_messages{0};
 
 split::server_side::Config StandaloneConfig(const std::string& url) {
     split::server_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(url);
-    config.streaming_enabled = false;
-    config.logger = [](split::LogLevel, const std::string& message) {
+    config.set_split_proxy(url);
+    config.set_streaming_enabled(false);
+    config.set_logger([](split::LogLevel, const std::string& message) {
         if (message.find("fork") != std::string::npos) ++fork_messages;
-    };
+    });
     return config;
 }
 
@@ -261,9 +261,9 @@ SPLIT_TEST(fork_while_threads_use_the_sdk) {
                          {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
         std::ofstream(dir / "flags.json") << flags.dump();
         split::server_side::Config config;
-        config.split_file = (dir / "flags.json").string();
-        config.segment_directory = dir.string();
-        config.logger = [](split::LogLevel, const std::string&) {};
+        config.set_split_file((dir / "flags.json").string());
+        config.set_segment_directory(dir.string());
+        config.set_logger([](split::LogLevel, const std::string&) {});
         while (!stop.load()) {
             split::server_side::SplitFactory short_lived("localhost", config);
             short_lived.Destroy();

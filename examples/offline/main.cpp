@@ -7,7 +7,7 @@
 
 int main(int argc, char** argv) {
     split::server_side::Config config;
-    config.split_file = argc > 1 ? argv[1] : SPLIT_SAMPLE_FLAGS;
+    config.set_split_file(argc > 1 ? argv[1] : SPLIT_SAMPLE_FLAGS);
 
     try {
         split::server_side::SplitFactory factory("localhost", config);

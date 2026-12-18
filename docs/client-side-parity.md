@@ -20,19 +20,19 @@ backend.
 | Fallback treatments, flag sets, flag-set filter, `sync_enabled` | Yes | Yes |
 | Ready timeout that keeps retrying, `SDK_UPDATE` with metadata | Yes | Yes |
 | Localhost mode, proxy, header hook | Yes | Yes (localhost is not combinable with device mode) |
-| Persistent cache, `SDK_READY_FROM_CACHE` | Yes | Yes (`Config::device_cache`) |
-| Streaming | On by default, polling as fallback | Yes (`Config::streaming_enabled`, membership notifications) |
+| Persistent cache, `SDK_READY_FROM_CACHE` | Yes | Yes (`Config::set_device_cache`) |
+| Streaming | On by default, polling as fallback | Yes (`Config::set_streaming_enabled`, membership notifications) |
 | Attributes bound to the client | `setAttribute` and friends | No, as in Dart (C11 in `dart-parity-audit.md`); `client_side::SplitClient` takes attributes per call |
 | `Flush()` without destroying | Yes | Yes (`client_side::SplitClient::Flush`) |
-| User consent | `GRANTED`, `DECLINED`, `UNKNOWN` | Yes (`Config::user_consent`, `SetUserConsent`) |
+| User consent | `GRANTED`, `DECLINED`, `UNKNOWN` | Yes (`Config::set_user_consent`, `SetUserConsent`) |
 | Default traffic type | Yes | No: `client_side::SplitClient::Track` takes the traffic type on every call |
-| Certificate pinning | Android, iOS | Yes (`Config::tls.pinned_public_keys`) |
+| Certificate pinning | Android, iOS | Yes (`Config::set_tls_pinned_public_keys`) |
 
 ## Still different
 
 | # | Difference | Harness client SDKs | C++ today | Why it matters |
 | --- | --- | --- | --- | --- |
-| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both on both factories unless set (localhost: 30 s). `Config::features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
+| 1 | Polling defaults | JS and Dart: flags 60 s, segments 60 s. Android: flags 3600 s, segments 1800 s. | 60 s for both on both factories unless set (localhost: 30 s). `Config::set_features_refresh_rate` and `segments_refresh_rate` are now `std::optional`. | Android polls far less often. 60 s is the JS/Dart value; confirm with Comcast, who may want a longer period to cut request volume. |
 | 2 | Startup tuning | JS: `readyTimeout` 10 s, `requestTimeoutBeforeReady` 5 s, `retriesOnFailureBeforeReady` 1. | `On(kSdkReady)`, `IsReady()` (no blocking wait, as in JS and Dart), `connection_timeout` 5 s, `events_first_push_window` exists but defaults to 0; no startup-specific request timeout. | Behaviour on slow links. |
 | 3 | Queue defaults | Impressions queue 30,000 (JS, Android); events queue 500 (JS), 10,000 (Android). | 10,000 and 10,000. Device impression dedupe cache is 500. | Keep deliberate, memory-driven values and document them. |
 | 4 | Background pause | Mobile SDKs pause sync in the background. | Not applicable on a box without an app lifecycle; `sync_enabled` and `Flush` are the controls. | Optional. |

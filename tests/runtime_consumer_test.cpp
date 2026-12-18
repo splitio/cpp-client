@@ -286,10 +286,10 @@ SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     memory->Set("SPLITIO.trafficType.user", "1");
     memory->sets["SPLITIO.segment.seg"] = {"k1"};
     split::server_side::Config cfg;
-    cfg.storage_wrapper = memory;
-    cfg.machine_ip = "10.0.0.1";
-    cfg.machine_name = "host-a";
-    cfg.logger = [](split::LogLevel, const std::string&) {};
+    cfg.set_storage_wrapper(memory);
+    cfg.set_machine_ip("10.0.0.1");
+    cfg.set_machine_name("host-a");
+    cfg.set_logger([](split::LogLevel, const std::string&) {});
     {
         split::server_side::SplitFactory factory("consumer-sdk-key", cfg);
         factory.BlockUntilReady(std::chrono::seconds(5));
@@ -336,15 +336,15 @@ SPLIT_TEST(consumer_sdk_counts_and_logs_an_evaluation_that_throws_once_per_call)
     memory->Set("SPLITIO.split.broken", broken.dump());
     memory->Set("SPLITIO.split.fine", MakeFlag("fine", "v").dump());
     split::server_side::Config cfg;
-    cfg.storage_wrapper = memory;
-    cfg.machine_ip = "10.0.0.1";
-    cfg.machine_name = "host-a";
+    cfg.set_storage_wrapper(memory);
+    cfg.set_machine_ip("10.0.0.1");
+    cfg.set_machine_name("host-a");
     auto errors = std::make_shared<std::vector<std::string>>();
     auto log_mutex = std::make_shared<std::mutex>();
-    cfg.logger = [errors, log_mutex](split::LogLevel level, const std::string& m) {
+    cfg.set_logger([errors, log_mutex](split::LogLevel level, const std::string& m) {
         std::lock_guard<std::mutex> lock(*log_mutex);
         if (level == split::LogLevel::kError) errors->push_back(m);
-    };
+    });
     {
         split::server_side::SplitFactory factory("consumer-sdk-key", cfg);
         factory.BlockUntilReady(std::chrono::seconds(5));
@@ -374,9 +374,9 @@ SPLIT_TEST(consumer_sdk_counts_and_logs_an_evaluation_that_throws_once_per_call)
 
 SPLIT_TEST(consumer_sdk_rejects_redis_and_a_wrapper_together) {
     split::server_side::Config cfg;
-    cfg.storage_wrapper = std::make_shared<Memory>();
-    cfg.redis = split::RedisConfig{};
-    cfg.logger = [](split::LogLevel, const std::string&) {};
+    cfg.set_storage_wrapper(std::make_shared<Memory>());
+    cfg.set_redis_host("localhost");
+    cfg.set_logger([](split::LogLevel, const std::string&) {});
     bool threw = false;
     try {
         split::server_side::SplitFactory factory("consumer-sdk-key", cfg);

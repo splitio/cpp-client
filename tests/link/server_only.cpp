@@ -6,8 +6,8 @@
 
 int main() {
     split::server_side::Config config;
-    config.split_file = "/nonexistent/split-link-test.json";
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.set_split_file("/nonexistent/split-link-test.json");
+    config.set_logger([](split::LogLevel, const std::string&) {});
     auto factory = split::server_side::SplitFactory::Create("localhost", config);
     const bool control = factory.client().GetTreatment("user", "flag") == "control";
     factory.Destroy();

@@ -8,200 +8,207 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "split/types.hpp"
 
 namespace split {
 
-// The factory configuration both products share. A product adds its own options in `server_side::Config` and
-// `client_side::Config`, which derive from this; build one of those with `Config{}` and change the fields you need.
+// The factory configuration. Each product has its own: `server_side::Config` and `client_side::Config`. Both start
+// with every option at the library's default; call the setters for the options you want to change. Every setter
+// returns the Config, so calls can be chained:
 //
-// Defaults. The field names and the server-side defaults come from the Python SDK's `client/config.py`; the
-// client-side defaults (60 s polling, `ready_timeout`, a client_side::SplitFactory's key handling) follow the
-// Dart SDK. Where this SDK deliberately differs from Dart or Java, the field's comment says so:
-//   - polling is 60 s for flags and for segments or memberships on both flavors, as in the SDK spec, Dart and
-//     Java (the Python SDK uses 30 s);
-//   - the bulk sizes are 2000 impressions and 2000 events per request, as in the SDK spec; Dart has no such
-//     setting;
-//   - events_push_rate (10 s) and events_queue_size (10,000) are tuned for short device sessions; Dart pushes
-//     every 60 s;
-//   - connection_timeout is 5 s, shorter than Java's 15 s; read_timeout, when unset, is the same value;
-//   - durations are std::chrono::milliseconds, where Dart takes whole seconds. Any std::chrono duration that
-//     converts without loss can be assigned (`60s`, `500ms`), and the type makes a unit mistake a compile
-//     error, so the field types are the same for every period.
-// docs/client-side-parity.md lists every difference.
+//     split::client_side::Config config;
+//     config.set_ready_timeout(std::chrono::seconds(15)).set_streaming_enabled(false).set_logger(MyLogger);
 //
-// Two config types, one per product. `server_side::Config` adds the server-only options (redis, storage_wrapper,
-// the localhost file, the machine name and IP settings) and `client_side::Config` adds the device options
-// (device_cache, the response size limit). Each derives from the CommonConfig below, and a factory takes only
-// its own product's Config, so an option that belongs to the other product cannot be set: it does not compile.
+// A factory takes only its own product's Config, so an option that belongs to the other product does not compile.
 //
-// Compatibility. Config and the option structs below are plain structs that callers fill field by field, and
-// the library is static unless BUILD_SHARED_LIBS is set. Fields are never removed or reordered in a patch release.
-// A new field comes with a default, so existing source keeps its behavior, but it changes the struct's size and
-// layout and is therefore an ABI break: bump the minor version before 1.0.0 and the major version from 1.0.0 onward.
-// Patch releases preserve API and ABI compatibility. A 0.x minor release may change the API or ABI; from 1.0.0,
-// minor and patch releases preserve compatibility within the major version. Rebuild what links a shared build when
-// its soname changes (the minor before 1.0.0, the major afterward).
+// Defaults live in the library. A Config holds only a pointer to settings that the library owns, so an option you
+// do not set gets the default of the library the application runs with, and a patch release that changes a default
+// reaches a shared build without a rebuild. The setter comments give today's defaults.
+//
+// Compatibility. A Config's size and layout never change: a new option is a new setter, which keeps both API and ABI
+// compatibility. Patch releases preserve API and ABI compatibility. A 0.x minor release may change the API or ABI;
+// from 1.0.0, minor and patch releases preserve compatibility within the major version.
+//
+// Defaults and parity. The option names and the server-side defaults come from the Python SDK's `client/config.py`;
+// the client-side defaults (60 s polling, the ready timeout, a client_side::SplitFactory's key handling) follow the
+// Dart SDK. Durations are std::chrono::milliseconds, where Dart takes whole seconds: any std::chrono duration that
+// converts without loss can be passed (`60s`, `500ms`), and a unit mistake is a compile error.
+// docs/client-side-parity.md lists every difference from the other SDKs.
+
+// The settings a Config points to. Defined inside the library.
+struct CommonSettings;
+namespace detail {
+struct ConfigAccess;
+}  // namespace detail
 
 // How much of the impression stream is sent to Harness. kOptimized skips repeats of the same
 // key, flag and treatment within the current hour and sends their counts. kDebug sends every
 // impression. kNone sends no impressions, only counts and unique keys.
 enum class ImpressionsMode { kOptimized, kDebug, kNone };
 
-// A treatment, and optionally its configuration, to serve in place of control.
-struct FallbackTreatment {
-    std::string treatment;
-    std::optional<std::string> config;
-};
-
-// Treatments returned instead of control, globally or per flag (`fallbackTreatments`).
-struct FallbackTreatments {
-    std::optional<FallbackTreatment> global;
-    std::map<std::string, FallbackTreatment> by_flag;
-};
-
-// Split service URLs. `FromSplitProxy` points every service at one Split Proxy.
-struct ServiceUrls {
-    std::string sdk = "https://sdk.split.io/api";
-    std::string events = "https://events.split.io/api";
-    std::string auth = "https://auth.split.io/api";
-    std::string telemetry = "https://telemetry.split.io/api";
-    std::string streaming = "https://streaming.split.io";
-
-    static ServiceUrls FromSplitProxy(const std::string& base);
-};
-
-// HTTP proxy (`proxyUrl`). Without one, libcurl honours HTTP_PROXY, HTTPS_PROXY and NO_PROXY.
-// The URL must start with http:// or https://; otherwise the factory constructor throws
-// SdkError (kStart) instead of ignoring the proxy.
-struct ProxyConfig {
-    std::string url;
-    std::optional<std::pair<std::string, std::string>> basic_auth;
-    // Called for every request; returns a bearer token. Takes precedence over basic auth.
-    std::function<std::string()> bearer_token;
-};
-
-// Custom TLS trust, client certificate and public-key pinning for every HTTPS request.
-struct TlsConfig {
-    // Trusted CA certificates (PEM). Replaces libcurl's default trust: nothing else is trusted. Needs
-    // libcurl 7.77 and a TLS backend that supports it (OpenSSL, GnuTLS, mbedTLS, wolfSSL, Schannel);
-    // Apple's Secure Transport is refused with a configuration error.
-    std::optional<std::string> ca_pem;
-    // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
-    std::optional<std::string> client_identity_pem;
-    // Public-key pins by host, each in libcurl syntax `sha256//<base64 SHA-256 of the SPKI>`.
-    // A host matches exactly, or `*.example.com` matches one subdomain label; case and one trailing dot
-    // (`sdk.split.io.`) are ignored. A connection to a pinned host that presents a key matching no pin
-    // fails. Keep a spare pin for rotation. An entry with an empty list, an empty pin or a pin that
-    // contains ';' is rejected when the factory is created (SdkError, kStart), never skipped. Not
-    // every libcurl TLS backend supports pinning; an unsupported one fails the request with a
-    // configuration error instead of silently skipping the pin. While any pin is configured, HTTP
-    // redirects are not followed (a 3xx response fails the request), so a redirect cannot reach a
-    // pinned host without its pins being checked.
-    std::map<std::string, std::vector<std::string>> pinned_public_keys;
-};
-
 // Which flags the SDK synchronizes (`flagSetsFilter`). It is a class, not a plain list of sets, so that other
 // ways to select flags (by name, as the JavaScript SDKs allow) can be added later without changing `Config` or
 // the code that sets it. Only selection by set exists today, and it is the only filter sent to the service.
 //
-//     config.flag_filter = split::FlagFilter::BySets({"checkout", "search"});
+//     config.set_flag_filter(split::FlagFilter::BySets({"checkout", "search"}));
 class FlagFilter {
 public:
+    // No filter: every flag.
+    FlagFilter();
+
     // Flags that belong to at least one of `sets`. The names are checked when the factory is created:
     // trimmed, lower-cased, deduplicated and sorted, and invalid ones are logged and dropped.
-    static FlagFilter BySets(std::vector<std::string> sets) {
-        FlagFilter filter;
-        filter.sets_ = std::move(sets);
-        return filter;
-    }
+    static FlagFilter BySets(std::vector<std::string> sets);
 
     // The sets as given, before they are checked.
-    const std::vector<std::string>& sets() const noexcept { return sets_; }
+    const std::vector<std::string>& sets() const noexcept;
 
 private:
-    std::vector<std::string> sets_;
+    struct State;
+    std::shared_ptr<const State> state_;
 };
 
-struct CommonConfig {
-    using Millis = std::chrono::milliseconds;
+// What both products' Configs hold: a pointer to the settings. It has no setters of its own; see BasicConfig.
+class CommonConfig {
+public:
+    CommonConfig(const CommonConfig& other);
+    CommonConfig& operator=(const CommonConfig& other);
+    ~CommonConfig();
 
-    // HTTP connect timeout (`connectionTimeout`), and the read timeout too unless read_timeout is set. The
-    // default is 5 s, as in the Rust SDK for cold connections. Any value you set is used as it is.
-    Millis connection_timeout{5000};
-    // Longest time a request may go without receiving a byte (`readTimeout`). Unset uses connection_timeout.
-    std::optional<Millis> read_timeout;
-    // Receive updates over streaming, polling while streaming is down (`streamingEnabled`).
-    bool streaming_enabled = true;
-    // Flag polling period (`featuresRefreshRate`). In localhost mode it is the refresh period. Unset picks
-    // 60 s for a server_side::SplitFactory and for a client_side::SplitFactory (localhost: 30 s).
-    std::optional<Millis> features_refresh_rate;
-    // Segment polling period (`segmentsRefreshRate`); for a client_side::SplitFactory, the membership
-    // polling period. Unset picks the same defaults as `features_refresh_rate`.
-    std::optional<Millis> segments_refresh_rate;
-    // Usage statistics period (`metricsRefreshRate`, minimum 60 s).
-    Millis metrics_refresh_rate{3'600'000};
-    // Impressions delivery period. Unset picks 60 s in Debug mode and 300 s otherwise; the
-    // minimums are 1 s and 60 s.
-    std::optional<Millis> impressions_refresh_rate;
-    std::size_t impressions_bulk_size = 2000;
-    // Impressions kept for delivery, and for the impression listener, before new ones are
-    // dropped. 0 is invalid: it is logged and replaced by the default. The default is 10,000, a bound for the
-    // memory of a device or set-top box; the JavaScript and mobile SDKs default to 30,000.
-    std::size_t impressions_queue_size = 10000;
+protected:
+    explicit CommonConfig(std::unique_ptr<CommonSettings> settings);
+    CommonSettings& settings() noexcept { return *settings_; }
+
+private:
+    friend struct detail::ConfigAccess;
+    std::unique_ptr<CommonSettings> settings_;
+};
+
+// The options both products have. `Self` is the product's Config, which every setter returns.
+template <class Self>
+class BasicConfig : public CommonConfig {
+public:
+    // HTTP connect timeout (`connectionTimeout`), and the read timeout too unless set_read_timeout is called. The
+    // default is 5 s, as in the Rust SDK for cold connections (Java: 15 s).
+    Self& set_connection_timeout(std::chrono::milliseconds timeout);
+    // Longest time a request may go without receiving a byte (`readTimeout`). By default, the connection timeout.
+    Self& set_read_timeout(std::chrono::milliseconds timeout);
+    // Receive updates over streaming, polling while streaming is down (`streamingEnabled`). On by default.
+    Self& set_streaming_enabled(bool enabled);
+    // Flag polling period (`featuresRefreshRate`). In localhost mode it is the refresh period. The default is
+    // 60 s for both products (localhost: 30 s).
+    Self& set_features_refresh_rate(std::chrono::milliseconds rate);
+    // Segment polling period (`segmentsRefreshRate`); for a client_side::SplitFactory, the membership polling
+    // period. The defaults are those of set_features_refresh_rate.
+    Self& set_segments_refresh_rate(std::chrono::milliseconds rate);
+    // Usage statistics period (`metricsRefreshRate`, minimum 60 s; a shorter one is logged and replaced by the
+    // default). The default is 3600 s.
+    Self& set_metrics_refresh_rate(std::chrono::milliseconds rate);
+    // Impressions delivery period. The default is 60 s in Debug mode and 300 s otherwise; the minimums are 1 s
+    // and 60 s.
+    Self& set_impressions_refresh_rate(std::chrono::milliseconds rate);
+    // Impressions per request. The default is 2000.
+    Self& set_impressions_bulk_size(std::size_t size);
+    // Impressions kept for delivery, and for the impression listener, before new ones are dropped. 0 is invalid:
+    // it is logged and replaced by the default. The default is 10,000, a bound for the memory of a device or
+    // set-top box; the JavaScript and mobile SDKs default to 30,000.
+    Self& set_impressions_queue_size(std::size_t size);
     // Events delivery period (`eventsPushRate`). The default is 10 s, so data from a short-lived device session
     // goes out soon; the JavaScript and Dart SDKs push every 60 s and the mobile SDKs every 1800 s.
-    Millis events_push_rate{10'000};
-    // When non-zero and shorter than events_push_rate, the first events push happens after this
-    // long, so events from a short-lived session are not left waiting for a full period
-    // (`eventsFirstPushWindow`; Harness client SDKs use 10 s). The default 0 turns it off: with a 10 s
-    // period a separate first window would change nothing.
-    Millis events_first_push_window{0};
-    std::size_t events_bulk_size = 2000;
-    // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and
-    // replaced by the default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
-    std::size_t events_queue_size = 10000;
-    bool labels_enabled = true;
-    ImpressionsMode impressions_mode = ImpressionsMode::kOptimized;
-    ImpressionListener impression_listener;
-    // Only synchronize the flags this selects (`flagSetsFilter`). Unset synchronizes every flag. Not used with
-    // the Redis and StorageWrapper consumer modes, where it is discarded with a warning.
-    std::optional<FlagFilter> flag_filter;
-    FallbackTreatments fallback_treatments;
-    ServiceUrls urls;
-    std::optional<ProxyConfig> proxy;
-    TlsConfig tls;
+    Self& set_events_push_rate(std::chrono::milliseconds rate);
+    // When non-zero and shorter than the events push rate, the first events push happens after this long, so
+    // events from a short-lived session are not left waiting for a full period (`eventsFirstPushWindow`; Harness
+    // client SDKs use 10 s). The default is 0, which turns it off: with a 10 s period a separate first window
+    // would change nothing.
+    Self& set_events_first_push_window(std::chrono::milliseconds window);
+    // Events per request. The default is 2000.
+    Self& set_events_bulk_size(std::size_t size);
+    // Events kept for delivery before new ones are dropped. 0 is invalid: it is logged and replaced by the
+    // default. The default is 10,000, as in the mobile SDKs (JavaScript: 500).
+    Self& set_events_queue_size(std::size_t size);
+    // Send the rule that decided each treatment with its impression (`labelsEnabled`). On by default.
+    Self& set_labels_enabled(bool enabled);
+    // How much of the impression stream is sent (`impressionsMode`). The default is kOptimized.
+    Self& set_impressions_mode(ImpressionsMode mode);
+    // Receives every impression, possibly on SDK threads.
+    Self& set_impression_listener(ImpressionListener listener);
+    // Only synchronize the flags this selects (`flagSetsFilter`). By default every flag is synchronized. Not used
+    // with the Redis and StorageWrapper consumer modes, where it is discarded with a warning.
+    Self& set_flag_filter(FlagFilter filter);
+    // The treatment, and optionally its configuration, returned instead of control for any flag
+    // (`fallbackTreatments.global`).
+    Self& set_fallback_treatment(std::string treatment, std::optional<std::string> config = std::nullopt);
+    // The treatment returned instead of control for `flag` (`fallbackTreatments.byFlag`). It takes precedence over
+    // set_fallback_treatment.
+    Self& set_flag_fallback_treatment(std::string flag, std::string treatment,
+                                      std::optional<std::string> config = std::nullopt);
+    // Split service URLs. The defaults are https://sdk.split.io/api, https://events.split.io/api,
+    // https://auth.split.io/api, https://telemetry.split.io/api and https://streaming.split.io.
+    Self& set_sdk_url(std::string url);
+    Self& set_events_url(std::string url);
+    Self& set_auth_url(std::string url);
+    Self& set_telemetry_url(std::string url);
+    Self& set_streaming_url(std::string url);
+    // Points every service URL at one Split Proxy at `base_url`.
+    Self& set_split_proxy(const std::string& base_url);
+    // HTTP proxy (`proxyUrl`). Without one, libcurl honours HTTP_PROXY, HTTPS_PROXY and NO_PROXY. The URL must start
+    // with http:// or https://; otherwise the factory constructor throws SdkError (kStart) instead of ignoring the
+    // proxy. Setting proxy credentials without a proxy URL fails the same way.
+    Self& set_proxy(std::string url);
+    // Basic credentials for the HTTP proxy.
+    Self& set_proxy_basic_auth(std::string username, std::string password);
+    // Called for every request; returns a bearer token for the HTTP proxy. Takes precedence over basic auth.
+    Self& set_proxy_bearer_token(std::function<std::string()> token);
+    // Trusted CA certificates (PEM) for every HTTPS request. Replaces libcurl's default trust: nothing else is
+    // trusted. Needs libcurl 7.77 and a TLS backend that supports it (OpenSSL, GnuTLS, mbedTLS, wolfSSL, Schannel);
+    // Apple's Secure Transport is refused with a configuration error.
+    Self& set_tls_ca_pem(std::string pem);
+    // Client certificate and private key in one PEM buffer. Needs libcurl 7.77.
+    Self& set_tls_client_identity_pem(std::string pem);
+    // Public-key pins for `host`, each in libcurl syntax `sha256//<base64 SHA-256 of the SPKI>`; replaces any pins
+    // set before for that host. A host matches exactly, or `*.example.com` matches one subdomain label; case and one
+    // trailing dot (`sdk.split.io.`) are ignored. A connection to a pinned host that presents a key matching no pin
+    // fails. Keep a spare pin for rotation. An empty list, an empty pin or a pin that contains ';' is rejected when
+    // the factory is created (SdkError, kStart), never skipped. Not every libcurl TLS backend supports pinning; an
+    // unsupported one fails the request with a configuration error instead of silently skipping the pin. While any
+    // pin is configured, HTTP redirects are not followed (a 3xx response fails the request), so a redirect cannot
+    // reach a pinned host without its pins being checked.
+    Self& set_tls_pinned_public_keys(std::string host, std::vector<std::string> pins);
     // Extra request headers. Headers the SDK sets itself are never overridden.
-    std::function<std::map<std::string, std::string>()> header_hook;
-    // When false, the SDK synchronizes once and never polls.
-    bool sync_enabled = true;
-    // Retry the initial synchronization in the background until it succeeds.
-    bool retry_enabled = true;
-    // How long each flush phase of `Destroy()` may take. There are two phases: the delivery thread ends (a request it
-    // has in flight is cut after this long), then the final flush of impressions, events and telemetry gets a full
-    // timeout of its own. `Destroy()` may therefore take up to about twice `flush_timeout`, plus the time to join
-    // the SDK's threads.
-    Millis flush_timeout{5000};
+    Self& set_header_hook(std::function<std::map<std::string, std::string>()> hook);
+    // When false, the SDK synchronizes once and never polls. On by default.
+    Self& set_sync_enabled(bool enabled);
+    // Retry the initial synchronization in the background until it succeeds. On by default.
+    Self& set_retry_enabled(bool enabled);
+    // How long each flush phase of `Destroy()` may take. There are two phases: the delivery thread ends (a request
+    // it has in flight is cut after this long), then the final flush of impressions, events and telemetry gets a
+    // full timeout of its own. `Destroy()` may therefore take up to about twice this, plus the time to join the
+    // SDK's threads. The default is 5 s.
+    Self& set_flush_timeout(std::chrono::milliseconds timeout);
     // How long after the factory is created the SDK may take to become ready before kSdkReadyTimedOut fires
-    // (`readyTimeout`; the Dart and JavaScript SDKs default to 10 s too). A timer on its own thread fires the
-    // event; nobody has to wait. A client_side::SplitFactory times each key
-    // separately: the first key's window starts at creation, and a key added later with factory.client(key)
-    // gets the time left until the factory's deadline, or a full window of its own when that has passed. The
-    // event fires only for a key that is not ready then, and never after kSdkReady. It does not stop the
-    // initialization: kSdkReady can still follow, and evaluations before it return control. Zero or a negative
-    // value turns the timer off. (A server-side factory's BlockUntilReady keeps its own timeout.) Destroy cancels
-    // the timer.
-    Millis ready_timeout{10'000};
-    // Receives the SDK's log lines, possibly on SDK threads. Unset writes warnings and errors to stderr. An exception
-    // it throws is ignored.
-    Logger logger;
-    // Initial consent for sending impressions and events. Standalone and device modes only; it
-    // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
-    // later with Factory::SetUserConsent.
-    UserConsent user_consent = UserConsent::kGranted;
+    // (`readyTimeout`; the default is 10 s, as in the Dart and JavaScript SDKs). A timer on its own thread fires
+    // the event; nobody has to wait. A client_side::SplitFactory times each key separately: the first key's window
+    // starts at creation, and a key added later with factory.client(key) gets the time left until the factory's
+    // deadline, or a full window of its own when that has passed. The event fires only for a key that is not
+    // ready then, and never after kSdkReady. It does not stop the initialization: kSdkReady can still follow, and
+    // evaluations before it return control. Zero or a negative value turns the timer off. (A server-side
+    // factory's BlockUntilReady keeps its own timeout.) Destroy cancels the timer.
+    Self& set_ready_timeout(std::chrono::milliseconds timeout);
+    // Receives the SDK's log lines, possibly on SDK threads. By default warnings and errors go to stderr. An
+    // exception it throws is ignored.
+    Self& set_logger(Logger logger);
+    // Initial consent for sending impressions and events; kGranted by default. Standalone and device modes only:
+    // it is ignored with localhost and consumer modes, which send nothing through the SDK. Change it later with
+    // Factory::SetUserConsent.
+    Self& set_user_consent(UserConsent consent);
+
+protected:
+    explicit BasicConfig(std::unique_ptr<CommonSettings> settings);
+
+private:
+    Self& self() noexcept { return static_cast<Self&>(*this); }
 };
 
 }  // namespace split

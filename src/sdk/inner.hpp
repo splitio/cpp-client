@@ -30,7 +30,7 @@
 #include "sdk/edition.hpp"
 #include "sdk/evaluation_mode.hpp"
 #include "sdk/ready_timer.hpp"
-#include "split/config.hpp"
+#include "sdk/settings.hpp"
 #include "split/types.hpp"
 
 namespace split::detail {
@@ -55,12 +55,12 @@ struct Sanitized {
     core::FallbackTreatmentsConfig fallback;
 };
 // `device_key` is set for a client-side factory; the edition decides what that means.
-Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+Sanitized Sanitize(const Edition& edition, const CommonSettings& config, const ProductConfig& product,
                    const std::string& sdk_key, core::Logs& logs, bool consumer = false,
                    const std::optional<std::string>& device_key = std::nullopt);
 
 // Only the fallback treatments of Sanitize, for a factory that never got as far as a full sanitize.
-core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonConfig& config, core::Logs& logs);
+core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonSettings& config, core::Logs& logs);
 
 // Python-style JSON of public values. Lists become arrays of strings.
 core::Json ToJson(const Value& value);
@@ -74,13 +74,14 @@ public:
     // Validates, builds and starts the SDK. Throws SdkError. `device_key` is the one identity of a
     // client-side factory (with its `bucketing_key`, which is validated like the matching key); nullopt builds
     // the server-side SDK.
-    static std::shared_ptr<Inner> Create(const Edition& edition, const std::string& sdk_key, const CommonConfig& config,
-                                         const ProductConfig& product, const std::optional<std::string>& device_key,
+    static std::shared_ptr<Inner> Create(const Edition& edition, const std::string& sdk_key,
+                                         const CommonSettings& config, const ProductConfig& product,
+                                         const std::optional<std::string>& device_key,
                                          const std::optional<std::string>& bucketing_key = std::nullopt);
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
     // returns the configured fallback treatment (control when none is configured, or when the configuration
     // itself is what failed), false or nothing, and nothing is recorded or sent. Reports itself destroyed.
-    static std::shared_ptr<Inner> CreateNoOp(const CommonConfig& config, bool client_side);
+    static std::shared_ptr<Inner> CreateNoOp(const CommonSettings& config, bool client_side);
     static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
                                              std::chrono::milliseconds ready_timeout, bool client_side);
     ~Inner();
@@ -133,6 +134,8 @@ public:
     // Sends queued data now (standalone and device modes); see SplitClient::flush.
     bool Flush(std::chrono::milliseconds timeout);
     std::chrono::milliseconds flush_timeout() const noexcept { return flush_timeout_; }
+    // The ready timeout in force; zero when the timer is off.
+    std::chrono::milliseconds ready_timeout() const noexcept { return ready_timeout_; }
     void SetUserConsent(UserConsent consent);
     UserConsent user_consent() const;
 
@@ -163,7 +166,7 @@ private:
     Inner() = default;
 
     // Builds and starts the backend of one mode. Each sets `telemetry_` and connects readiness to the dispatcher.
-    void StartFromLocalFile(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+    void StartFromLocalFile(const Edition& edition, const CommonSettings& config, const ProductConfig& product,
                             runtime::RuntimeConfig rc);
     void StartFromSharedStore(const Edition& edition, const ProductConfig& product, runtime::RuntimeConfig rc);
     void StartFromFmeCloud(runtime::RuntimeConfig rc);
@@ -200,8 +203,8 @@ private:
     void OnKeySegmentsUpdated(const std::string& key);
     // The events scope of a full matching/bucketing identity in client-side mode, "" otherwise.
     std::string ScopeOf(const Key& key) const;
-    // The ready timeout (CommonConfig::ready_timeout): starts the timer thread and arms the factory's own scope with
-    // the deadline `created + timeout`; ArmReadyTimer arms another scope (see CommonConfig::ready_timeout).
+    // The ready timeout (CommonSettings::ready_timeout): starts the timer thread and arms the factory's own scope with
+    // the deadline `created + timeout`; ArmReadyTimer arms another scope (see CommonSettings::ready_timeout).
     void StartReadyTimer(std::chrono::milliseconds timeout, std::chrono::steady_clock::time_point created);
     void ArmReadyTimer(const std::string& scope);
     // On the timer thread: fires kSdkReadyTimedOut for `scope` unless it is ready or the factory is destroyed.
@@ -258,7 +261,7 @@ private:
     std::shared_ptr<runtime::TelemetryStorage> telemetry_;
     // Declared before the backends so it outlives them: their threads feed it.
     std::unique_ptr<Dispatcher> dispatcher_;
-    // After the dispatcher, which it feeds, so it stops first. Null when CommonConfig::ready_timeout is not positive.
+    // After the dispatcher, which it feeds, so it stops first. Null when CommonSettings::ready_timeout is not positive.
     std::unique_ptr<ReadyTimer> ready_timer_;
     std::unique_ptr<runtime::Runtime> runtime_;
     // Localhost or consumer mode (server-side only); null in standalone mode.

@@ -80,7 +80,7 @@ hardware, so run the tests on the device itself for a real result.
 
 ## Choosing the mode on a device
 
-A device must use `split::client_side::SplitFactory` with a **client-side SDK key**. A server-side key must never be placed on a device. See README for the details and limits (`device_max_response_bytes`, queue sizes, streaming with polling fallback, the optional `Config::device_cache` for restarts, several keys per factory). `Config::ip_addresses_enabled`, `machine_name` and `machine_ip` have no effect there: a client-side factory never sends a host name or IP address.
+A device must use `split::client_side::SplitFactory` with a **client-side SDK key**. A server-side key must never be placed on a device. See README for the details and limits (`device_max_response_bytes`, queue sizes, streaming with polling fallback, the optional `Config::set_device_cache` for restarts, several keys per factory). `Config::set_ip_addresses_enabled`, `machine_name` and `machine_ip` have no effect there: a client-side factory never sends a host name or IP address.
 
 ## What has been checked
 

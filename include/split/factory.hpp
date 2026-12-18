@@ -31,8 +31,8 @@
 // Every method is safe to call from any thread. Evaluation never throws: invalid input, a
 // destroyed factory or an internal error is logged and yields control (or the configured
 // fallback treatment). In standalone and localhost modes evaluation reads memory only and never
-// blocks on the network; in consumer modes (server_side::Config::redis, server_side::Config::storage_wrapper) it reads
-// the store, bounded by RedisConfig::socket_timeout or by the StorageWrapper itself. Event
+// blocks on the network; in consumer modes (server_side::Config::redis, server_side::Config::set_storage_wrapper) it
+// reads the store, bounded by server_side::Config::set_redis_socket_timeout or by the StorageWrapper itself. Event
 // handlers and the impression listener run on a dedicated events thread.
 
 #include <chrono>
@@ -114,12 +114,12 @@ public:
     // Readiness and sync health.
     Status status() const;
 
-    // Flushes impressions, events and telemetry (bounded by Config::flush_timeout), stops every
+    // Flushes impressions, events and telemetry (bounded by Config::set_flush_timeout), stops every
     // background thread and makes all clients return control. Idempotent: a second call from another
     // thread, while the first is still flushing, blocks until the first has finished (a call from an
     // event handler or the impression listener returns at once, as waiting there could never end). A backend call
     // already in flight is not interrupted, so destroy can take longer than flush_timeout:
-    // up to the HTTP request timeout, RedisConfig::socket_timeout per wait, or however long a
+    // up to the HTTP request timeout, set_redis_socket_timeout per wait, or however long a
     // StorageWrapper call takes (a wrapper must bound its own I/O).
     //
     // The library installs no signal handler and registers no atexit hook. The Dart server-side SDK

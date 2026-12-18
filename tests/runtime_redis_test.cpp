@@ -24,6 +24,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifndef _WIN32
@@ -38,6 +39,7 @@
 #include "core/json.hpp"
 #include "server_config.hpp"
 #include "server_side/redis.hpp"
+#include "server_side/settings.hpp"
 #include "split/server_side.hpp"
 #include "split/version.hpp"
 
@@ -113,6 +115,13 @@ split::RedisConfig TlsNode(const std::string& host, int port, std::optional<std:
     return redis;
 }
 
+// A server-side Config that uses `redis`; the tests build the internal RedisConfig directly, field by field.
+split::server_side::Config ConfigWithRedis(const split::RedisConfig& redis) {
+    split::server_side::Settings settings;
+    settings.redis = redis;
+    return split::server_side::MakeConfig(std::move(settings));
+}
+
 bool Pings(const split::RedisConfig& redis) {
     try {
         RedisBackend backend(redis);
@@ -137,11 +146,10 @@ void RoundTrip(const split::RedisConfig& redis) {
     setup.push_back({"SET", admin.key("SPLITIO.trafficType.user"), "1"});
     admin.Pipeline(setup, true);
 
-    split::server_side::Config cfg;
-    cfg.redis = redis;
-    cfg.machine_ip = "10.0.0.1";
-    cfg.machine_name = "host-a";
-    cfg.logger = [](split::LogLevel, const std::string&) {};
+    split::server_side::Config cfg = ConfigWithRedis(redis);
+    cfg.set_machine_ip("10.0.0.1");
+    cfg.set_machine_name("host-a");
+    cfg.set_logger([](split::LogLevel, const std::string&) {});
     {
         split::server_side::SplitFactory factory("redis-sdk-key", cfg);
         factory.BlockUntilReady(std::chrono::seconds(5));
@@ -245,9 +253,8 @@ SPLIT_TEST(redis_unreachable_server_fails_reads_and_keeps_the_sdk_not_ready) {
         threw = true;
     }
     CHECK(threw);
-    split::server_side::Config cfg;
-    cfg.redis = redis;
-    cfg.logger = [](split::LogLevel, const std::string&) {};
+    split::server_side::Config cfg = ConfigWithRedis(redis);
+    cfg.set_logger([](split::LogLevel, const std::string&) {});
     split::server_side::SplitFactory factory("redis-down-key", cfg);
     CHECK(!factory.IsReady());
     CHECK_EQ(factory.client().GetTreatment("k1", "f1"), "control");

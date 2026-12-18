@@ -111,49 +111,47 @@ bool ReadKey(const char* path, std::string* key) {
     return !key->empty();
 }
 
-split::ServiceUrls Urls() {
+// Points `config` at staging unless SPLIT_LIVE_ENV=prod; the library's defaults are the production URLs.
+void SetUrls(split::client_side::Config& config) {
     const char* env = std::getenv("SPLIT_LIVE_ENV");
-    split::ServiceUrls urls;
-    if (env && std::string(env) == "prod") return urls;
-    urls.sdk = "https://sdk.split-stage.io/api";
-    urls.events = "https://events.split-stage.io/api";
-    urls.auth = "https://auth.split-stage.io/api";
-    urls.telemetry = "https://telemetry.split-stage.io/api";
-    urls.streaming = "https://streaming.split-stage.io";
+    if (env && std::string(env) == "prod") return;
+    const auto from_env = [](const char* name, const char* fallback) {
+        const char* v = std::getenv(name);
+        return std::string(v ? v : fallback);
+    };
     // Point one service somewhere else to test the fallbacks (for example an unreachable streaming host).
-    if (const char* v = std::getenv("SPLIT_LIVE_SDK_URL")) urls.sdk = v;
-    if (const char* v = std::getenv("SPLIT_LIVE_EVENTS_URL")) urls.events = v;
-    if (const char* v = std::getenv("SPLIT_LIVE_AUTH_URL")) urls.auth = v;
-    if (const char* v = std::getenv("SPLIT_LIVE_TELEMETRY_URL")) urls.telemetry = v;
-    if (const char* v = std::getenv("SPLIT_LIVE_STREAMING_URL")) urls.streaming = v;
-    return urls;
+    config.set_sdk_url(from_env("SPLIT_LIVE_SDK_URL", "https://sdk.split-stage.io/api"));
+    config.set_events_url(from_env("SPLIT_LIVE_EVENTS_URL", "https://events.split-stage.io/api"));
+    config.set_auth_url(from_env("SPLIT_LIVE_AUTH_URL", "https://auth.split-stage.io/api"));
+    config.set_telemetry_url(from_env("SPLIT_LIVE_TELEMETRY_URL", "https://telemetry.split-stage.io/api"));
+    config.set_streaming_url(from_env("SPLIT_LIVE_STREAMING_URL", "https://streaming.split-stage.io"));
 }
 
 split::client_side::Config BaseConfig() {
     split::client_side::Config config;
-    config.urls = Urls();
+    SetUrls(config);
     const char* streaming = std::getenv("SPLIT_LIVE_STREAMING");
-    config.streaming_enabled = !(streaming && std::string(streaming) == "0");
+    config.set_streaming_enabled(!(streaming && std::string(streaming) == "0"));
     if (const char* ms = std::getenv("SPLIT_LIVE_TIMEOUT_MS"))
-        config.connection_timeout = std::chrono::milliseconds(std::atoi(ms));
-    if (const char* proxy = std::getenv("SPLIT_LIVE_PROXY")) config.proxy = split::ProxyConfig{proxy, std::nullopt, {}};
+        config.set_connection_timeout(std::chrono::milliseconds(std::atoi(ms)));
+    if (const char* proxy = std::getenv("SPLIT_LIVE_PROXY")) config.set_proxy(proxy);
     if (const char* poll = std::getenv("SPLIT_LIVE_POLL_SECONDS")) {
-        config.features_refresh_rate = std::chrono::seconds(std::atoi(poll));
-        config.segments_refresh_rate = std::chrono::seconds(std::atoi(poll));
+        config.set_features_refresh_rate(std::chrono::seconds(std::atoi(poll)));
+        config.set_segments_refresh_rate(std::chrono::seconds(std::atoi(poll)));
     }
-    config.logger = [](split::LogLevel level, const std::string& message) {
+    config.set_logger([](split::LogLevel level, const std::string& message) {
         static const char* names[] = {"debug", "info", "warn", "error"};
         if (g_capture_logs) {
             std::lock_guard<std::mutex> lock(g_seen);
             g_logs.emplace_back(level, message);
         }
         Say(std::string("sdk ") + names[static_cast<int>(level)] + ": " + Redact(message));
-    };
-    config.impression_listener = [](const split::ImpressionData& data) {
+    });
+    config.set_impression_listener([](const split::ImpressionData& data) {
         std::lock_guard<std::mutex> lock(g_seen);
         if (!g_capture_impressions) return;
         g_impressions.push_back(data);
-    };
+    });
     return config;
 }
 
@@ -613,15 +611,15 @@ int Impressions(const std::string& key, const std::string& device, const std::st
         failures += ok ? 0 : 1;
     };
     auto config = BaseConfig();
-    config.streaming_enabled = false;
-    config.impressions_mode = scenario == "optimized" || scenario == "count100" ? ImpressionsMode::kOptimized
+    config.set_streaming_enabled(false);
+    config.set_impressions_mode(scenario == "optimized" || scenario == "count100" ? ImpressionsMode::kOptimized
                               : scenario == "none"                            ? ImpressionsMode::kNone
-                                                                              : ImpressionsMode::kDebug;
-    if (scenario == "nolabels") config.labels_enabled = false;
-    if (scenario == "interval") config.impressions_refresh_rate = seconds(2);
+                                                                              : ImpressionsMode::kDebug);
+    if (scenario == "nolabels") config.set_labels_enabled(false);
+    if (scenario == "interval") config.set_impressions_refresh_rate(seconds(2));
     if (scenario == "bulk") {
-        config.impressions_bulk_size = 5000;
-        config.impressions_queue_size = 20000;
+        config.set_impressions_bulk_size(5000);
+        config.set_impressions_queue_size(20000);
     }
     std::optional<split::client_side::SplitFactory> factory;
     if (!Open(key, device, config, &factory)) return 1;
@@ -863,7 +861,7 @@ int FlagSets(const std::string& key, const std::string& device) {
     const auto filtered = [&](const std::vector<std::string>& sets, const std::string& name,
                               const std::vector<std::string>& expected_names) {
         auto config = BaseConfig();
-        config.flag_filter = split::FlagFilter::BySets(sets);
+        config.set_flag_filter(split::FlagFilter::BySets(sets));
         std::optional<split::client_side::SplitFactory> factory;
         if (!Open(key, device, config, &factory)) {
             expect(name + ": ready", false);
@@ -895,12 +893,12 @@ int Events(const std::string& key, const std::string& device, const std::string&
         failures += ok ? 0 : 1;
     };
     auto config = BaseConfig();
-    config.streaming_enabled = false;
-    if (scenario == "interval") config.events_push_rate = seconds(5);
-    if (scenario == "queue") config.events_queue_size = 100;
+    config.set_streaming_enabled(false);
+    if (scenario == "interval") config.set_events_push_rate(seconds(5));
+    if (scenario == "queue") config.set_events_queue_size(100);
     if (scenario == "impqueue") {
-        config.impressions_mode = split::ImpressionsMode::kDebug;
-        config.impressions_queue_size = 1000;
+        config.set_impressions_mode(split::ImpressionsMode::kDebug);
+        config.set_impressions_queue_size(1000);
     }
     std::optional<split::client_side::SplitFactory> factory;
     if (!Open(key, device, config, &factory)) return 1;
@@ -952,24 +950,23 @@ int Network(const std::string& key, const std::string& device, int argc, char** 
     }
     const std::string kind = argv[4], want = argv[argc - 1];
     auto config = BaseConfig();
-    config.streaming_enabled = false;
-    config.connection_timeout = std::chrono::milliseconds(3000);
+    config.set_streaming_enabled(false);
+    config.set_connection_timeout(std::chrono::milliseconds(3000));
     if (kind == "proxy") {
         const std::string url = std::string("http://127.0.0.1:") + argv[5];
         const std::string how = argc > 6 ? argv[6] : "none";
-        split::ProxyConfig proxy{url, std::nullopt, {}};
-        if (how == "basic" && argc > 8) proxy.basic_auth = std::make_pair(std::string(argv[7]), std::string(argv[8]));
+        config.set_proxy(url);
+        if (how == "basic" && argc > 8) config.set_proxy_basic_auth(argv[7], argv[8]);
         if (how == "bearer" && argc > 7) {
             const std::string token = argv[7];
-            proxy.bearer_token = [token] { return token; };
+            config.set_proxy_bearer_token([token] { return token; });
         }
-        config.proxy = proxy;
     } else if (kind == "pin") {
-        config.tls.pinned_public_keys["sdk.split-stage.io"] = {argv[5]};
+        config.set_tls_pinned_public_keys("sdk.split-stage.io", {argv[5]});
     } else if (kind == "ca") {
         std::ifstream pem(argv[5]);
         std::string text((std::istreambuf_iterator<char>(pem)), std::istreambuf_iterator<char>());
-        config.tls.ca_pem = text;
+        config.set_tls_ca_pem(text);
     }
     auto created = split::client_side::SplitFactory::TryCreate(key, device, config);
     if (!created.ok()) {
@@ -1027,7 +1024,7 @@ int Negative(const std::string& key, const std::string& device) {
     }
     {  // a wrong key is rejected by the service; the SDK must stay quiet, usable and non-blocking
         auto config = BaseConfig();
-        config.retry_enabled = false;
+        config.set_retry_enabled(false);
         auto result = split::client_side::SplitFactory::TryCreate("0000000000000000000000000000000000bad", device, config);
         bool threw = false, ready = true;
         const auto begin = Clock::now();
@@ -1048,7 +1045,7 @@ int Negative(const std::string& key, const std::string& device) {
     }
     {  // nothing listens on port 1: waits time out, evaluation answers at once
         auto config = BaseConfig();
-        config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
+        config.set_split_proxy("http://127.0.0.1:1");
         auto result = split::client_side::SplitFactory::TryCreate(key, device, config);
         bool timed_out = false;
         if (result.ok()) {
@@ -1303,8 +1300,10 @@ int main(int argc, char** argv) {
     g_capture_impressions = mode == "validate" || mode == "impressions" || mode == "flagsets" || mode == "events";
     g_capture_logs = mode == "validate" || mode == "flagsets";
     try {
-        Say("environment: " + std::string(Urls().sdk.find("split-stage") != std::string::npos ? "staging" : "prod") +
-            ", streaming " + (BaseConfig().streaming_enabled ? "on" : "off"));
+        const char* env = std::getenv("SPLIT_LIVE_ENV");
+        const char* streaming = std::getenv("SPLIT_LIVE_STREAMING");
+        Say("environment: " + std::string(env && std::string(env) == "prod" ? "prod" : "staging") + ", streaming " +
+            (streaming && std::string(streaming) == "0" ? "off" : "on"));
         if (mode == "negative") return Negative(g_secret, device);
         if (mode == "outage") return Outage(g_secret, device, argc, argv);
         if (mode == "network") return Network(g_secret, device, argc, argv);

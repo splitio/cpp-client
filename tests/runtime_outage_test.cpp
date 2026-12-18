@@ -154,13 +154,13 @@ struct Service {
 
 split::client_side::Config DeviceConfig(const Service& service) {
     split::client_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(service.server->Url());
-    config.streaming_enabled = false;
-    config.features_refresh_rate = 50ms;
-    config.segments_refresh_rate = 50ms;
-    config.connection_timeout = 300ms;
-    config.flush_timeout = 1s;
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.set_split_proxy(service.server->Url());
+    config.set_streaming_enabled(false);
+    config.set_features_refresh_rate(50ms);
+    config.set_segments_refresh_rate(50ms);
+    config.set_connection_timeout(300ms);
+    config.set_flush_timeout(1s);
+    config.set_logger([](split::LogLevel, const std::string&) {});
     return config;
 }
 

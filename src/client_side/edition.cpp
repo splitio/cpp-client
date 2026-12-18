@@ -34,9 +34,9 @@ public:
     }
 
     // Client-side SDKs serve one key, keep an optional cache on disk, and never report the host.
-    void Configure(const CommonConfig&, const ProductConfig& product, runtime::RuntimeConfig& rc,
+    void Configure(const CommonSettings&, const ProductConfig& product, runtime::RuntimeConfig& rc,
                    core::Logs& logs) const override {
-        const client_side::Config& config = Own(product);
+        const client_side::Settings& config = Own(product);
         rc.max_response_bytes = config.device_max_response_bytes;
         if (config.device_cache) {
             if (config.device_cache->directory.empty()) {
@@ -51,7 +51,7 @@ public:
         rc.machine_ip.reset();
     }
 
-    std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonConfig&, const ProductConfig&,
+    std::unique_ptr<runtime::LocalBackend> MakeLocalFile(const CommonSettings&, const ProductConfig&,
                                                          const runtime::RuntimeConfig&, runtime::EventSink,
                                                          const runtime::Logger&) const override {
         throw SdkError(SdkError::Kind::kStart,
@@ -64,7 +64,7 @@ public:
     }
 
 private:
-    static const client_side::Config& Own(const ProductConfig& product) {
+    static const client_side::Settings& Own(const ProductConfig& product) {
         return static_cast<const ClientProductConfig&>(product).config;
     }
 };

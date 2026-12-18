@@ -25,7 +25,7 @@ SPLIT_TEST(debug_mode_sends_every_impression_attributed_to_its_own_key) {
     auto logs = std::make_shared<Logs>();
     Listened listened;
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kDebug);
-    config.impression_listener = listened.Listener();
+    config.set_impression_listener(listened.Listener());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto bob = factory.client("bob");
@@ -76,7 +76,7 @@ SPLIT_TEST(optimized_mode_dedupes_per_key_and_counts_the_repeats) {
     auto logs = std::make_shared<Logs>();
     Listened listened;
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
-    config.impression_listener = listened.Listener();
+    config.set_impression_listener(listened.Listener());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto bob = factory.client("bob");
@@ -139,7 +139,7 @@ SPLIT_TEST(none_mode_not_ready_key_sends_no_impression_but_counts_and_tracks_its
     auto logs = std::make_shared<Logs>();
     Listened listened;
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kNone);
-    config.impression_listener = listened.Listener();
+    config.set_impression_listener(listened.Listener());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     auto slow = factory.client("slow");

@@ -28,7 +28,7 @@ std::vector<std::pair<split::LogLevel, std::string>> RunAndCollect() {
     auto logs = std::make_shared<Logs>();
     Listened listened;
     split::client_side::Config config = backend.Config(logs, split::ImpressionsMode::kOptimized);
-    config.impression_listener = listened.Listener();
+    config.set_impression_listener(listened.Listener());
     auto factory =
         split::client_side::SplitFactory::Create("client-sdk-key", split::Key(kMatching, kBucketing), config);
     auto first = factory.client();

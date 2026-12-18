@@ -140,14 +140,14 @@ public:
     split::client_side::Config Config(const std::shared_ptr<Logs>& logs,
                                       split::ImpressionsMode mode = split::ImpressionsMode::kDebug) const {
         split::client_side::Config config;
-        config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
-        config.streaming_enabled = false;
-        config.features_refresh_rate = std::chrono::milliseconds(50);
-        config.segments_refresh_rate = std::chrono::milliseconds(50);
-        config.impressions_mode = mode;
-        config.impressions_refresh_rate = std::chrono::minutes(10);
-        config.events_push_rate = std::chrono::minutes(10);
-        config.logger = [logs](split::LogLevel level, const std::string& message) { logs->Add(level, message); };
+        config.set_split_proxy(server_.Url());
+        config.set_streaming_enabled(false);
+        config.set_features_refresh_rate(std::chrono::milliseconds(50));
+        config.set_segments_refresh_rate(std::chrono::milliseconds(50));
+        config.set_impressions_mode(mode);
+        config.set_impressions_refresh_rate(std::chrono::minutes(10));
+        config.set_events_push_rate(std::chrono::minutes(10));
+        config.set_logger([logs](split::LogLevel level, const std::string& message) { logs->Add(level, message); });
         return config;
     }
 

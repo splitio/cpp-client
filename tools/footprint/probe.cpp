@@ -51,9 +51,9 @@ int main(int argc, char** argv) {
     try {
         Report("before the SDK");
         split::client_side::Config config;
-        config.urls = split::ServiceUrls::FromSplitProxy(url);
-        config.streaming_enabled = false;
-        config.logger = [](split::LogLevel, const std::string&) {};
+        config.set_split_proxy(url);
+        config.set_streaming_enabled(false);
+        config.set_logger([](split::LogLevel, const std::string&) {});
         split::client_side::SplitFactory factory("probe-sdk-key", "device-1", config);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
         while (!factory.IsReady()) {

@@ -76,16 +76,16 @@ split_test::Response Serve(const split_test::Request& r) {
 template <typename Config>
 Config ConfigFor(const split_test::MockServer& server, std::vector<split::ImpressionData>* seen, std::mutex* mutex) {
     Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy(server.Url());
-    config.streaming_enabled = true;  // so that the auth request is made too
-    config.features_refresh_rate = 50ms;
-    config.segments_refresh_rate = 50ms;
-    config.impressions_mode = split::ImpressionsMode::kDebug;
-    config.logger = [](split::LogLevel, const std::string&) {};
-    config.impression_listener = [seen, mutex](const split::ImpressionData& data) {
+    config.set_split_proxy(server.Url());
+    config.set_streaming_enabled(true);  // so that the auth request is made too
+    config.set_features_refresh_rate(50ms);
+    config.set_segments_refresh_rate(50ms);
+    config.set_impressions_mode(split::ImpressionsMode::kDebug);
+    config.set_logger([](split::LogLevel, const std::string&) {});
+    config.set_impression_listener([seen, mutex](const split::ImpressionData& data) {
         std::lock_guard<std::mutex> lock(*mutex);
         seen->push_back(data);
-    };
+    });
     return config;
 }
 

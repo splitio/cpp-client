@@ -211,6 +211,7 @@ set(SPLIT_PRODUCT_COMPONENTS "")
 if(SPLIT_SERVER_SIDE)
     split_add_product_library(split_server_side server_side
         src/server_side/client.cpp
+        src/server_side/config.cpp
         src/server_side/factory.cpp
         src/server_side/flavor.cpp
         src/server_side/edition.cpp
@@ -239,6 +240,7 @@ endif()
 
 if(SPLIT_CLIENT_SIDE)
     split_add_product_library(split_client_side client_side
+        src/client_side/config.cpp
         src/client_side/factory.cpp
         src/client_side/flavor.cpp
         src/client_side/edition.cpp
@@ -308,6 +310,7 @@ add_executable(split_tests
     tests/runtime_storage_test.cpp
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
+    tests/config_setters_test.cpp
     tests/sdk_test.cpp
     tests/sdk_try_create_test.cpp
     tests/core_model_test.cpp

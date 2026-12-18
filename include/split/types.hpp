@@ -102,13 +102,13 @@ struct SplitView {
 // impression listener hears every impression while Granted or Unknown; while Declined it hears none.
 // The status can go from Unknown to Granted or Declined, and between those two, but never back
 // to Unknown: SetUserConsent(kUnknown) on a Granted or Declined factory logs a warning and keeps the
-// status. Config::user_consent may start at Unknown. Telemetry that holds no user data is still sent.
+// status. Config::set_user_consent may start at Unknown. Telemetry that holds no user data is still sent.
 enum class UserConsent { kGranted, kDeclined, kUnknown };
 
 // Public SDK events.
 //
 // kSdkReadyFromCache fires once, as soon as definitions persisted by an earlier run were loaded
-// (device mode with Config::device_cache); evaluations then use that possibly stale data. With
+// (device mode with Config::set_device_cache); evaluations then use that possibly stale data. With
 // no usable cache it fires together with, and just before, kSdkReady. kSdkReady means the data is
 // up to date with Harness; kSdkReadyTimedOut still lets the SDK become ready later.
 enum class SdkEvent { kSdkReady, kSdkReadyTimedOut, kSdkUpdate, kSdkReadyFromCache };
@@ -122,7 +122,7 @@ enum class SdkEvent { kSdkReady, kSdkReadyTimedOut, kSdkUpdate, kSdkReadyFromCac
 //
 // kSdkReady and kSdkReadyFromCache (SDK events spec, "Event metadata keys"): `initial_cache_load` and
 // `last_update_timestamp` describe the data this run started from, and are the same for both events of
-// one key. With a usable persisted cache (Config::device_cache) for that key, `initial_cache_load` is
+// one key. With a usable persisted cache (Config::set_device_cache) for that key, `initial_cache_load` is
 // false and `last_update_timestamp` is when the cache was last written, in milliseconds since the epoch.
 // Without one (a first run, an expired, cleared or foreign cache, or no cache configured)
 // `initial_cache_load` is true, `last_update_timestamp` is empty, and kSdkReadyFromCache fires together
@@ -172,7 +172,7 @@ using ImpressionListener = std::function<void(const ImpressionData& data)>;
 
 // Severity of an SDK log line, from the most to the least verbose.
 enum class LogLevel { kDebug, kInfo, kWarning, kError };
-// Receives the SDK's log lines (see Config::logger). May be called from SDK background threads, so
+// Receives the SDK's log lines (see Config::set_logger). May be called from SDK background threads, so
 // it should be thread safe and quick.
 using Logger = std::function<void(LogLevel level, const std::string& message)>;
 
@@ -183,7 +183,7 @@ enum class SyncMode { kIdle, kPolling, kStreaming };
 // A snapshot of readiness and sync health, from Factory::status().
 struct Status {
     bool ready = false;
-    // True once definitions persisted by an earlier run were loaded (Config::device_cache). The
+    // True once definitions persisted by an earlier run were loaded (Config::set_device_cache). The
     // SDK evaluates from them before `ready`.
     bool ready_from_cache = false;
     SyncMode mode = SyncMode::kIdle;

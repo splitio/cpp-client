@@ -24,6 +24,34 @@ ServiceUrls ServiceUrls::FromSplitProxy(const std::string& base) {
     return urls;
 }
 
+struct FlagFilter::State {
+    std::vector<std::string> sets;
+};
+
+FlagFilter::FlagFilter() = default;
+
+FlagFilter FlagFilter::BySets(std::vector<std::string> sets) {
+    FlagFilter filter;
+    filter.state_ = std::make_shared<const State>(State{std::move(sets)});
+    return filter;
+}
+
+const std::vector<std::string>& FlagFilter::sets() const noexcept {
+    static const std::vector<std::string> kNone;
+    return state_ ? state_->sets : kNone;
+}
+
+CommonConfig::CommonConfig(std::unique_ptr<CommonSettings> settings) : settings_(std::move(settings)) {}
+
+CommonConfig::CommonConfig(const CommonConfig& other) : settings_(other.settings_->Clone()) {}
+
+CommonConfig& CommonConfig::operator=(const CommonConfig& other) {
+    if (this != &other) settings_ = other.settings_->Clone();
+    return *this;
+}
+
+CommonConfig::~CommonConfig() = default;
+
 namespace detail {
 
 namespace {
@@ -173,7 +201,7 @@ std::string HomeDirectory() {
 
 namespace {
 
-void CopyRecording(const CommonConfig& config, runtime::RuntimeConfig& rc, core::Logs& logs) {
+void CopyRecording(const CommonSettings& config, runtime::RuntimeConfig& rc, core::Logs& logs) {
     rc.metrics_refresh_rate = config.metrics_refresh_rate;
     if (config.metrics_refresh_rate < std::chrono::seconds(60)) {
         core::AddWarning(logs, "metricRefreshRate parameter minimum value is 60 seconds, defaulting to 3600 seconds.");
@@ -184,8 +212,8 @@ void CopyRecording(const CommonConfig& config, runtime::RuntimeConfig& rc, core:
     rc.impressions_queue_size = config.impressions_queue_size;
     if (config.impressions_queue_size == 0) {
         core::AddWarning(logs, "impressionsQueueSize must be greater than 0, defaulting to " +
-                                   std::to_string(CommonConfig{}.impressions_queue_size) + ".");
-        rc.impressions_queue_size = CommonConfig{}.impressions_queue_size;
+                                   std::to_string(CommonSettings{}.impressions_queue_size) + ".");
+        rc.impressions_queue_size = CommonSettings{}.impressions_queue_size;
     }
     rc.events_push_rate = config.events_push_rate;
     rc.events_first_push_window = config.events_first_push_window;
@@ -193,12 +221,12 @@ void CopyRecording(const CommonConfig& config, runtime::RuntimeConfig& rc, core:
     rc.events_queue_size = config.events_queue_size;
     if (config.events_queue_size == 0) {
         core::AddWarning(logs, "eventsQueueSize must be greater than 0, defaulting to " +
-                                   std::to_string(CommonConfig{}.events_queue_size) + ".");
-        rc.events_queue_size = CommonConfig{}.events_queue_size;
+                                   std::to_string(CommonSettings{}.events_queue_size) + ".");
+        rc.events_queue_size = CommonSettings{}.events_queue_size;
     }
 }
 
-void CopyNetwork(const CommonConfig& config, runtime::RuntimeConfig& rc) {
+void CopyNetwork(const CommonSettings& config, runtime::RuntimeConfig& rc) {
     rc.urls.sdk = config.urls.sdk;
     rc.urls.events = config.urls.events;
     rc.urls.auth = config.urls.auth;
@@ -219,7 +247,7 @@ void CopyNetwork(const CommonConfig& config, runtime::RuntimeConfig& rc) {
     rc.header_hook = config.header_hook;
 }
 
-void ApplyFlagSets(const CommonConfig& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
+void ApplyFlagSets(const CommonSettings& config, runtime::RuntimeConfig& rc, core::Logs& logs, bool consumer) {
     if (!config.flag_filter) return;
     auto& init = rc.telemetry_init;
     const auto& sets = config.flag_filter->sets();
@@ -238,7 +266,7 @@ void ApplyFlagSets(const CommonConfig& config, runtime::RuntimeConfig& rc, core:
 }
 
 // What the telemetry init report says about the configuration.
-void DescribeForTelemetry(const CommonConfig& config, runtime::RuntimeConfig& rc) {
+void DescribeForTelemetry(const CommonSettings& config, runtime::RuntimeConfig& rc) {
     auto& init = rc.telemetry_init;
     const ServiceUrls defaults;
     init.sdk_url_overridden = config.urls.sdk != defaults.sdk;
@@ -249,7 +277,7 @@ void DescribeForTelemetry(const CommonConfig& config, runtime::RuntimeConfig& rc
     init.impression_listener = static_cast<bool>(config.impression_listener);
 }
 
-core::FallbackTreatmentsConfig SanitizedFallbacks(const CommonConfig& config, core::Logs& logs) {
+core::FallbackTreatmentsConfig SanitizedFallbacks(const CommonSettings& config, core::Logs& logs) {
     core::FallbackTreatmentsConfig fallback;
     if (config.fallback_treatments.global) {
         fallback.global = core::FallbackTreatment{config.fallback_treatments.global->treatment,
@@ -265,7 +293,7 @@ core::FallbackTreatmentsConfig SanitizedFallbacks(const CommonConfig& config, co
 
 }  // namespace
 
-Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const ProductConfig& product,
+Sanitized Sanitize(const Edition& edition, const CommonSettings& config, const ProductConfig& product,
                    const std::string& sdk_key, core::Logs& logs, bool consumer,
                    const std::optional<std::string>& device_key) {
     runtime::RuntimeConfig rc(sdk_key, edition.MakeFlavor(device_key), edition.sdk_version());
@@ -290,7 +318,7 @@ Sanitized Sanitize(const Edition& edition, const CommonConfig& config, const Pro
     return Sanitized{std::move(rc), SanitizedFallbacks(config, logs)};
 }
 
-core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonConfig& config, core::Logs& logs) {
+core::FallbackTreatmentsConfig SanitizeFallbacks(const CommonSettings& config, core::Logs& logs) {
     return SanitizedFallbacks(config, logs);
 }
 

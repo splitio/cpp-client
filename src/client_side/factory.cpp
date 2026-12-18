@@ -113,8 +113,9 @@ bool SplitClient::IsReady() const { return inner_->KeyReady(key_); }
 void SplitClient::Destroy() const { inner_->DestroyKey(key_); }
 
 SplitFactory::SplitFactory(const std::string& sdk_key, const Key& key, const Config& config)
-    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, config, detail::ClientProductConfig(config),
-                                    key.matching_key, key.bucketing_key)),
+    : Factory(detail::Inner::Create(detail::ClientSideEdition(), sdk_key, SettingsOf(config),
+                                    detail::ClientProductConfig(SettingsOf(config)), key.matching_key,
+                                    key.bucketing_key)),
       first_key_(key) {}
 
 CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, const Key& key, const Config& config) {
@@ -124,10 +125,10 @@ CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, c
 SplitFactory SplitFactory::Create(const std::string& sdk_key, const Key& key, const Config& config) {
     auto created = TryCreate(sdk_key, key, config);
     if (created.value) return std::move(*created.value);
-    const runtime::Logger logger = detail::MakeLogger(config.logger);
+    const runtime::Logger logger = detail::MakeLogger(SettingsOf(config).logger);
     logger.Error(std::string("factory instantiation failed, the factory does nothing: ") +
                  (created.error ? created.error->what() : "unknown error"));
-    return SplitFactory(detail::Inner::CreateNoOp(config, true), key);
+    return SplitFactory(detail::Inner::CreateNoOp(SettingsOf(config), true), key);
 }
 
 SplitClient SplitFactory::client() const {

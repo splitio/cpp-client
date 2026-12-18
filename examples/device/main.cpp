@@ -34,9 +34,9 @@ int main(int argc, char** argv) {
     }
     try {
         split::client_side::Config config;
-        config.streaming_enabled = false;
+        config.set_streaming_enabled(false);
         // Never print messages that could contain request details or credentials.
-        config.logger = [](split::LogLevel, const std::string&) {};
+        config.set_logger([](split::LogLevel, const std::string&) {});
         split::client_side::SplitFactory factory(sdk_key, matching_key, config);
         try {
             // The client-side SDK has no blocking wait (as in the Dart and JavaScript SDKs): wait for the events.

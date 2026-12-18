@@ -64,14 +64,18 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    `packaging/vcpkg/ports/<package>/vcpkg.json` `version` in sync. When commons changes, also update the `version>=`
    minimum in both product vcpkg manifests to the new built-against version; `split_packaging_versions` checks all
    of these values. Compiled-in and installed package versions and Conan compatibility ranges come from `versions/`.
-3. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
+3. On Linux, run `tools/check-abi.sh` (needs libabigail's `abidiff`). It builds each library shared at its last
+   release tag and at the release commit and fails when the ABI changed while the soname did not, which a patch
+   release must never do. The `cpp_client_package` pipeline runs it as its `ABI check` step; keep that step's report
+   with the release evidence.
+4. Run the soak pipeline `cpp_client_soak` with the longest duration the stage timeout allows and read
    `summary.md`; a failed check blocks the release.
-4. For each component being released, including `commons` when it changed, build and run
+5. For each component being released, including `commons` when it changed, build and run
    `tools/package-release.sh COMPONENT BUILD_DIR OUT_DIR`; keep the `.tar.gz` and its `.sha256`. Product archives
    require the matching separately packaged commons.
-5. Install the commons archive, then install each required product archive on top, and build `examples/device`
+6. Install the commons archive, then install each required product archive on top, and build `examples/device`
    (client side) or `examples/offline` (server side) against the resulting prefix.
-6. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
+7. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
    tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
    changes, behaviour changes and known gaps from `docs/risk-strategy.md`. Product release notes must also identify
    the commons version built against and link to the compatibility rule in `versions/README.md`.
@@ -81,7 +85,7 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 These are not written because they are not ours to invent.
 
 - **Rollback.** A device that received a bad build needs the customer's own update channel; the SDK has no remote
-  kill switch for itself. What the SDK can offer: `Config::sync_enabled = false` stops polling, and the persistent
+  kill switch for itself. What the SDK can offer: `Config::set_sync_enabled(false)` stops polling, and the persistent
   cache keeps the last good definitions. Decide how long old versions stay supported and how a customer is told.
 - **Support owner.** Who answers a device problem report, in which channel, and with what first response time.
 - **Vulnerability reports.** There is no `SECURITY.md`. Before the repository is opened, say where reports go and how

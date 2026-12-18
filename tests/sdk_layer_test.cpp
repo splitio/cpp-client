@@ -132,20 +132,20 @@ public:
     template <typename ProductConfig = split::client_side::Config>
     ProductConfig Config(const std::shared_ptr<Logs>& logs, const std::shared_ptr<Impressions>& impressions = nullptr) {
         ProductConfig config;
-        config.urls = split::ServiceUrls::FromSplitProxy(server_.Url());
-        config.streaming_enabled = false;
-        config.features_refresh_rate = 50ms;
-        config.segments_refresh_rate = 50ms;
-        config.impressions_mode = split::ImpressionsMode::kDebug;
-        config.logger = [logs](split::LogLevel, const std::string& message) {
+        config.set_split_proxy(server_.Url());
+        config.set_streaming_enabled(false);
+        config.set_features_refresh_rate(50ms);
+        config.set_segments_refresh_rate(50ms);
+        config.set_impressions_mode(split::ImpressionsMode::kDebug);
+        config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);
-        };
+        });
         if (impressions) {
-            config.impression_listener = [impressions](const split::ImpressionData& data) {
+            config.set_impression_listener([impressions](const split::ImpressionData& data) {
                 std::lock_guard<std::mutex> lock(impressions->mutex);
                 impressions->seen.push_back(data.impression);
-            };
+            });
         }
         return config;
     }
@@ -201,7 +201,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_fires_without_a_waiter_and_initialization_goe
     backend.DelayFlags(1500);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = 300ms;
+    config.set_ready_timeout(300ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto events = std::make_shared<Events>();
@@ -226,7 +226,7 @@ SPLIT_TEST(sdk_layer_a_huge_ready_timeout_never_fires) {
     backend.DelayFlags(1500);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = std::chrono::milliseconds::max();
+    config.set_ready_timeout(std::chrono::milliseconds::max());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto events = std::make_shared<Events>();
@@ -242,8 +242,8 @@ SPLIT_TEST(sdk_layer_a_huge_flush_timeout_still_flushes_on_destroy) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.events_push_rate = std::chrono::hours(1);
-    config.flush_timeout = std::chrono::milliseconds::max();
+    config.set_events_push_rate(std::chrono::hours(1));
+    config.set_flush_timeout(std::chrono::milliseconds::max());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     CHECK(factory.client().Track("user", "checkout", 1.0));
@@ -255,8 +255,8 @@ SPLIT_TEST(sdk_layer_a_huge_impressions_refresh_rate_does_not_spin) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.impressions_refresh_rate = std::chrono::milliseconds::max();
-    config.events_push_rate = std::chrono::milliseconds::max();
+    config.set_impressions_refresh_rate(std::chrono::milliseconds::max());
+    config.set_events_push_rate(std::chrono::milliseconds::max());
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     CHECK_EQ(factory.client().GetTreatment("vip"), "off");
@@ -272,7 +272,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_does_not_fire_after_ready) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = 300ms;
+    config.set_ready_timeout(300ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto events = std::make_shared<Events>();
@@ -290,7 +290,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_is_per_key_on_a_client_side_factory) {
     backend.DelayMemberships("slower", 4000);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = 1000ms;
+    config.set_ready_timeout(1000ms);
     const auto created = std::chrono::steady_clock::now();
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
@@ -327,7 +327,7 @@ SPLIT_TEST(sdk_layer_ready_timeout_on_a_server_side_factory) {
     backend.DelayFlags(1500);
     auto logs = std::make_shared<Logs>();
     auto config = backend.Config<split::server_side::Config>(logs);
-    config.ready_timeout = 300ms;
+    config.set_ready_timeout(300ms);
     auto factory = split::server_side::SplitFactory::Create("server-sdk-key", config);
     auto client = factory.client();
     auto events = std::make_shared<Events>();
@@ -344,7 +344,7 @@ SPLIT_TEST(sdk_layer_a_non_positive_ready_timeout_never_fires) {
     backend.DelayFlags(900);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = 0ms;
+    config.set_ready_timeout(0ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto alice = factory.client();
     auto events = std::make_shared<Events>();
@@ -356,14 +356,14 @@ SPLIT_TEST(sdk_layer_a_non_positive_ready_timeout_never_fires) {
 
 SPLIT_TEST(sdk_layer_the_default_ready_timeout_is_ten_seconds) {
     // Documented default (HDH, Thin spec and Dart all say 10 s); asserted on the value, not by waiting for it.
-    const split::CommonConfig config;
-    CHECK(config.ready_timeout == 10s);
+    const split::client_side::Config config;
+    CHECK(split::client_side::SettingsOf(config).ready_timeout == 10s);
     // A factory built from the default configuration starts and stops with that timer armed and cancels it
     // at once on Destroy.
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config from_backend = backend.Config(logs);
-    from_backend.ready_timeout = split::CommonConfig{}.ready_timeout;
+    from_backend.set_ready_timeout(split::CommonSettings{}.ready_timeout);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", from_backend);
     auto alice = factory.client();
     CHECK(split_test::Ready(alice, 10s));
@@ -376,8 +376,8 @@ SPLIT_TEST(sdk_layer_destroy_cancels_the_ready_timer_at_once) {
     backend.DelayFlags(3000);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = std::chrono::hours(1);
-    config.flush_timeout = 200ms;
+    config.set_ready_timeout(std::chrono::hours(1));
+    config.set_flush_timeout(200ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto other = factory.client("bob");
     std::this_thread::sleep_for(100ms);
@@ -394,8 +394,8 @@ SPLIT_TEST(sdk_layer_the_shared_noop_client_answers_with_the_configured_fallback
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
-    config.fallback_treatments.by_flag["vip"] = split::FallbackTreatment{"fb-vip", std::string("{\"a\":1}")};
+    config.set_fallback_treatment("fb");
+    config.set_flag_fallback_treatment("vip", "fb-vip", std::string("{\"a\":1}"));
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     auto invalid = factory.client("");
@@ -411,8 +411,9 @@ SPLIT_TEST(sdk_layer_invalid_keys_share_one_noop_client_and_each_logs_an_error) 
     Backend backend;
     auto logs = std::make_shared<Logs>();
     const auto inner_config = backend.Config(logs);
-    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", inner_config,
-                                              split::detail::ClientProductConfig(inner_config), std::string("alice"));
+    auto inner = split::detail::Inner::Create(
+        split::detail::ClientSideEdition(), "client-sdk-key", split::client_side::SettingsOf(inner_config),
+        split::detail::ClientProductConfig(split::client_side::SettingsOf(inner_config)), std::string("alice"));
     CHECK(inner->SharedNoOp().get() == inner->SharedNoOp().get());
     CHECK(inner->SharedNoOp().get() != inner.get());
     CHECK(inner->SharedNoOp()->IsNoOp());
@@ -435,7 +436,7 @@ SPLIT_TEST(sdk_layer_noop_clients_fire_the_configured_ready_timeout) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto config = backend.Config(logs);
-    config.ready_timeout = 50ms;
+    config.set_ready_timeout(50ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     // On a slow host (QEMU on the RDK pipeline) the real factory can miss its own 50 ms deadline and rightly log
@@ -461,7 +462,7 @@ SPLIT_TEST(sdk_layer_server_side_noop_factory_does_not_emit_a_timeout) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto config = backend.Config<split::server_side::Config>(logs);
-    config.ready_timeout = 50ms;
+    config.set_ready_timeout(50ms);
     auto factory = split::server_side::SplitFactory::Create("", config);
     auto client = factory.client();
     auto events = std::make_shared<Events>();
@@ -474,7 +475,7 @@ SPLIT_TEST(sdk_layer_server_side_noop_factory_does_not_emit_a_timeout) {
 
 SPLIT_TEST(sdk_layer_noop_factory_destroy_cancels_its_ready_timeout) {
     split::client_side::Config config;
-    config.ready_timeout = 50ms;
+    config.set_ready_timeout(50ms);
     auto factory = split::client_side::SplitFactory::Create("", "alice", config);
     auto client = factory.client();
     auto events = std::make_shared<Events>();
@@ -614,8 +615,8 @@ SPLIT_TEST(sdk_layer_destroying_a_non_first_client_flushes_its_pending_data_firs
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.events_push_rate = std::chrono::hours(1);
-    config.impressions_refresh_rate = std::chrono::hours(1);
+    config.set_events_push_rate(std::chrono::hours(1));
+    config.set_impressions_refresh_rate(std::chrono::hours(1));
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     auto bob = factory.client("bob");
     CHECK(split_test::Ready(bob, 10s));
@@ -662,7 +663,7 @@ SPLIT_TEST(sdk_layer_a_second_concurrent_destroy_waits_for_the_first_flush) {
     backend.DelayEvents(900);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.events_push_rate = std::chrono::hours(1);
+    config.set_events_push_rate(std::chrono::hours(1));
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     CHECK(factory.client().Track("user", "checkout", 1.0));
@@ -706,7 +707,7 @@ struct FailThreadStarts {
 
 SPLIT_TEST(sdk_layer_noop_creation_never_throws_when_a_thread_cannot_start) {
     split::client_side::Config config;
-    config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    config.set_fallback_treatment("fb");
     {
         FailThreadStarts fail(1);
         auto factory = split::client_side::SplitFactory::Create("", "alice", config);
@@ -719,7 +720,7 @@ SPLIT_TEST(sdk_layer_noop_creation_never_throws_when_a_thread_cannot_start) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto live_config = backend.Config(logs);
-    live_config.fallback_treatments.global = split::FallbackTreatment{"fb", std::nullopt};
+    live_config.set_fallback_treatment("fb");
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", live_config);
     CHECK(split_test::Ready(factory, 10s));
     {
@@ -736,10 +737,10 @@ SPLIT_TEST(sdk_layer_noop_creation_failure_log_names_the_failed_part_and_its_rea
     for (const int skips : {0, 1}) {
         auto logs = std::make_shared<Logs>();
         split::client_side::Config config;
-        config.logger = [logs](split::LogLevel, const std::string& message) {
+        config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);
-        };
+        });
         {
             // Skipping one start lets the dispatcher run and fails the readiness timer.
             FailThreadStarts fail(1, skips);
@@ -756,7 +757,7 @@ SPLIT_TEST(sdk_layer_noop_creation_failure_log_names_the_failed_part_and_its_rea
 
 SPLIT_TEST(sdk_layer_noop_factory_destroy_is_safe_from_many_threads) {
     split::client_side::Config config;
-    config.ready_timeout = 50ms;
+    config.set_ready_timeout(50ms);
     auto factory = split::client_side::SplitFactory::Create("", "alice", config);
     auto client = factory.client();
     std::atomic<int> timed_out{0};
@@ -782,7 +783,7 @@ SPLIT_TEST(sdk_layer_flush_on_destroy_works_when_no_thread_can_be_started) {
     Backend backend;
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.events_push_rate = std::chrono::hours(1);
+    config.set_events_push_rate(std::chrono::hours(1));
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     CHECK(factory.client().Track("user", "checkout", 1.0));
@@ -876,7 +877,7 @@ SPLIT_TEST(sdk_layer_every_identity_of_a_pending_key_gets_its_own_ready_timeout)
     backend.DelayMemberships("bob", 1500);
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
-    config.ready_timeout = 300ms;
+    config.set_ready_timeout(300ms);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     auto one = factory.client(split::Key("bob", "one"));
@@ -907,8 +908,8 @@ SPLIT_TEST(sdk_layer_many_failing_keys_load_on_a_bounded_number_of_threads) {
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
     // Only the loaders fetch the new keys here, not the periodic membership poll.
-    config.features_refresh_rate = 1h;
-    config.segments_refresh_rate = 1h;
+    config.set_features_refresh_rate(1h);
+    config.set_segments_refresh_rate(1h);
     auto factory = split::client_side::SplitFactory::Create("client-sdk-key", "alice", config);
     CHECK(split_test::Ready(factory, 10s));
     backend.FailMemberships("k-");
@@ -940,8 +941,9 @@ SPLIT_TEST(sdk_layer_a_load_that_ends_after_its_key_was_removed_does_not_mark_a_
     Backend backend;
     auto logs = std::make_shared<Logs>();
     const auto config = backend.Config(logs);
-    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
-                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    auto inner = split::detail::Inner::Create(
+        split::detail::ClientSideEdition(), "client-sdk-key", split::client_side::SettingsOf(config),
+        split::detail::ClientProductConfig(split::client_side::SettingsOf(config)), std::string("alice"));
     CHECK(inner->WaitReady("alice", 10s));
 
     std::mutex mutex;
@@ -989,8 +991,9 @@ SPLIT_TEST(sdk_layer_a_fetch_that_is_about_to_store_when_its_key_is_removed_stor
     Backend backend;
     auto logs = std::make_shared<Logs>();
     const auto config = backend.Config(logs);
-    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
-                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    auto inner = split::detail::Inner::Create(
+        split::detail::ClientSideEdition(), "client-sdk-key", split::client_side::SettingsOf(config),
+        split::detail::ClientProductConfig(split::client_side::SettingsOf(config)), std::string("alice"));
     CHECK(inner->WaitReady("alice", 10s));
 
     std::mutex mutex;
@@ -1034,9 +1037,10 @@ SPLIT_TEST(sdk_layer_a_key_removed_while_it_is_being_added_leaves_no_ready_timer
     Backend backend;
     auto logs = std::make_shared<Logs>();
     auto config = backend.Config(logs);
-    config.ready_timeout = 400ms;
-    auto inner = split::detail::Inner::Create(split::detail::ClientSideEdition(), "client-sdk-key", config,
-                                              split::detail::ClientProductConfig(config), std::string("alice"));
+    config.set_ready_timeout(400ms);
+    auto inner = split::detail::Inner::Create(
+        split::detail::ClientSideEdition(), "client-sdk-key", split::client_side::SettingsOf(config),
+        split::detail::ClientProductConfig(split::client_side::SettingsOf(config)), std::string("alice"));
     CHECK(inner->WaitReady("alice", 10s));
     // The factory's own deadline has passed, so a key added now gets a full window of its own.
     std::this_thread::sleep_for(500ms);

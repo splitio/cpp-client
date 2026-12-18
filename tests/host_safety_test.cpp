@@ -80,9 +80,9 @@ split::server_side::Config MakeLocalhostConfig() {
         {"rbs", {{"d", Json::array()}, {"s", -1}, {"t", -1}}}};
     std::ofstream(dir / "flags.json") << flags.dump();
     split::server_side::Config config;
-    config.split_file = (dir / "flags.json").string();
-    config.segment_directory = dir.string();
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.set_split_file((dir / "flags.json").string());
+    config.set_segment_directory(dir.string());
+    config.set_logger([](split::LogLevel, const std::string&) {});
     return config;
 }
 
@@ -125,9 +125,9 @@ struct DeviceService {
 
     split::client_side::Config Config() const {
         split::client_side::Config config;
-        config.urls = split::ServiceUrls::FromSplitProxy(server->Url());
-        config.streaming_enabled = false;
-        config.logger = [](split::LogLevel, const std::string&) {};
+        config.set_split_proxy(server->Url());
+        config.set_streaming_enabled(false);
+        config.set_logger([](split::LogLevel, const std::string&) {});
         return config;
     }
 };
@@ -257,11 +257,11 @@ SPLIT_TEST(host_every_method_is_safe_after_destroy) {
 SPLIT_TEST(host_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
     auto config = MakeLocalhostConfig();
     std::atomic<int> listener_calls{0};
-    config.impression_listener = [&](const split::ImpressionData&) {
+    config.set_impression_listener([&](const split::ImpressionData&) {
         ++listener_calls;
         throw std::runtime_error("listener failed");
-    };
-    config.logger = [](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); };
+    });
+    config.set_logger([](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); });
     split::server_side::SplitFactory factory("localhost", config);
     std::atomic<int> handler_calls{0};
     auto client = factory.client();
@@ -411,11 +411,11 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
     DeviceService service;
     auto config = service.Config();
     std::atomic<int> listener_calls{0};
-    config.impression_listener = [&](const split::ImpressionData&) {
+    config.set_impression_listener([&](const split::ImpressionData&) {
         ++listener_calls;
         throw std::runtime_error("listener failed");
-    };
-    config.logger = [](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); };
+    });
+    config.set_logger([](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); });
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), config);
     auto client = factory.client();
     std::atomic<int> handler_calls{0};
@@ -476,9 +476,9 @@ SPLIT_TEST(host_client_destroy_while_other_threads_evaluate) {
 SPLIT_TEST(host_client_with_an_unreachable_service_never_blocks_the_caller) {
     // Nothing listens on port 1, so every request is refused at once.
     split::client_side::Config config;
-    config.urls = split::ServiceUrls::FromSplitProxy("http://127.0.0.1:1");
-    config.streaming_enabled = false;
-    config.logger = [](split::LogLevel, const std::string&) {};
+    config.set_split_proxy("http://127.0.0.1:1");
+    config.set_streaming_enabled(false);
+    config.set_logger([](split::LogLevel, const std::string&) {});
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), config);
     auto client = factory.client();
     const auto start = std::chrono::steady_clock::now();

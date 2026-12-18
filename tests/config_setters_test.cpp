@@ -120,7 +120,8 @@ SPLIT_TEST(config_fallback_url_proxy_and_tls_setters_reach_their_settings) {
     CHECK(s.proxy && s.proxy->url == "http://proxy:3128");
     CHECK(s.proxy->basic_auth == std::make_optional(std::make_pair(std::string("user"), std::string("pass"))));
     CHECK(s.proxy->bearer_token && s.proxy->bearer_token() == "token");
-    CHECK(s.tls.ca_pem == std::optional<std::string>("CA") && s.tls.client_identity_pem == std::optional<std::string>("ID"));
+    CHECK(s.tls.ca_pem == std::optional<std::string>("CA") &&
+          s.tls.client_identity_pem == std::optional<std::string>("ID"));
     CHECK((s.tls.pinned_public_keys.at("sdk.example") == std::vector<std::string>{"sha256//AAAA"}));
 
     // A Split Proxy base sets every service URL at once.

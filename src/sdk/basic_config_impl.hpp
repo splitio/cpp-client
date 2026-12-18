@@ -18,11 +18,11 @@ namespace split {
 template <class Self>
 BasicConfig<Self>::BasicConfig(std::unique_ptr<CommonSettings> settings) : CommonConfig(std::move(settings)) {}
 
-#define SPLIT_CONFIG_SETTER(name, type, field)       \
-    template <class Self>                            \
+#define SPLIT_CONFIG_SETTER(name, type, field)        \
+    template <class Self>                             \
     Self& BasicConfig<Self>::set_##name(type value) { \
-        settings().field = std::move(value);         \
-        return self();                               \
+        settings().field = std::move(value);          \
+        return self();                                \
     }
 
 SPLIT_CONFIG_SETTER(connection_timeout, std::chrono::milliseconds, connection_timeout)
@@ -67,7 +67,8 @@ Self& BasicConfig<Self>::set_fallback_treatment(std::string treatment, std::opti
 template <class Self>
 Self& BasicConfig<Self>::set_flag_fallback_treatment(std::string flag, std::string treatment,
                                                      std::optional<std::string> config) {
-    settings().fallback_treatments.by_flag[std::move(flag)] = FallbackTreatment{std::move(treatment), std::move(config)};
+    settings().fallback_treatments.by_flag[std::move(flag)] =
+        FallbackTreatment{std::move(treatment), std::move(config)};
     return self();
 }
 

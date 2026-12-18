@@ -9,8 +9,8 @@
 
 #include "sdk/config_access.hpp"
 #include "sdk/settings.hpp"
-#include "split/server_side/config.hpp"
 #include "server_side/redis_config.hpp"
+#include "split/server_side/config.hpp"
 #include "split/server_side/storage.hpp"
 
 namespace split::server_side {
@@ -49,9 +49,7 @@ inline const Settings& SettingsOf(const Config& config) noexcept {
 }
 
 // A Config holding `settings`.
-inline Config MakeConfig(Settings settings) {
-    return split::detail::ConfigAccess::Make<Config>(std::move(settings));
-}
+inline Config MakeConfig(Settings settings) { return split::detail::ConfigAccess::Make<Config>(std::move(settings)); }
 
 }  // namespace split::server_side
 

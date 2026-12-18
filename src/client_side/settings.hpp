@@ -45,9 +45,7 @@ inline const Settings& SettingsOf(const Config& config) noexcept {
 }
 
 // A Config holding `settings`.
-inline Config MakeConfig(Settings settings) {
-    return split::detail::ConfigAccess::Make<Config>(std::move(settings));
-}
+inline Config MakeConfig(Settings settings) { return split::detail::ConfigAccess::Make<Config>(std::move(settings)); }
 
 }  // namespace split::client_side
 

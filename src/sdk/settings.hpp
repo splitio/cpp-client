@@ -21,7 +21,6 @@ namespace split {
 // the library it runs with. The public setters write these fields; the SDK reads them when a factory is created.
 // The comments on the setters in split/config.hpp describe each option.
 
-
 // A treatment, and optionally its configuration, to serve in place of control.
 struct FallbackTreatment {
     std::string treatment;
@@ -74,7 +73,6 @@ struct TlsConfig {
     // pinned host without its pins being checked.
     std::map<std::string, std::vector<std::string>> pinned_public_keys;
 };
-
 
 struct CommonSettings {
     using Millis = std::chrono::milliseconds;

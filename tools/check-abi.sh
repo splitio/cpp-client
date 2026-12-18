@@ -10,9 +10,6 @@
 # can change freely. Added symbols are allowed; a removed or changed symbol, or a changed public type (the size or
 # layout of Config, for example), fails the check unless the library's soname changed too, which happens on a minor
 # bump before 1.0.0 and on a major bump afterwards. The full abidiff report is printed either way.
-#
-# One exception is recorded: 0.1.1 made Config opaque and kept the 0.1 soname (changelogs/commons.md), so a change
-# from a v0.1.0 tag to a 0.1.1 working tree is reported but allowed. Add no others; bump the soname instead.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -85,8 +82,6 @@ for entry in commons:split-commons client_side:split-client-side server_side:spl
     if ((result & 3)); then
         echo "ERROR: $target: abidiff failed (status $result)" >&2
         status=1
-    elif ((result & 12)) && [[ "$ref" == *-v0.1.0 && "$(tr -d '[:space:]' <"$root/versions/$library")" == 0.1.1 ]]; then
-        echo "== $target: ABI changed with the soname kept ($new_soname): the recorded 0.1.0 -> 0.1.1 exception"
     elif ((result & 12)) && [[ "$old_soname" == "$new_soname" ]]; then
         echo "ERROR: $target: the ABI changed but the soname stayed $new_soname; bump the minor version before" \
             "1.0.0 (the major from 1.0.0 on), or undo the change (versions/README.md)" >&2

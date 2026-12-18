@@ -19,7 +19,9 @@ factory machinery. Versioned in `versions/commons`. A product requires the commo
 - The soname changes from `0.1` to `0.2`, so an application linked against a 0.1.x shared library keeps loading
   0.1.x and is never silently run against 0.2.0. Static builds (the default) are not affected.
 - `tools/check-abi.sh` compares each shared library with its last release tag (libabigail's `abidiff`, Linux) and fails
-  when the ABI changes while the soname stays the same.
+  when the ABI changes while the soname stays the same. It also fails when no release tag is reachable (a shallow
+  clone without tags, for example), so it cannot pass without comparing; `--allow-missing` permits that before a
+  library's first release.
 
 ## 0.1.0 (unreleased)
 

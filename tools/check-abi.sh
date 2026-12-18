@@ -4,6 +4,11 @@
 #
 #   tools/check-abi.sh                 compare with each library's newest release tag (split-<library>-v*)
 #   tools/check-abi.sh <git-ref>       compare every library with that ref instead
+#   tools/check-abi.sh --allow-missing skip a library that has no release tag yet, instead of failing
+#
+# A library with no release tag reachable from HEAD fails the check, so a clone without tags (a shallow CI checkout,
+# for example) cannot pass without comparing anything. Run `git fetch --tags --unshallow` first, or pass
+# --allow-missing before a library's first release.
 #
 # Needs Linux (ELF), libabigail's abidiff (apt install abigail-tools), CMake, Ninja and a C++ compiler. Both trees are
 # built shared, with debug information, and only the types declared in include/ are compared, so internal classes
@@ -13,7 +18,15 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-base_override="${1:-}"
+base_override=""
+allow_missing=0
+for arg in "$@"; do
+    case "$arg" in
+        --allow-missing) allow_missing=1 ;;
+        -*) echo "ERROR: unknown option $arg" >&2; exit 2 ;;
+        *) base_override="$arg" ;;
+    esac
+done
 work="$(mktemp -d /tmp/split-abi.XXXXXX)"
 trap 'git -C "$root" worktree remove --force "$work/base-src" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
@@ -42,17 +55,31 @@ base_ref() {  # base_ref <tag prefix>
     fi
 }
 
+libraries="commons:split-commons client_side:split-client-side server_side:split-server-side"
+
+# Fail before the long build when a library has nothing to compare with.
+if ((!allow_missing)); then
+    for entry in $libraries; do
+        if [[ -z "$(base_ref "${entry#*:}")" ]]; then
+            echo "ERROR: split_${entry%%:*}: no release tag ${entry#*:}-v* reachable from HEAD to compare with; run" \
+                "'git fetch --tags --unshallow', pass a ref, or pass --allow-missing before the first release" >&2
+            exit 1
+        fi
+    done
+fi
+
 echo "== building the working tree"
 build "$root" "$work/head"
 
 status=0
 built_ref=""
-for entry in commons:split-commons client_side:split-client-side server_side:split-server-side; do
+for entry in $libraries; do
     library="${entry%%:*}"
     ref="$(base_ref "${entry#*:}")"
     target="split_$library"
     if [[ -z "$ref" ]]; then
-        echo "== $target: no release tag ${entry#*:}-v* to compare with, skipped"
+        # Only reachable with --allow-missing: the check above has already failed otherwise.
+        echo "== $target: no release tag ${entry#*:}-v* to compare with, skipped (--allow-missing)"
         continue
     fi
     if [[ "$ref" != "$built_ref" ]]; then

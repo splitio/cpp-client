@@ -269,33 +269,36 @@ void Localhost::Run() {
     if (!health_->IsReady() && !stop_.StopRequested()) MarkReady();
 }
 
-void Localhost::RunLoop() {
-    if (!health_->IsReady()) {
-        Backoff backoff(timings_.on_demand_base, timings_.flags_on_demand_max);
-        const unsigned attempts = std::max(timings_.on_demand_retries, 1u);
-        bool loaded = false;
-        for (unsigned attempt = 1; attempt <= attempts; ++attempt) {
-            try {
-                Synchronize();
-                loaded = true;
-                break;
-            } catch (const LocalhostError&) {
-                // Synchronize logged why.
-                if (attempt < attempts) {
-                    logger_.Warning("Loading " + config_.split_file + " failed (attempt " + std::to_string(attempt) +
-                                    " of " + std::to_string(attempts) + "); retrying.");
-                }
+bool Localhost::LoadInitially() {
+    Backoff backoff(timings_.on_demand_base, timings_.flags_on_demand_max);
+    const unsigned attempts = std::max(timings_.on_demand_retries, 1u);
+    bool loaded = false;
+    for (unsigned attempt = 1; attempt <= attempts; ++attempt) {
+        try {
+            Synchronize();
+            loaded = true;
+            break;
+        } catch (const LocalhostError&) {
+            // Synchronize logged why.
+            if (attempt < attempts) {
+                logger_.Warning("Loading " + config_.split_file + " failed (attempt " + std::to_string(attempt) +
+                                " of " + std::to_string(attempts) + "); retrying.");
             }
-            if (attempt < attempts && stop_.WaitFor(backoff.NextWait())) return;
         }
-        if (stop_.StopRequested()) return;
-        if (!loaded) {
-            logger_.Error("Could not load " + config_.split_file + " after " + std::to_string(attempts) +
-                          " attempts; the SDK is ready with no feature flags, so evaluations return control" +
-                          (config_.refresh_enabled ? " until a refresh can read the file." : "."));
-        }
-        MarkReady();
+        if (attempt < attempts && stop_.WaitFor(backoff.NextWait())) return false;
     }
+    if (stop_.StopRequested()) return false;
+    if (!loaded) {
+        logger_.Error("Could not load " + config_.split_file + " after " + std::to_string(attempts) +
+                      " attempts; the SDK is ready with no feature flags, so evaluations return control" +
+                      (config_.refresh_enabled ? " until a refresh can read the file." : "."));
+    }
+    MarkReady();
+    return true;
+}
+
+void Localhost::RunLoop() {
+    if (!health_->IsReady() && !LoadInitially()) return;
     if (!config_.refresh_enabled) return;
     health_->SetMode(SyncMode::kPolling);
     using Clock = std::chrono::steady_clock;

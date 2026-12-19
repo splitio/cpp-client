@@ -101,6 +101,23 @@ FactoryIdentity NormalizeFactoryIdentity(const Edition& edition, const ProductCo
 
 }  // namespace
 
+namespace {
+
+// Writes the configuration of a new factory at INFO, or keeps it for the startup context when INFO is off.
+void ReportConfiguration(const runtime::Logger& logger, StartupContext& startup_context, RolloutPlanSource source,
+                         const runtime::RuntimeConfig& rc) {
+    const std::string configuration =
+        std::string("Creating factory (") + SourceName(source) + " mode): " + runtime::DescribeConfig(rc);
+    if (logger.Enabled(runtime::LogLevel::kInfo)) {
+        logger.Info(configuration);
+        logger.Info("Environment: " + runtime::DescribeEnvironment());
+    } else {
+        startup_context.SetConfiguration(configuration);
+    }
+}
+
+}  // namespace
+
 std::optional<Key> NormalizedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
                                       const char* op, const runtime::Logger& logger) {
     core::Logs logs;
@@ -111,6 +128,15 @@ std::optional<Key> NormalizedIdentity(const std::string& matching, const std::op
     Emit(logger, logs);
     if (!key) return std::nullopt;
     return MakeKey(key->matching, key->bucketing);
+}
+
+void Inner::StartFrom(RolloutPlanSource source, const Edition& edition, const CommonSettings& config,
+                      const ProductConfig& product, runtime::RuntimeConfig rc) {
+    switch (source) {
+        case RolloutPlanSource::kLocalFile: StartFromLocalFile(edition, config, product, std::move(rc)); break;
+        case RolloutPlanSource::kSharedStore: StartFromSharedStore(edition, product, std::move(rc)); break;
+        case RolloutPlanSource::kFmeCloud: StartFromFmeCloud(std::move(rc)); break;
+    }
 }
 
 std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonSettings& config,
@@ -132,14 +158,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = base_logger.WithComponent("sync");
-    const std::string configuration =
-        std::string("Creating factory (") + SourceName(source) + " mode): " + runtime::DescribeConfig(rc);
-    if (logger.Enabled(runtime::LogLevel::kInfo)) {
-        logger.Info(configuration);
-        logger.Info("Environment: " + runtime::DescribeEnvironment());
-    } else {
-        startup_context->SetConfiguration(configuration);
-    }
+    ReportConfiguration(logger, *startup_context, source, rc);
 
     std::shared_ptr<Inner> inner(new Inner());
     inner->fork_generation_ = runtime::ForkGeneration();
@@ -165,13 +184,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         if (normalized_device) {
             inner->clients_.insert(ClientId(MakeKey(*normalized_device, normalized_bucketing)));
         }
-        switch (source) {
-            case RolloutPlanSource::kLocalFile:
-                inner->StartFromLocalFile(edition, config, product, std::move(rc));
-                break;
-            case RolloutPlanSource::kSharedStore: inner->StartFromSharedStore(edition, product, std::move(rc)); break;
-            case RolloutPlanSource::kFmeCloud: inner->StartFromFmeCloud(std::move(rc)); break;
-        }
+        inner->StartFrom(source, edition, config, product, std::move(rc));
         inner->StartReadyTimer(config.ready_timeout, created);
     } catch (const std::exception& e) {
         // Logged here because a constructor that throws leaves the caller nothing else to log with.
@@ -561,6 +574,13 @@ bool Inner::RemoveKey(const std::string& key) {
     return true;
 }
 
+bool Inner::HasOtherLiveClient(const std::string& matching_key, const ClientIdentity& except) const {
+    for (const auto& other : clients_) {
+        if (other.first == matching_key && other != except && destroyed_clients_.count(other) == 0) return true;
+    }
+    return false;
+}
+
 bool Inner::DestroyKey(const Key& key) {
     if (noop_ || !device_key_ || IsDestroyed() || Forked()) return false;
     const auto id = ClientId(key);
@@ -571,14 +591,7 @@ bool Inner::DestroyKey(const Key& key) {
         destroyed_clients_.insert(id);
         if (ready_timer_) ready_timer_->Cancel(scope);
         dispatcher_->RemoveScope(scope);
-        bool last_client_for_matching_key = true;
-        for (const auto& other : clients_) {
-            if (other.first == key.matching_key && other != id && destroyed_clients_.count(other) == 0) {
-                last_client_for_matching_key = false;
-                break;
-            }
-        }
-        if (last_client_for_matching_key && runtime_ && runtime_->RetireKey(key.matching_key)) {
+        if (!HasOtherLiveClient(key.matching_key, id) && runtime_ && runtime_->RetireKey(key.matching_key)) {
             std::lock_guard<std::mutex> lock(ready_mutex_);
             loaded_keys_.erase(key.matching_key);
         }

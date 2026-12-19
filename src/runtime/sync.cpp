@@ -173,6 +173,20 @@ FlagsFetch SyncContext::FetchPage(std::int64_t cn, std::int64_t rbs_cn, const Fe
     }
 }
 
+void SyncContext::ReportFlagUpdates(const SplitChanges& changes, bool storage_replaced, const NameSet& changed,
+                                    bool rbs_changed) {
+    if (!changed.empty() && logger_.Enabled(LogLevel::kInfo)) {
+        logger_.Info("Feature flags updated to change number " + std::to_string(changes.ff.t) +
+                     (storage_replaced ? " (storage replaced)" : "") + ": " + std::to_string(changed.size()) +
+                     " changed: " + NameList(changed) + ".");
+    }
+    if (rbs_changed) {
+        logger_.Info("Rule-based segments updated to change number " + std::to_string(changes.rbs.t) + ".");
+    }
+    if (!changed.empty()) Emit(InternalEvent::kFlagsUpdated, changed);
+    if (rbs_changed) Emit(InternalEvent::kRuleBasedSegmentsUpdated, {});
+}
+
 std::tuple<std::int64_t, std::int64_t, NameSet> SyncContext::FetchFlagsUntil(const FetchOptions& options,
                                                                              std::optional<std::int64_t> till,
                                                                              std::optional<std::int64_t> rbs_till) {
@@ -208,16 +222,7 @@ std::tuple<std::int64_t, std::int64_t, NameSet> SyncContext::FetchFlagsUntil(con
         if (cache_) cache_->SaveIfDue(false, NowMs());
         segments.insert(flag_segments.begin(), flag_segments.end());
         segments.insert(rbs_segments.begin(), rbs_segments.end());
-        if (!changed.empty() && logger_.Enabled(LogLevel::kInfo)) {
-            logger_.Info("Feature flags updated to change number " + std::to_string(changes.ff.t) +
-                         (fetched.clear_storage ? " (storage replaced)" : "") + ": " + std::to_string(changed.size()) +
-                         " changed: " + NameList(changed) + ".");
-        }
-        if (rbs_changed) {
-            logger_.Info("Rule-based segments updated to change number " + std::to_string(changes.rbs.t) + ".");
-        }
-        if (!changed.empty()) Emit(InternalEvent::kFlagsUpdated, changed);
-        if (rbs_changed) Emit(InternalEvent::kRuleBasedSegmentsUpdated, {});
+        ReportFlagUpdates(changes, fetched.clear_storage, changed, rbs_changed);
         if (changes.ff.t == changes.ff.s && changes.rbs.t == changes.rbs.s) {
             return {changes.ff.t, changes.rbs.t, segments};
         }

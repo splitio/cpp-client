@@ -329,6 +329,35 @@ bool HandleStreamingReset(Context& ctx, std::uint64_t generation, const core::Ss
     return true;
 }
 
+// Approximate size of a definition update in the worker queue.
+std::size_t UpdateBytes(const core::DefinitionUpdate& update) {
+    return update.channel.size() + (update.definition ? update.definition->size() : 0);
+}
+
+void HandleControl(Context& ctx, std::uint64_t generation, const core::Control& c, core::PushStatusTracker& tracker) {
+    const auto st = tracker.HandleControl(c.control_type, c.timestamp.value_or(0));
+    if (st)
+        ctx.logger.Info(std::string("Streaming control message from the server: ") +
+                        core::ControlTypeName(c.control_type));
+    RecordStatus(ctx, st);
+    ctx.Feedback(generation, st);
+}
+
+void HandleAblyError(Context& ctx, std::uint64_t generation, const core::AblyError& e,
+                     core::PushStatusTracker& tracker) {
+    ctx.RecordEvent(StreamingEventType::kAblyError, e.code.value_or(0));
+    if (!e.ShouldBeIgnored()) {
+        // The code and the help link identify the error; the message is left out, as it can quote the token.
+        ctx.logger.Warning("Streaming error from the server (code " +
+                           (e.code ? std::to_string(*e.code) : std::string("none")) + ", HTTP status " +
+                           (e.status_code ? std::to_string(*e.status_code) : std::string("none")) +
+                           (e.href ? ", see " + *e.href : std::string()) + "); " +
+                           (e.IsRetryable() ? "the token expired, so the SDK reconnects with a new one"
+                                            : "streaming stops and the SDK keeps polling"));
+    }
+    ctx.Feedback(generation, tracker.HandleAblyError(e));
+}
+
 // Routes one SSE event (PushManager._event_handler and MessageProcessor.handle).
 bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& event,
                  core::PushStatusTracker& tracker) {
@@ -343,11 +372,11 @@ bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& e
     }
     if (!notification) return true;
     if (auto* u = std::get_if<core::SplitUpdate>(&*notification)) {
-        const auto bytes = u->update.channel.size() + (u->update.definition ? u->update.definition->size() : 0);
-        return ctx.flags.Send(FlagWork{u->update, UpdateFromSse::kSplit, u->update.change_number}, bytes);
+        return ctx.flags.Send(FlagWork{u->update, UpdateFromSse::kSplit, u->update.change_number},
+                              UpdateBytes(u->update));
     } else if (auto* r = std::get_if<core::RuleBasedSegmentUpdate>(&*notification)) {
-        const auto bytes = r->update.channel.size() + (r->update.definition ? r->update.definition->size() : 0);
-        return ctx.flags.Send(FlagWork{r->update, UpdateFromSse::kRuleBasedSegment, r->update.change_number}, bytes);
+        return ctx.flags.Send(FlagWork{r->update, UpdateFromSse::kRuleBasedSegment, r->update.change_number},
+                              UpdateBytes(r->update));
     } else if (auto* k = std::get_if<core::SplitKill>(&*notification)) {
         ctx.sync->KillLocally(k->split_name, k->default_treatment, k->change_number);
         return ctx.flags.Send(FlagWork{std::nullopt, UpdateFromSse::kSplit, k->change_number});
@@ -363,25 +392,9 @@ bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& e
         RecordStatus(ctx, st);
         ctx.Feedback(generation, st);
     } else if (auto* c = std::get_if<core::Control>(&*notification)) {
-        const auto st = tracker.HandleControl(c->control_type, c->timestamp.value_or(0));
-        if (st) {
-            ctx.logger.Info(std::string("Streaming control message from the server: ") +
-                            core::ControlTypeName(c->control_type));
-        }
-        RecordStatus(ctx, st);
-        ctx.Feedback(generation, st);
+        HandleControl(ctx, generation, *c, tracker);
     } else if (auto* e = std::get_if<core::AblyError>(&*notification)) {
-        ctx.RecordEvent(StreamingEventType::kAblyError, e->code.value_or(0));
-        if (!e->ShouldBeIgnored()) {
-            // The code and the help link identify the error; the message is left out, as it can quote the token.
-            ctx.logger.Warning("Streaming error from the server (code " +
-                               (e->code ? std::to_string(*e->code) : std::string("none")) + ", HTTP status " +
-                               (e->status_code ? std::to_string(*e->status_code) : std::string("none")) +
-                               (e->href ? ", see " + *e->href : std::string()) + "); " +
-                               (e->IsRetryable() ? "the token expired, so the SDK reconnects with a new one"
-                                                 : "streaming stops and the SDK keeps polling"));
-        }
-        ctx.Feedback(generation, tracker.HandleAblyError(*e));
+        HandleAblyError(ctx, generation, *e, tracker);
     }
     return true;
 }

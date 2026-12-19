@@ -212,6 +212,10 @@ private:
     // Returns (flag change number, rbs change number, referenced segments).
     // One page of flag definitions. Throws SyncError.
     FlagsFetch FetchPage(std::int64_t cn, std::int64_t rbs_cn, const FetchOptions& options);
+    // Logs one applied page of flag and rule-based segment changes and emits the update events. Runs without the fetch
+    // lock.
+    void ReportFlagUpdates(const SplitChanges& changes, bool storage_replaced, const NameSet& changed,
+                           bool rbs_changed);
     std::tuple<std::int64_t, std::int64_t, NameSet> FetchFlagsUntil(const FetchOptions& options,
                                                                     std::optional<std::int64_t> till,
                                                                     std::optional<std::int64_t> rbs_till);

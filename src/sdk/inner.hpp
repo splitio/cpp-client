@@ -176,6 +176,8 @@ private:
                             runtime::RuntimeConfig rc);
     void StartFromSharedStore(const Edition& edition, const ProductConfig& product, runtime::RuntimeConfig rc);
     void StartFromFmeCloud(runtime::RuntimeConfig rc);
+    void StartFrom(RolloutPlanSource source, const Edition& edition, const CommonSettings& config,
+                   const ProductConfig& product, runtime::RuntimeConfig rc);
 
     // The definitions for one call: a snapshot in memory, a store view in consumer mode.
     std::shared_ptr<const core::ClientData> data() const;
@@ -258,6 +260,8 @@ private:
     using ClientIdentity = std::pair<std::string, std::string>;
     std::set<ClientIdentity> clients_;
     std::set<ClientIdentity> destroyed_clients_;
+    // True when a client other than `except` still serves `matching_key`. Called with `keys_mutex_` held.
+    bool HasOtherLiveClient(const std::string& matching_key, const ClientIdentity& except) const;
     std::set<std::string> destroyed_timeout_scopes_;
     // Serializes AddKey, RemoveKey and the loaded-key hand-over; taken before ready_mutex_.
     mutable std::mutex keys_mutex_;

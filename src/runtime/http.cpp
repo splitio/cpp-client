@@ -175,7 +175,8 @@ HttpClient HttpClient::Abortable(std::shared_ptr<const std::atomic<bool>> flag) 
 HttpResponse HttpClient::Get(std::string_view base, std::string_view path, const Query& query,
                              const Headers& extra) const {
     const std::string url = BuildUrl(base, path, query);
-    // Built only for DEBUG, its only reader (here and in Send): scrubbing the URL costs a parse on every request.
+    // Built only for DEBUG, its only reader (here and in Send, which skips its lines when DEBUG was turned on after
+    // the request started): scrubbing the URL costs a parse on every request.
     const std::string label = settings_->logger.Enabled(LogLevel::kDebug) ? "GET " + ScrubQuery(url) : std::string();
     if (!label.empty()) settings_->logger.Debug(label);
     return Send(url, label, nullptr, extra);
@@ -398,14 +399,14 @@ HttpResponse HttpClient::Send(const std::string& url, const std::string& label, 
         // decoded bytes as well as ordinary HTTP payloads.
         const long status =
             Perform(url, body, extra, WriteBody, &response_body, settings_->low_speed_seconds, nullptr, true);
-        if (logger.Enabled(LogLevel::kDebug)) {
+        if (!label.empty() && logger.Enabled(LogLevel::kDebug)) {
             logger.Debug(label + " -> HTTP " + std::to_string(status) + " in " + std::to_string(NowMs() - start) +
                          " ms (" + std::to_string(response_body.text.size()) + " bytes)");
         }
         return HttpResponse{status, std::move(response_body.text)};
     } catch (const HttpError& e) {
         const bool too_large = response_body.too_large;
-        if (logger.Enabled(LogLevel::kDebug)) {
+        if (!label.empty() && logger.Enabled(LogLevel::kDebug)) {
             logger.Debug(label + " failed after " + std::to_string(NowMs() - start) + " ms: " +
                          (too_large ? std::string("the response exceeds the configured size limit") : e.what()));
         }
@@ -420,7 +421,7 @@ StreamEnd HttpClient::Stream(std::string_view base, std::string_view path, const
                              std::chrono::milliseconds idle, const StreamSink& sink,
                              const std::function<bool()>& stop) const {
     const std::string url = BuildUrl(base, path, query);
-    settings_->logger.Debug("GET (stream) " + ScrubQuery(url));
+    if (settings_->logger.Enabled(LogLevel::kDebug)) settings_->logger.Debug("GET (stream) " + ScrubQuery(url));
     StreamState st;
     st.sink = &sink;
     bool idle_hit = false;

@@ -82,9 +82,9 @@ public:
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
     // returns the configured fallback treatment (control when none is configured, or when the configuration
     // itself is what failed), false or nothing, and nothing is recorded or sent. Reports itself destroyed.
-    // `reason`, when set, is logged as the ERROR that explains why the factory does nothing.
+    // With `creation_failed`, an ERROR says what the factory does instead (Create has logged why it failed).
     static std::shared_ptr<Inner> CreateNoOp(const CommonSettings& config, bool client_side,
-                                             const std::string& reason = "");
+                                             bool creation_failed = false);
     static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
                                              std::chrono::milliseconds ready_timeout, bool client_side);
     ~Inner();
@@ -170,6 +170,13 @@ public:
 
 private:
     Inner() = default;
+
+    // Create without its failure log: builds the factory, logging through `base_logger`.
+    static std::shared_ptr<Inner> Start(const Edition& edition, const std::string& sdk_key,
+                                        const CommonSettings& config, const ProductConfig& product,
+                                        const std::optional<std::string>& device_key,
+                                        const std::optional<std::string>& bucketing_key,
+                                        StartupContext& startup_context, const runtime::Logger& base_logger);
 
     // Builds and starts the backend of one mode. Each sets `telemetry_` and connects readiness to the dispatcher.
     void StartFromLocalFile(const Edition& edition, const CommonSettings& config, const ProductConfig& product,

@@ -20,6 +20,7 @@
 #include "sdk/inner.hpp"
 #include "sdk/logging.hpp"
 #include "server_config.hpp"
+#include "split/client_side.hpp"
 #include "split/client_side/config.hpp"
 
 using namespace std::chrono_literals;
@@ -307,15 +308,17 @@ SPLIT_TEST(logging_describe_config_carries_no_secret) {
     config.header_hook = [] { return std::map<std::string, std::string>{{"X-Hdr", "hdr-secret"}}; };
     config.urls.sdk = "https://guser:gpass@gateway.internal/api?token=qsecret";
     config.urls.events = "https://events.internal/api#fsecret";
+    config.urls.auth = "https://auth.internal:8443/t/psecret/api";
     const std::string line = split::runtime::DescribeConfig(config);
     for (const char* secret : {"secret-sdk-key-value", "puser", "ppass", "buser", "bpass", "PEMBODY", "KEYBODY",
-                               "hdr-secret", "guser", "gpass", "qsecret", "fsecret"}) {
+                               "hdr-secret", "guser", "gpass", "qsecret", "fsecret", "psecret"}) {
         CHECK(line.find(secret) == std::string::npos);
     }
     CHECK(line.find("...WXYZ") != std::string::npos);
     CHECK(line.find("proxy.internal:3128") != std::string::npos);
-    CHECK(line.find("sdk_url=https://***@gateway.internal/api") != std::string::npos);
-    CHECK(line.find("events_url=https://events.internal/api") != std::string::npos);
+    CHECK(line.find("sdk_url=https://***@gateway.internal/...") != std::string::npos);
+    CHECK(line.find("events_url=https://events.internal/...") != std::string::npos);
+    CHECK(line.find("auth_url=https://auth.internal:8443/...") != std::string::npos);
     CHECK(line.find("tls_ca=custom") != std::string::npos);
 }
 
@@ -409,20 +412,58 @@ SPLIT_TEST(logging_startup_context_is_not_repeated_when_info_is_visible) {
     CHECK_EQ(captured.records.size(), std::size_t{1});
 }
 
-SPLIT_TEST(logging_failed_factory_creation_reports_the_environment_at_the_default_level) {
-    ScopedLogLevelEnv env(nullptr);
-    Captured captured;
-    const auto config = CapturingConfig(captured);
-    const auto inner = split::detail::Inner::CreateNoOp(split::client_side::SettingsOf(config), true, "bad settings");
+namespace {
+
+std::size_t CountFailures(const Captured& captured, bool* after_context) {
+    std::size_t failures = 0;
     bool context = false;
-    bool failure = false;
     for (const auto& r : captured.records) {
         if (r.message.find("Context for the messages that follow") == 0 && r.message.find("os=") != std::string::npos) {
             context = true;
         }
-        if (r.message.find("Factory creation failed") != std::string::npos) failure = context;
+        if (r.message.find("Factory creation failed") != std::string::npos) {
+            ++failures;
+            if (after_context != nullptr) *after_context = context;
+        }
     }
-    CHECK(failure);
+    return failures;
+}
+
+}  // namespace
+
+// Each way of creating a factory logs a failed creation once, at the default level, after the environment.
+SPLIT_TEST(logging_failed_factory_creation_is_logged_once_by_every_entry_point) {
+    ScopedLogLevelEnv env(nullptr);
+    {
+        Captured captured;
+        bool threw = false;
+        try {
+            split::client_side::SplitFactory factory("", "device-1", CapturingConfig(captured));
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+        bool after_context = false;
+        CHECK_EQ(CountFailures(captured, &after_context), std::size_t{1});
+        CHECK(after_context);
+    }
+    {
+        Captured captured;
+        const auto created = split::client_side::SplitFactory::TryCreate("", "device-1", CapturingConfig(captured));
+        CHECK(!created.value.has_value());
+        CHECK_EQ(CountFailures(captured, nullptr), std::size_t{1});
+    }
+    {
+        Captured captured;
+        const auto factory = split::client_side::SplitFactory::Create("", "device-1", CapturingConfig(captured));
+        CHECK(factory.IsDestroyed());
+        CHECK_EQ(CountFailures(captured, nullptr), std::size_t{1});
+        bool consequence = false;
+        for (const auto& r : captured.records) {
+            if (r.message.find("This factory does nothing because its creation failed") == 0) consequence = true;
+        }
+        CHECK(consequence);
+    }
 }
 
 // Factory::SetLogLevel: the level changes for every component of the factory while it runs, from kNone included.

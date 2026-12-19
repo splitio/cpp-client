@@ -142,9 +142,26 @@ void Inner::StartFrom(RolloutPlanSource source, const Edition& edition, const Co
 std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& sdk_key, const CommonSettings& config,
                                      const ProductConfig& product, const std::optional<std::string>& device_key,
                                      const std::optional<std::string>& bucketing_key) {
-    const auto created = std::chrono::steady_clock::now();
     const auto startup_context = std::make_shared<StartupContext>();
     const runtime::Logger base_logger = MakeLogger(config, startup_context);
+    // The one record of a failed creation, whichever entry point the application used (the constructor, TryCreate or
+    // Create, whose no-op factory then says only what it does instead).
+    try {
+        return Start(edition, sdk_key, config, product, device_key, bucketing_key, *startup_context, base_logger);
+    } catch (const std::exception& e) {
+        base_logger.Error("factory", std::string("Factory creation failed: ") + e.what());
+        throw;
+    } catch (...) {
+        base_logger.Error("factory", "Factory creation failed with an unknown exception.");
+        throw;
+    }
+}
+
+std::shared_ptr<Inner> Inner::Start(const Edition& edition, const std::string& sdk_key, const CommonSettings& config,
+                                    const ProductConfig& product, const std::optional<std::string>& device_key,
+                                    const std::optional<std::string>& bucketing_key, StartupContext& startup_context,
+                                    const runtime::Logger& base_logger) {
+    const auto created = std::chrono::steady_clock::now();
     const runtime::Logger logger = base_logger.WithComponent("factory");
     ValidateSdkKey(sdk_key, logger);
     const RolloutPlanSource source = edition.ChooseSource(sdk_key, product);
@@ -158,7 +175,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
     rc.logger = base_logger.WithComponent("sync");
-    ReportConfiguration(logger, *startup_context, source, rc);
+    ReportConfiguration(logger, startup_context, source, rc);
 
     std::shared_ptr<Inner> inner(new Inner());
     inner->fork_generation_ = runtime::ForkGeneration();
@@ -187,20 +204,18 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         inner->StartFrom(source, edition, config, product, std::move(rc));
         inner->StartReadyTimer(config.ready_timeout, created);
     } catch (...) {
-        // Not logged here: the error goes to the caller, and the non-throwing Create logs it once, through CreateNoOp.
         inner->Destroy();
         RethrowAsSdkError();
     }
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonSettings& config, bool client_side, const std::string& reason) {
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonSettings& config, bool client_side, bool creation_failed) {
     const runtime::Logger base_logger = MakeLogger(config, std::make_shared<StartupContext>());
-    if (!reason.empty()) {
+    if (creation_failed) {  // Create logged why; this says what the application gets instead
         base_logger.Error("factory",
-                          "Factory creation failed, so this factory does nothing and every evaluation "
-                          "returns the fallback treatment (or control): " +
-                              reason);
+                          "This factory does nothing because its creation failed (see the error above): every "
+                          "evaluation returns the fallback treatment (or control) and nothing is sent.");
     }
     core::FallbackTreatmentsConfig fallback;
     try {

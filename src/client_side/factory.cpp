@@ -125,9 +125,7 @@ CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, c
 SplitFactory SplitFactory::Create(const std::string& sdk_key, const Key& key, const Config& config) {
     auto created = TryCreate(sdk_key, key, config);
     if (created.value) return std::move(*created.value);
-    return SplitFactory(
-        detail::Inner::CreateNoOp(SettingsOf(config), true, created.error ? created.error->what() : "unknown error"),
-        key);
+    return SplitFactory(detail::Inner::CreateNoOp(SettingsOf(config), true, true), key);
 }
 
 SplitClient SplitFactory::client() const {

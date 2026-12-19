@@ -73,7 +73,7 @@ Recorder::Recorder(const RuntimeConfig& config, std::shared_ptr<TelemetryStorage
       restored_counts_limit_(flavor_->recording_limits().restored_counts_limit),
       bounds_failed_events_by_size_(flavor_->recording_limits().bounds_failed_events_by_size),
       telemetry_(std::move(telemetry)),
-      logger_(config.logger),
+      logger_(config.logger.WithComponent("delivery")),
       manager_(config.impressions_mode, flavor_->recording_limits().observer_cache_size),
       unique_keys_(core::kUniqueKeysCacheSize) {}
 

@@ -2,6 +2,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <variant>
@@ -131,7 +132,9 @@ struct Dispatcher::State {
         try {
             handler(event, metadata);
         } catch (...) {
-            logger.Error(std::string("Error running the ") + EventName(event) + " event handler");
+            // The handler is application code: its exception text may quote keys or attributes, so it is not logged.
+            logger.Error(std::string("Error running the ") + EventName(event) +
+                         " event handler: it threw an exception; the other handlers still run.");
         }
     }
 
@@ -221,7 +224,8 @@ struct Dispatcher::State {
             try {
                 listener(data);
             } catch (...) {
-                logger.Error("Impression listener raised an exception");
+                // The listener is application code and sees keys and attributes: its exception text is not logged.
+                logger.Error("Impression listener raised an exception; it still receives the next impressions.");
             }
         }
     }
@@ -271,7 +275,7 @@ Dispatcher::Dispatcher(ImpressionListener listener, std::string instance_id, std
     state_->listener = std::move(listener);
     state_->instance_id = std::move(instance_id);
     state_->sdk_version = std::move(sdk_version);
-    state_->logger = std::move(logger);
+    state_->logger = logger.WithComponent("events");
     auto state = state_;
     thread_ = runtime::StartThread([state] { state->Run(); });
     thread_id_ = thread_.get_id();

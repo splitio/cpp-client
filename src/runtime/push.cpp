@@ -165,18 +165,17 @@ struct Context {
 };
 
 // Runs `fn` on behalf of a background thread. An exception must not leave the thread: it would end the
-// host process. It is logged (at ERROR, without its text, which may carry request details) and false is
-// returned.
+// host process. It is logged at ERROR with its text (HTTP errors reach here with the SDK key and query already
+// scrubbed) and false is returned.
 template <typename F>
 bool Guarded(const Logger& logger, const char* what, F&& fn) {
     try {
         fn();
         return true;
     } catch (const std::exception& e) {
-        logger.Error(std::string("Unexpected exception in ") + what);
-        logger.Debug(std::string("Exception information: ") + e.what());
+        logger.Error(std::string("Unexpected exception in ") + what + " (" + e.what() + ")");
     } catch (...) {
-        logger.Error(std::string("Unexpected exception in ") + what);
+        logger.Error(std::string("Unexpected exception in ") + what + " (unknown exception)");
     }
     return false;
 }
@@ -330,6 +329,35 @@ bool HandleStreamingReset(Context& ctx, std::uint64_t generation, const core::Ss
     return true;
 }
 
+// Approximate size of a definition update in the worker queue.
+std::size_t UpdateBytes(const core::DefinitionUpdate& update) {
+    return update.channel.size() + (update.definition ? update.definition->size() : 0);
+}
+
+void HandleControl(Context& ctx, std::uint64_t generation, const core::Control& c, core::PushStatusTracker& tracker) {
+    const auto st = tracker.HandleControl(c.control_type, c.timestamp.value_or(0));
+    if (st)
+        ctx.logger.Info(std::string("Streaming control message from the server: ") +
+                        core::ControlTypeName(c.control_type));
+    RecordStatus(ctx, st);
+    ctx.Feedback(generation, st);
+}
+
+void HandleAblyError(Context& ctx, std::uint64_t generation, const core::AblyError& e,
+                     core::PushStatusTracker& tracker) {
+    ctx.RecordEvent(StreamingEventType::kAblyError, e.code.value_or(0));
+    if (!e.ShouldBeIgnored()) {
+        // The code and the help link identify the error; the message is left out, as it can quote the token.
+        ctx.logger.Warning("Streaming error from the server (code " +
+                           (e.code ? std::to_string(*e.code) : std::string("none")) + ", HTTP status " +
+                           (e.status_code ? std::to_string(*e.status_code) : std::string("none")) +
+                           (e.href ? ", see " + *e.href : std::string()) + "); " +
+                           (e.IsRetryable() ? "the token expired, so the SDK reconnects with a new one"
+                                            : "streaming stops and the SDK keeps polling"));
+    }
+    ctx.Feedback(generation, tracker.HandleAblyError(e));
+}
+
 // Routes one SSE event (PushManager._event_handler and MessageProcessor.handle).
 bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& event,
                  core::PushStatusTracker& tracker) {
@@ -339,17 +367,16 @@ bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& e
     try {
         notification = core::ParseIncomingEvent(kind, *event.data);
     } catch (const core::ParseError& e) {
-        ctx.logger.Error("error parsing event of type " + kind);
-        ctx.logger.Debug(e.what());
+        ctx.logger.Error("Could not parse a streaming event of type " + kind + " (" + e.what() + "); it is ignored.");
         return true;
     }
     if (!notification) return true;
     if (auto* u = std::get_if<core::SplitUpdate>(&*notification)) {
-        const auto bytes = u->update.channel.size() + (u->update.definition ? u->update.definition->size() : 0);
-        return ctx.flags.Send(FlagWork{u->update, UpdateFromSse::kSplit, u->update.change_number}, bytes);
+        return ctx.flags.Send(FlagWork{u->update, UpdateFromSse::kSplit, u->update.change_number},
+                              UpdateBytes(u->update));
     } else if (auto* r = std::get_if<core::RuleBasedSegmentUpdate>(&*notification)) {
-        const auto bytes = r->update.channel.size() + (r->update.definition ? r->update.definition->size() : 0);
-        return ctx.flags.Send(FlagWork{r->update, UpdateFromSse::kRuleBasedSegment, r->update.change_number}, bytes);
+        return ctx.flags.Send(FlagWork{r->update, UpdateFromSse::kRuleBasedSegment, r->update.change_number},
+                              UpdateBytes(r->update));
     } else if (auto* k = std::get_if<core::SplitKill>(&*notification)) {
         ctx.sync->KillLocally(k->split_name, k->default_treatment, k->change_number);
         return ctx.flags.Send(FlagWork{std::nullopt, UpdateFromSse::kSplit, k->change_number});
@@ -365,12 +392,9 @@ bool HandleEvent(Context& ctx, std::uint64_t generation, const core::SseEvent& e
         RecordStatus(ctx, st);
         ctx.Feedback(generation, st);
     } else if (auto* c = std::get_if<core::Control>(&*notification)) {
-        const auto st = tracker.HandleControl(c->control_type, c->timestamp.value_or(0));
-        RecordStatus(ctx, st);
-        ctx.Feedback(generation, st);
+        HandleControl(ctx, generation, *c, tracker);
     } else if (auto* e = std::get_if<core::AblyError>(&*notification)) {
-        ctx.RecordEvent(StreamingEventType::kAblyError, e->code.value_or(0));
-        ctx.Feedback(generation, tracker.HandleAblyError(*e));
+        HandleAblyError(ctx, generation, *e, tracker);
     }
     return true;
 }
@@ -480,14 +504,24 @@ End ReadStream(Context& ctx, std::uint64_t generation, const core::Token& token,
     Query query{{"v", "1.1"}, {"accessToken", token.token}, {"channels", token.ChannelsParam()}};
     ctx.flavor->AddStreamQuery(query, ctx.stream_headers);
     SseSession session(ctx, generation, token, tracker, cancel, keys_version);
-    const StreamSink sink = [&](std::string_view chunk) { return session.OnChunk(chunk); };
+    const StreamSink sink = [&](std::string_view chunk) {
+        try {
+            return session.OnChunk(chunk);
+        } catch (const std::exception& e) {
+            ctx.logger.Error(std::string("Processing a streaming event failed (") + e.what() + "); reconnecting");
+        } catch (...) {
+            ctx.logger.Error("Processing a streaming event failed (unknown exception); reconnecting");
+        }
+        return false;
+    };
     const std::function<bool()> stop = [&] { return session.ShouldStop(); };
     StreamEnd end;
     try {
         end = ctx.stream.Stream(ctx.stream_base, ctx.flavor->StreamPath(), query, ctx.stream_headers,
                                 ctx.sync->timings().sse_idle_timeout, sink, stop);
     } catch (const HttpError& e) {
-        ctx.logger.Debug(std::string("sse connection failed: ") + e.what());
+        ctx.logger.Warning(std::string("Streaming connection failed (") + e.what() +
+                           "); polling covers the gap until it reconnects.");
         return End::kClosed;
     }
     if (end.reason == StreamEnd::Reason::kStopped && (end.status < 200 || end.status >= 300)) {
@@ -496,11 +530,18 @@ End ReadStream(Context& ctx, std::uint64_t generation, const core::Token& token,
         return session.RefreshDue() ? End::kRefresh : End::kClosed;
     }
     if (end.status < 200 || end.status >= 300) {
-        ctx.logger.Error("Streaming connection rejected with status " + std::to_string(end.status));
+        ctx.logger.Error("Streaming connection rejected with HTTP status " + std::to_string(end.status) +
+                         "; polling covers the gap until it reconnects.");
         return End::kClosed;
     }
     if (session.RefreshDue()) return End::kRefresh;
-    if (end.reason == StreamEnd::Reason::kIdle) ctx.logger.Debug("sse connection idle; reconnecting");
+    if (end.reason == StreamEnd::Reason::kIdle) {
+        ctx.logger.Info("Streaming connection idle (no data or keepalive); reconnecting.");
+    } else if (end.reason == StreamEnd::Reason::kClosed) {
+        // kCaller is logged where the SDK chose to end it; kStopped is this SDK stopping.
+        ctx.logger.Warning("Streaming connection closed by the server or the network" +
+                           (end.message.empty() ? std::string() : " (" + end.message + ")") + "; reconnecting.");
+    }
     return End::kClosed;
 }
 
@@ -558,9 +599,8 @@ void OnAuthFailure(Context& ctx, std::uint64_t generation, const ApiError& e, co
         ctx.Feedback(generation, core::PushStatus::kNonRetryableError);
         return;
     }
-    if (!e.status()) ctx.logger.Error("Exception raised while authenticating");
-    ctx.logger.Error("error performing sse auth request.");
-    ctx.logger.Debug(std::string("auth error: ") + e.what());
+    ctx.logger.Warning(std::string("Streaming authentication failed (") + e.what() +
+                       "); retrying with backoff, polling meanwhile.");
     if (!cancelled()) ctx.Feedback(generation, core::PushStatus::kRetryableError);
 }
 
@@ -579,6 +619,8 @@ bool ConnectOnce(const std::shared_ptr<Context>& ctx, std::uint64_t generation, 
         return false;
     }
     if (!token.push_enabled) {
+        ctx->logger.Info(
+            "Streaming is disabled for this SDK key by the server (pushEnabled false); the SDK uses polling.");
         ctx->Feedback(generation, core::PushStatus::kNonRetryableError);
         return false;
     }
@@ -667,7 +709,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
     if (!definition) throw std::runtime_error("missing definition");
     const std::int64_t cn = update.change_number;
     if (kind == UpdateFromSse::kSplit) {
-        auto flag = sync.ParseFlag(*definition);
+        auto flag = sync.ParseFlag(*definition, "the streamed update is not applied");
         if (!flag) throw std::runtime_error("invalid feature flag definition");
         applied.rule_based = RuleBasedSegmentNames(*flag);
         std::vector<core::Flag> flags;
@@ -675,7 +717,7 @@ bool StoreInstantUpdate(SyncContext& sync, const core::DefinitionUpdate& update,
         std::tie(applied.segments, applied.changed_flags) = sync.storage().UpdateFlags(std::move(flags), cn, false);
         RecordInstantUpdate(sync, *definition, update, kind);
     } else {
-        auto rbs = sync.ParseRbs(*definition);
+        auto rbs = sync.ParseRbs(*definition, "the streamed update is not applied");
         if (!rbs) throw std::runtime_error("invalid rule-based segment definition");
         std::vector<core::RuleBasedSegment> list;
         list.push_back(std::move(*rbs));
@@ -757,8 +799,8 @@ void ProcessFlagWork(Context& ctx, const FlagWork& work) {
         try {
             if (ApplyInstantUpdate(ctx, *work.update, work.kind)) return;
         } catch (const std::exception& e) {
-            ctx.logger.Error("Exception Updating Feature Flag");
-            ctx.logger.Debug(std::string("Exception information: ") + e.what());
+            ctx.logger.Warning("Could not apply the streamed update " + std::to_string(work.change_number) + " (" +
+                               e.what() + "); fetching the changes instead.");
         }
         (work.kind == UpdateFromSse::kSplit ? till : rbs_till) = work.change_number;
     }
@@ -788,8 +830,8 @@ void SegmentWorker(const std::shared_ptr<Context>& ctx) {
             try {
                 ctx->sync->segment_feed().SynchronizeOne(work->name, work->change_number);
             } catch (const std::exception& e) {
-                ctx->logger.Error("Exception raised in segment synchronization");
-                ctx->logger.Debug(std::string("Exception information: ") + e.what());
+                ctx->logger.Error("Synchronizing segment " + work->name + " after a streaming update failed (" +
+                                  e.what() + "); the next poll tries again.");
             }
         });
     }
@@ -799,8 +841,10 @@ enum class FetchOutcome { kReached, kBehind, kStopped };
 
 // Fetches the memberships until they reach the notification's change number, bypassing the CDN
 // after a few stale answers.
+constexpr unsigned kMembershipAttempts = 6;
+
 FetchOutcome FetchMemberships(Context& ctx, MembershipFeed& feed, const MembershipWork& work) {
-    constexpr unsigned kAttempts = 6;
+    constexpr unsigned kAttempts = kMembershipAttempts;
     constexpr unsigned kBypassFrom = 3;
     const auto& timings = ctx.sync->timings();
     Backoff backoff(timings.on_demand_base, timings.segments_on_demand_max);
@@ -841,12 +885,15 @@ bool ProcessMembership(const std::shared_ptr<Context>& ctx, MembershipFeed& feed
                 break;
             }
             case FetchOutcome::kBehind:
-                ctx->logger.Debug("Memberships did not reach change number " + std::to_string(work.change_number));
+                ctx->logger.Warning("Segment memberships did not reach change number " +
+                                    std::to_string(work.change_number) + " after " +
+                                    std::to_string(kMembershipAttempts) +
+                                    " attempts; the current memberships are kept until the next poll or update.");
                 break;
         }
     } catch (const std::exception& e) {
-        ctx->logger.Error("Exception raised in memberships synchronization");
-        ctx->logger.Debug(std::string("Exception information: ") + e.what());
+        ctx->logger.Error(std::string("Synchronizing segment memberships after a streaming update failed (") +
+                          e.what() + "); the next poll tries again.");
     }
     return true;
 }
@@ -910,7 +957,7 @@ std::shared_ptr<Context> MakeContext(const std::shared_ptr<SyncContext>& sync, c
                     {},
                     std::move(telemetry),
                     stop,
-                    config.logger,
+                    config.logger.WithComponent("sync:streaming"),
                     {},
                     config.flavor});
     return ctx;
@@ -1026,8 +1073,7 @@ private:
         SyncAll();
         SetPolling();
         const Millis wait = backoff_.NextWait();
-        ctx_->logger.Info("error in streaming. restarting flow in " + std::to_string(wait.count() / 1000.0) +
-                          " seconds");
+        ctx_->logger.Info("error in streaming. restarting flow in " + std::to_string(wait.count()) + " ms");
         if (!stop_->WaitFor(wait)) StartStream();
     }
 

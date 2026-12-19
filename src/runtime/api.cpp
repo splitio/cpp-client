@@ -131,7 +131,7 @@ SplitsApi::SplitsApi(HttpClient http, std::string base, const SdkMetadata& metad
     : http_(std::move(http)),
       base_(std::move(base)),
       metadata_(metadata.headers()),
-      logger_(std::move(logger)),
+      logger_(logger.WithComponent("sync:flags")),
       clock_(clock ? std::move(clock) : WallClock(NowMs)) {}
 
 std::string SplitsApi::SpecVersion() const {
@@ -252,7 +252,7 @@ AuthApi::AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata,
     : http_(std::move(http)),
       base_(std::move(base)),
       metadata_(metadata.headers()),
-      logger_(std::move(logger)),
+      logger_(logger.WithComponent("sync:auth")),
       extra_query_(std::move(extra_query)) {}
 
 AuthApi::AuthApi(HttpClient http, std::string base, const SdkMetadata& metadata, Logger logger, Query extra_query)

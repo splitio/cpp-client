@@ -555,6 +555,7 @@ SPLIT_TEST(device_streaming_renewing_the_token_for_a_key_logs_no_error) {
     auto config = StreamingConfig(backend, "dev");
     std::mutex mutex;
     std::vector<std::string> errors;
+    config.config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.config.set_logger([&](split::LogLevel level, const std::string& message) {
         if (level != split::LogLevel::kError) return;
         std::lock_guard<std::mutex> lock(mutex);
@@ -586,6 +587,7 @@ SPLIT_TEST(device_destroy_during_a_membership_fetch_logs_no_error) {
     auto config = StreamingConfig(backend, "dev");
     std::mutex mutex;
     std::vector<std::string> errors;
+    config.config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.config.set_logger([&](split::LogLevel level, const std::string& message) {
         if (level != split::LogLevel::kError) return;
         std::lock_guard<std::mutex> lock(mutex);

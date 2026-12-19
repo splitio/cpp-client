@@ -4,14 +4,19 @@ The server-side product: a server-side SDK key, any key evaluated, the key passe
 Redis and storage-wrapper consumer modes, segment definitions. Versioned in
 `versions/server_side`; reports `cpp_mt-<version>` to the service. Requires `split-commons`.
 
-## 0.2.0 (unreleased)
+## 0.3.0 (beta)
+
+- Requires `split-commons` 0.3.0. Soname `0.3`. Logging for production: log level, structured log handler, runtime
+  level changes and the `SPLIT_LOG_LEVEL` variable (see the commons changelog). No API changes in this product.
+
+## 0.2.0 (beta)
 
 - Requires `split-commons` 0.2.0. Soname `0.2`. `server_side::Config` is opaque, with setters (see the commons changelog). The
   public `split::RedisConfig` is gone: Redis is configured with `set_redis_host`, `set_redis_port`, `set_redis_url`,
   `set_redis_sentinels`, `set_redis_cluster_nodes` and the other `set_redis_*` setters (TLS, timeouts, pool, retries).
   Rebuild required.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (beta)
 
 - No Harness Configs client: `ConfigsClient`, `GetConfig` and `GetAiConfig`, the `SPLIT_CONFIGS` build option and
   `split/server_side/configs.hpp` are gone. No other Split SDK has them (checked against the JavaScript browser SDK

@@ -4,14 +4,19 @@ The client-side product: a client-side SDK key, a client bound to one key, sever
 readiness and events, persistent cache. Versioned in `versions/client_side`; reports `cpp_st-<version>` to the
 service. Requires `split-commons`.
 
-## 0.2.0 (unreleased)
+## 0.3.0 (beta)
+
+- Requires `split-commons` 0.3.0. Soname `0.3`. Logging for production: log level, structured log handler, runtime
+  level changes and the `SPLIT_LOG_LEVEL` variable (see the commons changelog). No API changes in this product.
+
+## 0.2.0 (beta)
 
 - Requires `split-commons` 0.2.0. Soname `0.2`. `client_side::Config` is opaque, with setters (see the commons changelog). The
   device options are `set_device_cache_directory` (turns the persistent cache on), `set_device_cache_expiration`,
   `set_device_cache_clear_on_init`, `set_device_cache_prefix` and `set_device_max_response_bytes`;
   `Config::DeviceCacheConfig` is gone. Rebuild required.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (beta)
 
 - Evaluation calls (`GetTreatment`, `GetTreatments`, the `WithConfig` and flag-set variants) take `const Attributes&` and `const EvaluationOptions&`, both optional. `Track` takes `const Properties&`, also optional. There are no pointer forms: pass attributes inline, as a variable, or leave them out.
 - Wire change in `Track`: an explicit empty properties map (`{}`) is now the same as passing none, so the event carries `"properties": null` where it used to carry `"properties": {}`. Likewise an empty attributes map reaches the impression listener as no attributes. Events with at least one property are unchanged.

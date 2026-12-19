@@ -196,9 +196,25 @@ public:
     // evaluations before it return control. Zero or a negative value turns the timer off. (A server-side
     // factory's BlockUntilReady keeps its own timeout.) Destroy cancels the timer.
     Self& set_ready_timeout(std::chrono::milliseconds timeout);
-    // Receives the SDK's log lines, possibly on SDK threads. By default warnings and errors go to stderr. An
-    // exception it throws is ignored.
+    // Logging. By default the SDK writes warnings and errors to stderr, one line each:
+    //
+    //     2026-12-19T10:15:02.123Z WARN  [split#1] [tid 4242] sync:streaming: Falling back to polling. Reason: ...
+    //
+    // (UTC timestamp, level, factory id, thread id, component, message). The README's Logging section describes what
+    // each level adds and what is never logged.
+    //
+    // The least severe level written (kWarning by default). kInfo adds the startup line (SDK version, platform and
+    // effective configuration) and lifecycle events: ready, sync mode changes, shutdown. kDebug adds per-request and
+    // per-update detail. kNone writes nothing. The SPLIT_LOG_LEVEL environment variable (debug, info, warn, error or
+    // none, read when the factory is created) overrides this, so logging can be raised on a device without a rebuild.
+    // The level applies to set_logger and set_log_handler as well as to stderr.
+    Self& set_log_level(LogLevel level);
+    // Receives the SDK's log lines as text instead of stderr, possibly on SDK threads. An exception it throws is
+    // ignored. Lines below the log level are not passed.
     Self& set_logger(Logger logger);
+    // Receives each log line with its level, time, component, code, factory id and thread id, for structured logging
+    // (JSON, journald, an application's own telemetry). Takes precedence over set_logger. Same rules as set_logger.
+    Self& set_log_handler(LogHandler handler);
     // Initial consent for sending impressions and events; kGranted by default. Standalone and device modes only:
     // it is ignored with localhost and consumer modes, which send nothing through the SDK. Change it later with
     // Factory::SetUserConsent.

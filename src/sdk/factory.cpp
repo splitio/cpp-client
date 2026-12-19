@@ -22,6 +22,10 @@ bool Factory::IsDestroyed() const { return inner_->IsDestroyed(); }
 
 Status Factory::status() const { return inner_->status(); }
 
+void Factory::SetLogLevel(LogLevel level) const { inner_->SetLogLevel(level); }
+
+LogLevel Factory::log_level() const { return inner_->log_level(); }
+
 void Factory::Destroy() const { inner_->Destroy(); }
 
 }  // namespace split

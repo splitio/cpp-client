@@ -24,11 +24,13 @@
 #include "runtime/flavor.hpp"
 #include "runtime/fork.hpp"
 #include "runtime/local_backend.hpp"
+#include "runtime/log_throttle.hpp"
 #include "runtime/runtime.hpp"
 #include "runtime/telemetry.hpp"
 #include "sdk/dispatcher.hpp"
 #include "sdk/edition.hpp"
 #include "sdk/evaluation_mode.hpp"
+#include "sdk/logging.hpp"
 #include "sdk/ready_timer.hpp"
 #include "sdk/settings.hpp"
 #include "split/types.hpp"
@@ -44,8 +46,7 @@ std::pair<std::size_t, std::size_t> RegisterFactory(const std::string& sdk_key, 
 void UnregisterFactory(const std::string& sdk_key);
 std::size_t ActiveFactories(const std::string& sdk_key);
 
-// The caller's logger, or warnings and errors to stderr.
-runtime::Logger MakeLogger(const split::Logger& logger);
+// Writes validation results: errors as errors, the rest as warnings.
 void Emit(const runtime::Logger& logger, const core::Logs& logs);
 
 // `sanitize` from `client/config.py`: the runtime configuration plus the sanitized fallback
@@ -81,7 +82,9 @@ public:
     // A factory that failed to start, or was refused: it exists so the application can carry on. Every call
     // returns the configured fallback treatment (control when none is configured, or when the configuration
     // itself is what failed), false or nothing, and nothing is recorded or sent. Reports itself destroyed.
-    static std::shared_ptr<Inner> CreateNoOp(const CommonSettings& config, bool client_side);
+    // With `creation_failed`, an ERROR says what the factory does instead (Create has logged why it failed).
+    static std::shared_ptr<Inner> CreateNoOp(const CommonSettings& config, bool client_side,
+                                             bool creation_failed = false);
     static std::shared_ptr<Inner> CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
                                              std::chrono::milliseconds ready_timeout, bool client_side);
     ~Inner();
@@ -137,6 +140,9 @@ public:
     // The ready timeout in force; zero when the timer is off.
     std::chrono::milliseconds ready_timeout() const noexcept { return ready_timeout_; }
     void SetUserConsent(UserConsent consent);
+    // Changes the level of every line this factory writes from now on (Factory::SetLogLevel).
+    void SetLogLevel(LogLevel level);
+    LogLevel log_level() const;
     UserConsent user_consent() const;
 
     // Evaluation and tracking, ported from `client.rs`. In client-side mode each key is ready on its own: a key
@@ -165,11 +171,20 @@ public:
 private:
     Inner() = default;
 
+    // Create without its failure log: builds the factory, logging through `base_logger`.
+    static std::shared_ptr<Inner> Start(const Edition& edition, const std::string& sdk_key,
+                                        const CommonSettings& config, const ProductConfig& product,
+                                        const std::optional<std::string>& device_key,
+                                        const std::optional<std::string>& bucketing_key,
+                                        StartupContext& startup_context, const runtime::Logger& base_logger);
+
     // Builds and starts the backend of one mode. Each sets `telemetry_` and connects readiness to the dispatcher.
     void StartFromLocalFile(const Edition& edition, const CommonSettings& config, const ProductConfig& product,
                             runtime::RuntimeConfig rc);
     void StartFromSharedStore(const Edition& edition, const ProductConfig& product, runtime::RuntimeConfig rc);
     void StartFromFmeCloud(runtime::RuntimeConfig rc);
+    void StartFrom(RolloutPlanSource source, const Edition& edition, const CommonSettings& config,
+                   const ProductConfig& product, runtime::RuntimeConfig rc);
 
     // The definitions for one call: a snapshot in memory, a store view in consumer mode.
     std::shared_ptr<const core::ClientData> data() const;
@@ -213,6 +228,8 @@ private:
     bool ScopeReady(const std::string& scope) const;
     // Flag-set calls evaluate nothing before the key is ready; logs, and says whether this is that case.
     bool FlagSetsNotReady(core::Method method, const Key& key);
+    // Writes the logs of an evaluation or a track call; the not-ready warning goes through not_ready_throttle_.
+    void EmitCallLogs(const core::Logs& logs);
     // Blocks a second Destroy until the first one is done; see Destroy.
     void WaitDestroyed();
 
@@ -221,6 +238,8 @@ private:
     std::optional<std::string> device_key_;
     std::optional<std::string> bucketing_key_;
     runtime::Logger logger_;
+    // A caller that evaluates in a loop before the SDK is ready would otherwise write one warning per call.
+    runtime::LogThrottle not_ready_throttle_{std::chrono::seconds(10)};
     // How treatments are computed; never null. See `EvaluationMode`.
     std::shared_ptr<const core::Evaluator> evaluator_ = MakeEvaluator(EvaluationMode::kLocal, {});
     // The sanitized fallback treatments evaluator_ was built with; a no-op client of this factory reuses them.
@@ -248,6 +267,8 @@ private:
     using ClientIdentity = std::pair<std::string, std::string>;
     std::set<ClientIdentity> clients_;
     std::set<ClientIdentity> destroyed_clients_;
+    // True when a client other than `except` still serves `matching_key`. Called with `keys_mutex_` held.
+    bool HasOtherLiveClient(const std::string& matching_key, const ClientIdentity& except) const;
     std::set<std::string> destroyed_timeout_scopes_;
     // Serializes AddKey, RemoveKey and the loaded-key hand-over; taken before ready_mutex_.
     mutable std::mutex keys_mutex_;

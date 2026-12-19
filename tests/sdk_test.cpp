@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -91,6 +92,7 @@ split::server_side::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs
     split::server_side::Config config;
     config.set_split_file((dir / "flags.json").string());
     config.set_segment_directory(dir.string());
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([logs](split::LogLevel level, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.emplace_back(level, message);
@@ -288,6 +290,24 @@ SPLIT_TEST(sdk_impressions_minimum_applies_to_the_server_side_flavor_only) {
     zero.set_impressions_refresh_rate(0s);
     const auto device_zero = SanitizeClient(zero, "key", logs, "device-1");
     CHECK(device_zero.runtime.impressions_refresh_rate == 300s);
+}
+
+// The listener is application code that sees keys and attributes: a throwing listener is reported, never its text.
+SPLIT_TEST(sdk_a_throwing_impression_listener_is_logged_without_its_message) {
+    std::atomic<int> calls{0};
+    auto logs = std::make_shared<Logs>();
+    auto config = MakeLocalhostConfig(logs);
+    config.set_impression_listener([&](const split::ImpressionData&) {
+        ++calls;
+        throw std::runtime_error("listener-secret user-1");
+    });
+    auto factory = ReadyLocalhost(config);
+    factory.client().GetTreatment("user-1", "f1");
+    factory.client().GetTreatment("user-2", "f1");
+    factory.Destroy();
+    CHECK_EQ(calls.load(), 2);
+    CHECK(logs->Contains("Impression listener raised an exception"));
+    CHECK(!logs->Contains("listener-secret"));
 }
 
 SPLIT_TEST(sdk_zero_impressions_queue_size_keeps_the_listener_working) {

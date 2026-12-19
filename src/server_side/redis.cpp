@@ -271,7 +271,8 @@ struct RedisBackend::Tls {
 #endif
 };
 
-RedisBackend::RedisBackend(const RedisConfig& config, Logger logger) : config_(config), logger_(std::move(logger)) {
+RedisBackend::RedisBackend(const RedisConfig& config, Logger logger)
+    : config_(config), logger_(logger.WithComponent("redis")) {
     prefix_ = config_.prefix.value_or("");
     bool tls = config_.tls.has_value();
     switch (config_.topology) {
@@ -474,6 +475,7 @@ std::vector<RedisReply> RedisBackend::Pipeline(const std::vector<RedisCommand>& 
             }
         } catch (const StoreError& e) {
             last = e.what();
+            logger_.Debug("Redis connection attempt " + std::to_string(attempt + 1) + " failed: " + last);
             ask.reset();
             ++attempt;
             continue;
@@ -519,11 +521,16 @@ std::vector<RedisReply> RedisBackend::Pipeline(const std::vector<RedisCommand>& 
             if (may_have_run && !retry) {
                 throw UncertainWriteError("Redis connection failed after the commands were sent: " + last);
             }
+            logger_.Debug("Redis command attempt " + std::to_string(attempt + 1) + " failed (" + last +
+                          "); reconnecting");
             ++attempt;
             continue;
         }
         if (std::any_of(replies.begin(), replies.end(), Readonly)) {
             // A replica, such as a demoted Sentinel master: forget it so the master is looked up again.
+            logger_.Warning(
+                "Redis answered READONLY: the server is a replica (a failover may have happened); the "
+                "connections are dropped so the next command finds the master");
             std::lock_guard<std::mutex> lock(mutex_);
             idle_.clear();
             return replies;
@@ -537,6 +544,10 @@ std::vector<RedisReply> RedisBackend::Pipeline(const std::vector<RedisCommand>& 
         if (moved || ask) {
             // The commands did not run (a transaction is discarded); send them where the slot is.
             ++redirects;
+            logger_.Debug(std::string("Redis cluster redirected the command (") + (moved ? "MOVED" : "ASK") + " to " +
+                          (moved ? moved->first + ":" + std::to_string(moved->second)
+                                 : ask->first + ":" + std::to_string(ask->second)) +
+                          ")");
             if (moved) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 owner_ = moved;

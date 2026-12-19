@@ -1,6 +1,6 @@
 # Risk strategy
 
-Draft of 10 November 2026, written for the first customer (Comcast, RDK/EntOS, C++20, GCC about 11). It lists what
+Draft of 10 November 2026, written for the first device customer (RDK/EntOS, C++20, GCC about 11). It lists what
 could go wrong with this SDK on a device, how likely and how bad that is, what we have already done about it, and
 what is still open. Evidence points to `docs/qualification-results.md`; nothing here is a new measurement.
 
@@ -15,7 +15,7 @@ measurement. Entries are ordered by likelihood times impact, highest first.
 | 2 | A flag evaluates to a different treatment than the other SDKs give | low | high | covered, known gaps |
 | 3 | Resource use on a small device (memory, threads, disk, battery) | medium | high | measured once, soak only one hour |
 | 4 | Network or service failure leaves the device in a bad state | medium | medium | covered against a mock |
-| 5 | Platform and toolchain differences (Comcast's compiler and device; x86-64 now runs in CI) | medium | high | x86-64 covered in CI, device toolchain **not covered** |
+| 5 | Platform and toolchain differences (the customer's compiler and device; x86-64 now runs in CI) | medium | high | x86-64 covered in CI, device toolchain **not covered** |
 | 6 | Release and support: CI does not run on its own, no rollback or versioning plan | high | medium | **open** |
 | 7 | Public API changes after release | medium | medium | review needed |
 | 8 | Hostile or corrupt input (responses, cache file, local files) | low | high | fuzzed, hours not days |
@@ -101,7 +101,7 @@ Open:
 - Disk use of the persistent cache has not been measured over time.
 - CPU and battery cost of polling and streaming are not measured.
 
-Mitigation: agree a memory and CPU budget with Comcast; add the footprint run to the release checklist; run it on
+Mitigation: agree a memory and CPU budget with the customer; add the footprint run to the release checklist; run it on
 the device.
 
 ## 4. Network or service failure leaves the device in a bad state
@@ -115,7 +115,7 @@ outage): evaluations never changed or slowed, and the SDK recovered by itself in
 Open:
 
 - A device that stays "not ready" after a failed first sync is the subject of open question 3 (a cap was applied as a
-  default; Comcast has not confirmed it).
+  default; the customer has not confirmed it).
 - The wording and level of the "timed out" and usage-statistics ERROR lines logged on `Destroy()` are a judgement call
   and may alarm an operator reading device logs.
 - No signal tells the application that syncing has stalled for a long time.
@@ -123,7 +123,7 @@ Open:
   now returns in about 5 s (re-checked against staging); data that was cut off stays queued and may be delivered twice.
   Still to do: run the new concurrency under a thread sanitizer on Linux.
 
-Mitigation: decide the stalled-sync signal and the log wording with Comcast before release.
+Mitigation: decide the stalled-sync signal and the log wording with the customer before release.
 
 ## 5. Platform and toolchain differences
 
@@ -138,7 +138,7 @@ qualification results as history. The CPU model of the runner is not recorded in
 
 Open:
 
-- Comcast's real toolchain, C library and kernel are unknown; their RDK build is not reproduced. A cloud VM is not
+- The customer's real toolchain, C library and kernel are unknown; their RDK build is not reproduced. A cloud VM is not
   their device.
 - Windows and big-endian are not supported or tested; 32-bit and musl are untested. `.github/workflows/ci.yml`
   describes a Windows job, but that workflow has never run and the Harness pipeline has no Windows stage.
@@ -147,7 +147,7 @@ The Redis consumer is built and tested in CI by the `redis_consumer` stage (sing
 fixtures from `tools/redis-fixtures.sh`; run #12 passed in 2 m 49 s). The other jobs still use `SPLIT_REDIS=OFF`, and
 Redis is a server-side feature that the client-side product does not use.
 
-Mitigation: ask Comcast for compiler, libc and a sample build; add a cross-compile check; record `uname -m` and the CPU
+Mitigation: ask the customer for compiler, libc and a sample build; add a cross-compile check; record `uname -m` and the CPU
 model in the CI logs.
 
 ## 6. Release and support
@@ -174,7 +174,7 @@ a table of clamped, rejected and logged fields) and 5 comment fixes; none is app
 `openfeature.hpp` have not been reviewed.
 
 Open: remote evaluation
-(open question 2) may add an option; whether Comcast builds with exceptions is unanswered.
+(open question 2) may add an option; whether the customer builds with exceptions is unanswered.
 
 Mitigation: freeze and review the public headers before the first customer release; record the decision on the open
 questions.
@@ -194,7 +194,7 @@ Done: every fetched dependency (nlohmann json, PCRE2, hiredis, OpenFeature, abse
 SHA-256 hash; libcurl and zlib come from the system.
 
 Open: no list of licences or known vulnerabilities per release; no check for new advisories; system libcurl and zlib
-versions on the device are Comcast's, not ours.
+versions on the device are the customer's, not ours.
 
 Mitigation: add a dependency and licence table and an advisory check to the release checklist.
 
@@ -220,4 +220,4 @@ Mitigation: fix S1 to S3, then get a review of the rest by someone who did not w
    are done).
 3. Whether the `repr()` gap in risk 2 is worth fixing or only documenting.
 4. The stalled-sync signal and the destroy log wording (risk 4), and the "not ready" cap (open question 3), which need
-   an answer from Comcast.
+   an answer from the customer.

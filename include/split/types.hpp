@@ -1,6 +1,7 @@
 #ifndef SPLIT_TYPES_HPP_
 #define SPLIT_TYPES_HPP_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -170,11 +171,35 @@ struct ImpressionData {
 // Receives every impression produced by an evaluation, on the SDK events thread.
 using ImpressionListener = std::function<void(const ImpressionData& data)>;
 
-// Severity of an SDK log line, from the most to the least verbose.
-enum class LogLevel { kDebug, kInfo, kWarning, kError };
-// Receives the SDK's log lines (see Config::set_logger). May be called from SDK background threads, so
+// Severity of an SDK log line, from the most to the least verbose. As a threshold (Config::set_log_level and the
+// SPLIT_LOG_LEVEL environment variable) a level lets through itself and everything more severe; kNone turns
+// logging off. A log line never has the level kNone.
+enum class LogLevel { kDebug, kInfo, kWarning, kError, kNone };
+
+// One SDK log line, as Config::set_log_handler receives it.
+struct LogRecord {
+    LogLevel level = LogLevel::kInfo;
+    // When the line was written.
+    std::chrono::system_clock::time_point time;
+    // The part of the SDK that wrote it, such as "factory", "sync", "sync:streaming", "http" or "delivery".
+    // Empty for a line that does not name one.
+    std::string component;
+    // Reserved for a stable number per kind of message, so that alerts can match on it rather than on the text. No
+    // codes are assigned yet: it is 0 on every line in this release.
+    int code = 0;
+    // The text, without the timestamp, level or factory prefix that the stderr output adds.
+    std::string message;
+    // Tells apart the factories of one process: 1 for the first factory created, 2 for the next, and so on.
+    std::uint64_t factory_id = 0;
+    // The writing thread's operating system id (the TID that top, gdb and /proc show on Linux).
+    std::uint64_t thread_id = 0;
+};
+
+// Receives the SDK's log lines as text (see Config::set_logger). May be called from SDK background threads, so
 // it should be thread safe and quick.
 using Logger = std::function<void(LogLevel level, const std::string& message)>;
+// Receives the SDK's log lines with their metadata (see Config::set_log_handler). Same threading rules as Logger.
+using LogHandler = std::function<void(const LogRecord& record)>;
 
 // Readiness and synchronization health.
 // How definitions are being kept current: kIdle before the first sync, kPolling on a timer, kStreaming

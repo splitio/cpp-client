@@ -17,11 +17,24 @@
 
 namespace split::runtime {
 
-// A failed read or write against the shared store.
+// A failed read or write against the shared store. `from_application` marks text raised by an application's
+// StorageWrapper: it may quote keys, segment members or credentials, so it is kept for the caller but not logged.
 class StoreError : public std::runtime_error {
 public:
-    using std::runtime_error::runtime_error;
+    explicit StoreError(const std::string& what, bool from_application = false)
+        : std::runtime_error(what), from_application_(from_application) {}
+    bool from_application() const noexcept { return from_application_; }
+
+private:
+    bool from_application_;
 };
+
+// What a log line may say about `e`.
+inline std::string LoggableText(const std::exception& e) {
+    const auto* store = dynamic_cast<const StoreError*>(&e);
+    return store != nullptr && store->from_application() ? std::string("the storage wrapper raised an exception")
+                                                         : std::string(e.what());
+}
 
 // A failed write that the store may have applied in part or in full (a batch that failed after
 // some of it was stored, or a lost reply to a sent transaction). Writing it again could store

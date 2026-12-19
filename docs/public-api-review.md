@@ -66,7 +66,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 - **ABI.** Patch releases preserve API and ABI compatibility. A `0.x` minor release may change the API or ABI and
   changes the soname; from `1.0.0`, minor and patch releases preserve compatibility within the major soname. A shared
   library shipped as a system `.so` must be consumed under that rule (stated in `config.hpp` and `versions/README.md`).
-- **Exceptions.** Whether Comcast builds with exceptions is still unanswered (`docs/comcast-questions.md`); the
+- **Exceptions.** Whether the customer builds with exceptions is still unanswered; the
   constructors and the server-side `BlockUntilReady` throw by design.
 - **Version string.** `versions/client_side` is `0.1.0`, so the service sees `cpp_st-0.1.0`. The backend must accept
   the new language tag (release gate 8 in the README).
@@ -80,7 +80,7 @@ cheap now and a major version later. **Comment or doc fix** changes no behaviour
 |---|---|---|---|
 | 1 | Add `[[nodiscard]]` | maintainer | open |
 | 2 | `SdkError::Kind` and `EvaluationError` are extensible during `0.x`; consumers must keep a `default:` branch | maintainer | done, Dec 2026 |
-| 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`). The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on Comcast's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
+| 3 | Drop the pointer overloads: each of the 8 evaluation calls is one function taking `const Attributes&` and `const EvaluationOptions&`, both defaulted to empty (an empty value means none). Client-side and server-side headers, 24 overloads became 8. The same rule applies to `Track` (`const Properties&`). The private `GetTreatmentDetails` keeps its pointers. Decided on the merits for any customer, not on one customer's call sites: nothing is released, so nobody depends on the pointer forms | maintainer | done, 19 Nov 2026 (local branch, not pushed) |
 | 4 | Rename `last_segments_sync_ms` | maintainer | open |
 | 5 | Clamp / reject / log table for config fields | maintainer | open |
 | 6-9 | Comment fixes (also the same stale "redis / storage_wrapper" wording in `client_side.hpp`) | anyone | done, 18 Nov 2026 |

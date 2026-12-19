@@ -75,6 +75,9 @@ private:
     void Synchronize();
     void MarkReady();
     void Run();
+    void RunLoop();
+    // The first load, retried with backoff; marks the SDK ready afterwards. False when a stop cut it short.
+    bool LoadInitially();
     void Emit(InternalEvent event, const NameSet& names) const;
 
     LocalhostConfig config_;

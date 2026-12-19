@@ -154,8 +154,11 @@ public:
     void Poll(Millis flags_every, Millis segments_every, StopSignal& stop);
 
     const SyncTimings& timings() const noexcept { return timings_; }
-    std::optional<core::Flag> ParseFlag(const core::Json& raw) const;
-    std::optional<core::RuleBasedSegment> ParseRbs(const core::Json& raw) const;
+    // Parse one definition. A failure is logged at ERROR with its reason and `consequence`, which says what the
+    // caller does with it; a definition without a name is always just skipped.
+    std::optional<core::Flag> ParseFlag(const core::Json& raw, const char* consequence = "it is skipped") const;
+    std::optional<core::RuleBasedSegment> ParseRbs(const core::Json& raw,
+                                                   const char* consequence = "it is skipped") const;
     void Emit(InternalEvent event, const NameSet& names) const;
     // The segments a client-side key now belongs to or no longer belongs to changed. Goes to the key sink
     // when there is one, so a listener can tell the keys apart; to the event sink otherwise.
@@ -209,6 +212,10 @@ private:
     // Returns (flag change number, rbs change number, referenced segments).
     // One page of flag definitions. Throws SyncError.
     FlagsFetch FetchPage(std::int64_t cn, std::int64_t rbs_cn, const FetchOptions& options);
+    // Logs one applied page of flag and rule-based segment changes and emits the update events. Runs without the fetch
+    // lock.
+    void ReportFlagUpdates(const SplitChanges& changes, bool storage_replaced, const NameSet& changed,
+                           bool rbs_changed);
     std::tuple<std::int64_t, std::int64_t, NameSet> FetchFlagsUntil(const FetchOptions& options,
                                                                     std::optional<std::int64_t> till,
                                                                     std::optional<std::int64_t> rbs_till);

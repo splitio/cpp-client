@@ -124,10 +124,18 @@ std::int64_t IntegerAt(const core::Json& object, const char* name, std::int64_t 
 }  // namespace
 
 DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger)
-    : config_(std::move(config)), logger_(std::move(logger)) {
-    if (config_.expiration < std::chrono::hours(24)) config_.expiration = std::chrono::hours(24);
+    : config_(std::move(config)), logger_(logger.WithComponent("cache")) {
+    if (config_.expiration < std::chrono::hours(24)) {
+        logger_.Warning("device cache expiration of " + std::to_string(config_.expiration.count()) +
+                        " hours is below the minimum, using 24 hours");
+        config_.expiration = std::chrono::hours(24);
+    }
     // Ten years: converting a larger duration (hours::max()) to milliseconds would overflow.
-    if (config_.expiration > std::chrono::hours(24 * 365 * 10)) config_.expiration = std::chrono::hours(24 * 365 * 10);
+    if (config_.expiration > std::chrono::hours(24 * 365 * 10)) {
+        logger_.Warning("device cache expiration of " + std::to_string(config_.expiration.count()) +
+                        " hours is above the maximum, using ten years");
+        config_.expiration = std::chrono::hours(24 * 365 * 10);
+    }
     fingerprint_ = Hex(Fnv1a(identity));
     const std::string prefix = SanitizePrefix(config_.prefix);
     path_ =
@@ -194,7 +202,10 @@ std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
         loaded.saved_ms = saved;
         loaded.flags_till = IntegerAt(*ff, "t", -1);
         loaded.rule_based_segments_till = IntegerAt(*rbs, "t", -1);
-        if (loaded.flags_till < 0) return std::nullopt;
+        if (loaded.flags_till < 0) {
+            logger_.Info("the cache file has no feature flag change number; ignoring it");
+            return std::nullopt;
+        }
         if (const auto d = ff->find("d"); d != ff->end() && d->is_array()) {
             for (const auto& raw : *d) loaded.flags.push_back(raw);
         }

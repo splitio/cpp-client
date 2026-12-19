@@ -1,5 +1,6 @@
 #include "core/client.hpp"
 
+#include <algorithm>
 #include <tuple>
 #include <utility>
 
@@ -215,8 +216,27 @@ Outcome<Treatments> Client::GetTreatmentsByFlagSets(Method method, const Input& 
                                                     const Input& attributes, const Input* properties) const {
     const std::string op = MethodName(method);
     Logs logs;
-    const std::vector<std::string> sets = ValidateFlagSets(logs, flag_sets, op);
+    std::vector<std::string> sets = ValidateFlagSets(logs, flag_sets, op);
+    if (options_.flag_sets_filter && !options_.flag_sets_filter->empty()) {
+        const std::vector<std::string>& filter = *options_.flag_sets_filter;
+        const auto outside = [&](const std::string& set) {
+            if (std::find(filter.begin(), filter.end(), set) != filter.end()) return false;
+            AddWarning(logs, op + ": you passed " + set +
+                                 " which is not part of the configured FlagSetsFilter, ignoring Flag Set.");
+            return true;
+        };
+        sets.erase(std::remove_if(sets.begin(), sets.end(), outside), sets.end());
+    }
     std::vector<std::string> names = sets.empty() ? std::vector<std::string>{} : data_.FlagNamesBySets(sets);
+    // Each set is named only when none has flags: telling the empty ones apart from the rest would take a lookup per
+    // set, which in consumer mode is a storage read per set on every call.
+    if (state_ == SdkState::kReady && !sets.empty() && names.empty()) {
+        for (const std::string& set : sets) {
+            AddWarning(logs, op + ": you passed " + set +
+                                 " flag set that does not contain cached feature flag names. Please double check "
+                                 "what flag sets are in use in the Split user interface.");
+        }
+    }
     if (names.empty()) {
         AddWarning(logs, op + ": No valid Flag set or no feature flags found for evaluating treatments");
         return MakeOutcome(Treatments{}, std::move(logs));

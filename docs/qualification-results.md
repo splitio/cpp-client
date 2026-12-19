@@ -661,7 +661,7 @@ here, so 1.5 s leaves almost no margin and 3 s is already safe on this network.
 
 What this does not show: one network (a Mac on an office or home link, with the operating system's DNS cache warm),
 one staging region, no packet loss, and not a device. A device on a mobile or congested link can be much slower, so the
-default needs Comcast's latency figures. The measurements say the 5 s default is generous here, not that it is right
+default needs the customer's latency figures. The measurements say the 5 s default is generous here, not that it is right
 for a device.
 
 ## Verification of the changes above (10 November 2026)

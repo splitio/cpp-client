@@ -139,6 +139,7 @@ DataSync::DataSync(std::shared_ptr<Recorder> recorder, Senders senders, std::sha
       storage_(std::move(storage)),
       config_(std::move(config)),
       started_at_(started_at) {
+    config_.logger = config_.logger.WithComponent("delivery");
     config_.NormalizeRates();
 }
 
@@ -176,6 +177,7 @@ std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
     bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.impressions(batch);
+        config_.logger.Debug("Posted " + std::to_string(n) + " impressions.");
     } catch (const ApiError& e) {
         if (IsPermanent(e)) {
             config_.logger.Error("The server rejected " + std::to_string(n) + " impressions (" + e.what() +
@@ -183,16 +185,21 @@ std::optional<std::size_t> DataSync::SyncImpressions(bool periodic) {
             recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(n));
         } else {
             NoteFailure(e);
-            config_.logger.Error(std::string("Exception raised while reporting impressions: ") + e.what());
             if (retrying) {
                 // The one scheduled retry failed too.
-                config_.logger.Warning(std::to_string(n) + " impressions were dropped: the retry of their post failed");
+                config_.logger.Error(std::to_string(n) + " impressions were dropped: the retry of their post failed (" +
+                                     e.what() + ")");
                 recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(n));
             } else {
                 const std::size_t dropped = recorder_->RequeueImpressions(std::move(batch));
                 recorder_->telemetry().RecordCounter(Counter::kImpressionsDropped, static_cast<std::int64_t>(dropped));
                 result = std::nullopt;
                 kept = true;
+                config_.logger.Warning(
+                    "Posting " + std::to_string(n) + " impressions failed (" + e.what() +
+                    (periodic ? "); they are retried once with the next scheduled post"
+                              : "); they stay queued for the next post") +
+                    (dropped > 0 ? " (" + std::to_string(dropped) + " dropped: the queue is full)" : "") + ".");
             }
         }
     }
@@ -225,6 +232,7 @@ std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
     bool kept = false;  // a failed bulk is back in the queue, waiting for its retry
     try {
         senders_.Events(batch);
+        config_.logger.Debug("Posted " + std::to_string(n) + " events.");
     } catch (const ApiError& e) {
         if (IsPermanent(e)) {
             config_.logger.Error("The server rejected " + std::to_string(n) + " events (" + e.what() +
@@ -232,16 +240,21 @@ std::optional<std::size_t> DataSync::SyncEvents(bool periodic) {
             recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(n));
         } else {
             NoteFailure(e);
-            config_.logger.Error(std::string("Exception raised while reporting events: ") + e.what());
             if (retrying) {
                 // The one scheduled retry failed too.
-                config_.logger.Warning(std::to_string(n) + " events were dropped: the retry of their post failed");
+                config_.logger.Error(std::to_string(n) + " events were dropped: the retry of their post failed (" +
+                                     e.what() + ")");
                 recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(n));
             } else {
                 const std::size_t dropped = recorder_->RequeueEvents(std::move(batch));
                 recorder_->telemetry().RecordCounter(Counter::kEventsDropped, static_cast<std::int64_t>(dropped));
                 result = std::nullopt;
                 kept = true;
+                config_.logger.Warning(
+                    "Posting " + std::to_string(n) + " events failed (" + e.what() +
+                    (periodic ? "); they are retried once with the next scheduled post"
+                              : "); they stay queued for the next post") +
+                    (dropped > 0 ? " (" + std::to_string(dropped) + " dropped: the queue is full)" : "") + ".");
             }
         }
     }
@@ -266,7 +279,8 @@ bool DataSync::SyncCounts() {
     } catch (const ApiError& e) {
         if (!IsPermanent(e)) {
             NoteFailure(e);
-            config_.logger.Error(std::string("Exception raised while reporting impression counts: ") + e.what());
+            config_.logger.Warning(std::string("Posting impression counts failed (") + e.what() +
+                                   "); they are kept for the next push.");
             recorder_->RestoreCounts(counts);
             return false;
         }
@@ -299,7 +313,8 @@ bool DataSync::SyncUniqueKeys() {
                                      "); they are dropped");
             } else {
                 NoteFailure(e);
-                config_.logger.Error(std::string("Error posting unique keys: ") + e.what());
+                config_.logger.Warning(std::string("Posting unique keys failed (") + e.what() +
+                                       "); they are kept for the next push.");
                 recorder_->RestoreUniqueKeys(body);
                 ok = false;
             }
@@ -315,11 +330,18 @@ bool DataSync::SyncUniqueKeys() {
 void DataSync::SyncStats() {
     const auto snap = storage_->snapshot();
     const StorageCounts counts{snap->FlagCount(), snap->SegmentCount(), snap->SegmentKeyCount()};
+    if (config_.logger.Enabled(LogLevel::kInfo)) {
+        const auto [impressions, events] = recorder_->Pending();
+        config_.logger.Info("status", "Status: " + (status_source_ ? status_source_() + " " : std::string()) +
+                                          "flags=" + std::to_string(counts.flags) +
+                                          " segments=" + std::to_string(counts.segments) + " queued_impressions=" +
+                                          std::to_string(impressions) + " queued_events=" + std::to_string(events));
+    }
     const core::Json body = recorder_->telemetry().PopUsageStats(counts);
     try {
         senders_.Usage(body);
     } catch (const ApiError& e) {
-        config_.logger.Error(std::string("Error posting runtime stats: ") + e.what());
+        config_.logger.Warning(std::string("Posting usage telemetry failed (") + e.what() + "); it is dropped.");
     }
 }
 

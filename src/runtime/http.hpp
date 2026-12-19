@@ -127,7 +127,9 @@ public:
 
 private:
     struct Settings;
-    HttpResponse Send(const std::string& url, const std::string* body, const Headers& extra) const;
+    // `label` names the request in log lines without the SDK key, the query string or a target key.
+    HttpResponse Send(const std::string& url, const std::string& label, const std::string* body,
+                      const Headers& extra) const;
     long Perform(const std::string& url, const std::string* body, const Headers& extra,
                  size_t (*write_fn)(char*, size_t, size_t, void*), void* write_data, long low_speed_seconds,
                  const std::function<bool()>* stop, bool compressed, void** handle_out = nullptr) const;

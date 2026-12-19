@@ -152,9 +152,13 @@ struct CommonSettings {
     // value turns the timer off. (A server-side factory's BlockUntilReady keeps its own timeout.) Destroy cancels
     // the timer.
     Millis ready_timeout{10'000};
-    // Receives the SDK's log lines, possibly on SDK threads. Unset writes warnings and errors to stderr. An exception
-    // it throws is ignored.
+    // The least severe level written. SPLIT_LOG_LEVEL overrides it when the factory is created.
+    LogLevel log_level = LogLevel::kWarning;
+    // Receives the SDK's log lines, possibly on SDK threads. Unset (and without log_handler) writes to stderr. An
+    // exception it throws is ignored.
     Logger logger;
+    // Receives each log line as a LogRecord. Takes precedence over `logger`.
+    LogHandler log_handler;
     // Initial consent for sending impressions and events. Standalone and device modes only; it
     // is ignored with localhost and consumer modes, which send nothing through the SDK. Change it
     // later with Factory::SetUserConsent.

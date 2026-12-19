@@ -165,9 +165,19 @@ ConsumerStorage::ConsumerStorage(std::shared_ptr<ConsumerBackend> backend, std::
     // The TTL is compared with a nanosecond clock reading, so an unbounded value is clamped, not left to wrap.
     : backend_(std::move(backend)),
       ttl_(local_cache_ttl ? std::optional<Millis>(ClampDuration(*local_cache_ttl)) : std::nullopt),
-      logger_(std::move(logger)) {}
+      logger_(logger.WithComponent("consumer")) {}
 
 std::unique_ptr<ConsumerView> ConsumerStorage::View() const { return std::make_unique<ConsumerView>(*this); }
+
+void ConsumerStorage::LogReadError(const std::string& message, const StoreError& e) const {
+    std::optional<std::string> suffix;
+    {
+        std::lock_guard<std::mutex> lock(throttles_mutex_);
+        auto it = read_error_throttles_.try_emplace(message, std::chrono::seconds(10)).first;
+        suffix = it->second.Next();
+    }
+    if (suffix) logger_.Error(message + " (" + LoggableText(e) + ")" + *suffix);
+}
 
 template <typename T>
 std::optional<T> ConsumerStorage::Get(Cache<T>& cache, const std::string& key) const {
@@ -245,7 +255,6 @@ void ConsumerView::Load(std::optional<std::string_view> key, const std::vector<s
         if (seen.insert(n).second) pending.push_back(n);
     }
     std::vector<std::string> pending_rbs;
-    const Logger& logger = storage_.logger();
     while (!pending.empty() || !pending_rbs.empty()) {
         std::vector<std::string> next;
         std::vector<std::string> next_rbs;
@@ -253,8 +262,10 @@ void ConsumerView::Load(std::optional<std::string_view> key, const std::vector<s
         try {
             if (!pending.empty()) flags = storage_.FetchFlags(pending);
         } catch (const StoreError& e) {
-            logger.Error("Error fetching feature flags from storage");
-            logger.Debug(std::string("Error: ") + e.what());
+            storage_.LogReadError(
+                "Fetching feature flags from storage failed; evaluations of the flags that could not be read return "
+                "control",
+                e);
         }
         for (std::size_t i = 0; i < pending.size() && i < flags.size(); ++i) {
             if (!flags[i]) continue;
@@ -272,8 +283,10 @@ void ConsumerView::Load(std::optional<std::string_view> key, const std::vector<s
         try {
             if (!pending_rbs.empty()) rbs = storage_.backend()->RuleBasedSegments(pending_rbs);
         } catch (const StoreError& e) {
-            logger.Error("Error fetching rule based segments from storage");
-            logger.Debug(std::string("Error: ") + e.what());
+            storage_.LogReadError(
+                "Fetching rule-based segments from storage failed; keys are treated as outside the segments that "
+                "could not be read",
+                e);
         }
         for (std::size_t i = 0; i < pending_rbs.size() && i < rbs.size(); ++i) {
             if (!rbs[i]) continue;
@@ -295,8 +308,8 @@ void ConsumerView::Load(std::optional<std::string_view> key, const std::vector<s
                 if (found[i]) out.member_of.insert(list[i]);
             }
         } catch (const StoreError& e) {
-            logger.Error("Error testing members in segment stored in redis");
-            logger.Debug(std::string("Error: ") + e.what());
+            storage_.LogReadError(
+                "Reading segment memberships from storage failed; the key is treated as outside those segments", e);
         }
     }
     data_ = std::move(out);
@@ -324,8 +337,8 @@ bool ConsumerView::SegmentContains(std::string_view segment, std::string_view ke
         const auto found = storage_.backend()->SegmentMemberships({std::string(segment)}, std::string(key));
         return !found.empty() && found[0];
     } catch (const StoreError& e) {
-        storage_.logger().Error("Error testing members in segment stored in redis");
-        storage_.logger().Debug(std::string("Error: ") + e.what());
+        storage_.LogReadError(
+            "Reading segment memberships from storage failed; the key is treated as outside those segments", e);
         return false;
     }
 }
@@ -336,8 +349,7 @@ std::vector<std::string> ConsumerView::FlagNamesBySets(const std::vector<std::st
         const NameSet unique(names.begin(), names.end());
         return {unique.begin(), unique.end()};
     } catch (const StoreError& e) {
-        storage_.logger().Error("Error fetching feature flag from storage");
-        storage_.logger().Debug(std::string("Error: ") + e.what());
+        storage_.LogReadError("Reading flag set members from storage failed; the call finds no flags in those sets", e);
         return {};
     }
 }
@@ -349,8 +361,7 @@ bool ConsumerView::TrafficTypeExists(std::string_view traffic_type) const {
     try {
         found = storage_.backend()->TrafficTypeCount(name) > 0;
     } catch (const StoreError& e) {
-        storage_.logger().Error("Error fetching traffic type from storage");
-        storage_.logger().Debug(std::string("Error: ") + e.what());
+        storage_.LogReadError("Reading traffic types from storage failed; the traffic type is treated as unknown", e);
         return false;
     }
     storage_.CacheTrafficType(name, found);
@@ -361,7 +372,7 @@ ConsumerRecorder::ConsumerRecorder(std::shared_ptr<ConsumerBackend> backend, Met
                                    core::ImpressionsMode mode, Logger logger)
     : backend_(std::move(backend)),
       metadata_(std::move(metadata)),
-      logger_(std::move(logger)),
+      logger_(logger.WithComponent("consumer")),
       telemetry_(std::make_shared<TelemetryStorage>()),
       manager_(mode),
       unique_keys_(core::kUniqueKeysCacheSize) {}
@@ -373,13 +384,13 @@ WriteResult ConsumerRecorder::write(const std::vector<Write>& writes, const std:
             return WriteResult::kStored;
         } catch (const UncertainWriteError& e) {
             logger_.Error("Error recording " + what +
-                          "; part of it may have been stored, so it is not retried: " + e.what());
+                          "; part of it may have been stored, so it is not retried: " + LoggableText(e));
             return WriteResult::kUncertain;
         } catch (const std::exception& e) {
             if (attempt == 0) {
-                logger_.Warning("Writing " + what + " to storage failed, retrying: " + e.what());
+                logger_.Warning("Writing " + what + " to storage failed, retrying: " + LoggableText(e));
             } else {
-                logger_.Error("Error recording " + what + ": " + e.what());
+                logger_.Error("Error recording " + what + ": " + LoggableText(e));
             }
         }
     }
@@ -530,10 +541,12 @@ void Consumer::Run() {
     worker_id_.store(std::this_thread::get_id());
     using Clock = std::chrono::steady_clock;
     Millis delay(1000);
+    int failed_attempts = 0;
     while (!health_->IsReady()) {
         try {
             recorder_->backend()->Ping();
         } catch (const std::exception& e) {
+            ++failed_attempts;
             config_.logger.Error("Could not reach the storage, retrying in " + std::to_string(delay.count()) +
                                  " ms: " + e.what());
             if (stop_.WaitFor(delay)) break;
@@ -541,6 +554,11 @@ void Consumer::Run() {
             continue;
         }
         health_->SetReady();
+        config_.logger.Info(
+            std::string("SDK is ready: connected to the ") + recorder_->backend()->StorageType() + " storage in " +
+            std::to_string(std::chrono::duration_cast<Millis>(Clock::now() - created_at_).count()) + " ms" +
+            (failed_attempts > 0 ? " after " + std::to_string(failed_attempts) + " failed attempts" : std::string()) +
+            "; feature flags are read from it on each evaluation.");
         recorder_->telemetry()->RecordReadyTime(
             std::chrono::duration_cast<Millis>(std::chrono::steady_clock::now() - created_at_).count());
         ReadyCallback callback;

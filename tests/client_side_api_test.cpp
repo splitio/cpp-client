@@ -126,6 +126,7 @@ public:
         config.set_features_refresh_rate(50ms);
         config.set_segments_refresh_rate(50ms);
         config.set_impressions_mode(split::ImpressionsMode::kDebug);
+        config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
         config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);
@@ -167,10 +168,11 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
         logs->lines.push_back(message);
     };
     split::client_side::Config config;
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger(logger);
 
     auto client_factory = split::client_side::SplitFactory::Create("", "device-1", config);
-    CHECK(logs->Contains("factory instantiation failed"));
+    CHECK(logs->Contains("Factory creation failed"));
     CHECK(client_factory.IsDestroyed());
     CHECK(!client_factory.IsReady());
     CHECK(!split_test::Ready(client_factory, 10ms));
@@ -193,6 +195,7 @@ SPLIT_TEST(create_never_throws_and_a_failed_factory_does_nothing) {
     client_factory.Destroy();
 
     split::server_side::Config server_config;
+    server_config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     server_config.set_logger(logger);
     auto server_factory = split::server_side::SplitFactory::Create("", server_config);
     CHECK(server_factory.IsDestroyed());
@@ -300,6 +303,7 @@ SPLIT_TEST(a_key_is_not_ready_until_its_own_memberships_arrive) {
     auto logs = std::make_shared<Logs>();
     split::client_side::Config config = backend.Config(logs);
     auto not_ready_level = std::make_shared<std::atomic<int>>(-1);
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([logs, not_ready_level](split::LogLevel level, const std::string& message) {
         if (message.find("Client is not ready") != std::string::npos) *not_ready_level = static_cast<int>(level);
         std::lock_guard<std::mutex> lock(logs->mutex);

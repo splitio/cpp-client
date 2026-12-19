@@ -153,7 +153,7 @@ HttpClient::HttpClient(const RuntimeConfig& config) {
     s->proxy = config.proxy;
     s->tls = config.tls;
     s->hook = config.header_hook;
-    s->logger = config.logger;
+    s->logger = config.logger.WithComponent("http");
     if (s->proxy && s->proxy->url.rfind("http://", 0) != 0 && s->proxy->url.rfind("https://", 0) != 0) {
         throw HttpError(HttpError::Kind::kConfig, "proxy URL must start with http:// or https://");
     }
@@ -175,15 +175,17 @@ HttpClient HttpClient::Abortable(std::shared_ptr<const std::atomic<bool>> flag) 
 HttpResponse HttpClient::Get(std::string_view base, std::string_view path, const Query& query,
                              const Headers& extra) const {
     const std::string url = BuildUrl(base, path, query);
-    settings_->logger.Debug("GET " + ScrubQuery(url) + " sdk_key=" + MaskKey(settings_->sdk_key));
-    return Send(url, nullptr, extra);
+    const std::string label = "GET " + ScrubQuery(url);
+    settings_->logger.Debug(label);
+    return Send(url, label, nullptr, extra);
 }
 
 HttpResponse HttpClient::Post(std::string_view base, std::string_view path, const std::string& json_body,
                               const Headers& extra) const {
     const std::string url = BuildUrl(base, path, {});
-    settings_->logger.Debug("POST " + ScrubQuery(url) + " sdk_key=" + MaskKey(settings_->sdk_key));
-    return Send(url, &json_body, extra);
+    const std::string label = "POST " + ScrubQuery(url);
+    settings_->logger.Debug(label + " (" + std::to_string(json_body.size()) + " bytes)");
+    return Send(url, label, &json_body, extra);
 }
 
 HttpResponse HttpClient::GetPath(std::string_view base, const std::vector<std::string>& components, const Query& query,
@@ -203,8 +205,9 @@ HttpResponse HttpClient::GetPath(std::string_view base, const std::vector<std::s
         url += i == 0 ? '?' : '&';
         url += PercentEncode(query[i].first) + '=' + PercentEncode(query[i].second);
     }
-    settings_->logger.Debug("GET target-scoped resource");
-    return Send(url, nullptr, extra);
+    const std::string label = "GET target-scoped resource";
+    settings_->logger.Debug(label);
+    return Send(url, label, nullptr, extra);
 }
 
 namespace {
@@ -384,16 +387,28 @@ void PutHeader(Headers& headers, const std::string& name, const std::string& val
 
 }  // namespace
 
-HttpResponse HttpClient::Send(const std::string& url, const std::string* body, const Headers& extra) const {
+HttpResponse HttpClient::Send(const std::string& url, const std::string& label, const std::string* body,
+                              const Headers& extra) const {
+    const Logger& logger = settings_->logger;
     ResponseBody response_body{{}, settings_->max_response_bytes, false};
+    const std::int64_t start = NowMs();
     try {
         // libcurl decodes compressed responses before invoking write_body, so this caps
         // decoded bytes as well as ordinary HTTP payloads.
         const long status =
             Perform(url, body, extra, WriteBody, &response_body, settings_->low_speed_seconds, nullptr, true);
+        if (logger.Enabled(LogLevel::kDebug)) {
+            logger.Debug(label + " -> HTTP " + std::to_string(status) + " in " + std::to_string(NowMs() - start) +
+                         " ms (" + std::to_string(response_body.text.size()) + " bytes)");
+        }
         return HttpResponse{status, std::move(response_body.text)};
-    } catch (const HttpError&) {
-        if (response_body.too_large) {
+    } catch (const HttpError& e) {
+        const bool too_large = response_body.too_large;
+        if (logger.Enabled(LogLevel::kDebug)) {
+            logger.Debug(label + " failed after " + std::to_string(NowMs() - start) + " ms: " +
+                         (too_large ? std::string("the response exceeds the configured size limit") : e.what()));
+        }
+        if (too_large) {
             throw HttpError(HttpError::Kind::kTransport, "HTTP response exceeds the configured device response limit");
         }
         throw;
@@ -404,7 +419,7 @@ StreamEnd HttpClient::Stream(std::string_view base, std::string_view path, const
                              std::chrono::milliseconds idle, const StreamSink& sink,
                              const std::function<bool()>& stop) const {
     const std::string url = BuildUrl(base, path, query);
-    settings_->logger.Debug("GET (stream) " + ScrubQuery(url) + " sdk_key=" + MaskKey(settings_->sdk_key));
+    settings_->logger.Debug("GET (stream) " + ScrubQuery(url));
     StreamState st;
     st.sink = &sink;
     bool idle_hit = false;
@@ -447,12 +462,21 @@ Headers RequestHeaders(const HeaderHook& hook, const Logger& logger, const std::
         try {
             custom = hook();
         } catch (...) {
+            // The exception text is not used: user code may put a credential in it.
             throw HttpError(HttpError::Kind::kTransport, "custom header callback failed");
         }
         for (const auto& [name, value] : custom) {
             if (Reserved(name)) {
                 logger.Warning("Ignoring custom header " + name + ": it is set by the SDK");
-            } else if (HeaderNameSafe(name) && HeaderSafe(value)) {
+            } else if (!HeaderNameSafe(name)) {
+                // The name is not printed: it is not a valid header name and may hold anything.
+                logger.Warning("Ignoring a custom header whose name is not a valid HTTP header name");
+            } else if (!HeaderSafe(value)) {
+                // The value is never printed: it may be a credential.
+                logger.Warning("Ignoring custom header " + name +
+                               ": its value contains line breaks or other "
+                               "control characters");
+            } else {
                 PutHeader(headers, name, value);
             }
         }
@@ -503,6 +527,7 @@ void ApplyProxy(Easy& easy, const ProxyConfig& proxy) {
         try {
             token = proxy.bearer_token();
         } catch (...) {
+            // The exception text is not used: user code may put a credential in it.
             throw HttpError(HttpError::Kind::kTransport, "proxy authorization callback failed");
         }
         if (!HeaderSafe(token)) {

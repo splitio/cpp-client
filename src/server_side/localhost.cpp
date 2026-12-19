@@ -39,7 +39,7 @@ std::string SectionKey(const core::DefinitionSection& s) {
 Localhost::Localhost(LocalhostConfig config, EventSink sink, Logger logger, SyncTimings timings)
     : config_(std::move(config)),
       sink_(std::move(sink)),
-      logger_(std::move(logger)),
+      logger_(logger.WithComponent("localhost")),
       timings_(timings),
       format_(core::FormatFromPath(config_.split_file)),
       storage_(std::make_shared<InMemoryStorage>(FlagSetsFilter(config_.flag_sets_filter))),
@@ -117,6 +117,18 @@ NameSet Localhost::LoadJson() {
     const auto snap = storage_->snapshot();
     const bool flags_stale = Stale(snap->flag_change_number(), defs.flags.till);
     const bool rbs_stale = Stale(snap->RuleBasedSegmentChangeNumber(), defs.rule_based_segments.till);
+    // Each version of the file is looked at once (above), so these warnings do not repeat on every refresh.
+    if (flags_stale) {
+        logger_.Warning("The feature flags in " + config_.split_file + " have till " + std::to_string(defs.flags.till) +
+                        ", older than the loaded change number " + std::to_string(snap->flag_change_number()) +
+                        "; they are ignored. Raise till (or set it to -1) to apply the change.");
+    }
+    if (rbs_stale) {
+        logger_.Warning("The rule-based segments in " + config_.split_file + " have till " +
+                        std::to_string(defs.rule_based_segments.till) + ", older than the loaded change number " +
+                        std::to_string(snap->RuleBasedSegmentChangeNumber()) +
+                        "; they are ignored. Raise till (or set it to -1) to apply the change.");
+    }
     NameSet segments;
     if (!flags_stale) {
         std::vector<core::Flag> flags;
@@ -155,7 +167,7 @@ bool Localhost::LoadSegment(const std::string& name) {
         if (!text) throw LocalhostError("Error parsing file " + name + ". Make sure it's readable.");
         file = core::ParseSegmentFile(*text);
     } catch (const std::exception& e) {
-        logger_.Error("Could not fetch segment: " + name + " \n" + e.what());
+        logger_.Error("Could not fetch segment: " + name + " (" + e.what() + ")");
         return false;
     }
     const auto current = storage_->snapshot()->SegmentChangeNumber(name);
@@ -167,12 +179,22 @@ bool Localhost::LoadSegment(const std::string& name) {
     }
     if (!current) {
         // A first load stores the segment under the name inside the file, as Python does.
+        if (file.name != name) {
+            logger_.Warning("Segment file " + path + " names the segment " + file.name + ", not " + name +
+                            "; it is stored as " + file.name + ", so flags that use " + name +
+                            " do not see its keys. Make the name in the file match the file name.");
+        }
         const bool changed = !file.added.empty();
         storage_->PutSegment(file.name, file.added, file.till);
         if (changed) Emit(InternalEvent::kSegmentsUpdated, {file.name});
         return true;
     }
-    if (Stale(*current, file.till)) return true;
+    if (Stale(*current, file.till)) {
+        logger_.Warning("Segment file " + path + " has till " + std::to_string(file.till) +
+                        ", older than the loaded change number " + std::to_string(*current) +
+                        "; it is ignored. Raise till (or set it to -1) to apply the change.");
+        return true;
+    }
     if (storage_->UpdateSegment(name, file.added, file.removed, file.till))
         Emit(InternalEvent::kSegmentsUpdated, {name});
     return true;
@@ -203,8 +225,7 @@ void Localhost::Synchronize() {
         if (!snap->SegmentChangeNumber(s)) fresh.insert(s);
     }
     if (!fresh.empty() && !LoadSegments(fresh)) {
-        logger_.Error("Failed to schedule sync one or all segment(s) below.");
-        logger_.Error(Join(fresh));
+        logger_.Error("Failed to synchronize one or more of these segments: " + Join(fresh));
     }
 }
 
@@ -235,19 +256,44 @@ void Localhost::Start() {
 
 void Localhost::Run() {
     worker_id_.store(std::this_thread::get_id());
+    // An exception leaving a std::thread ends the process; anything Synchronize does not expect is logged here.
+    try {
+        RunLoop();
+    } catch (const std::exception& e) {
+        logger_.Error(std::string("The localhost refresh thread stopped on an unexpected error (") + e.what() + "); " +
+                      config_.split_file + " is no longer read.");
+    } catch (...) {
+        logger_.Error("The localhost refresh thread stopped on an unknown error; " + config_.split_file +
+                      " is no longer read.");
+    }
+    if (!health_->IsReady() && !stop_.StopRequested()) MarkReady();
+}
+
+void Localhost::RunLoop() {
     if (!health_->IsReady()) {
         Backoff backoff(timings_.on_demand_base, timings_.flags_on_demand_max);
         const unsigned attempts = std::max(timings_.on_demand_retries, 1u);
+        bool loaded = false;
         for (unsigned attempt = 1; attempt <= attempts; ++attempt) {
             try {
                 Synchronize();
+                loaded = true;
                 break;
             } catch (const LocalhostError&) {
-                logger_.Error("Failed syncing all");
+                // Synchronize logged why.
+                if (attempt < attempts) {
+                    logger_.Warning("Loading " + config_.split_file + " failed (attempt " + std::to_string(attempt) +
+                                    " of " + std::to_string(attempts) + "); retrying.");
+                }
             }
             if (attempt < attempts && stop_.WaitFor(backoff.NextWait())) return;
         }
         if (stop_.StopRequested()) return;
+        if (!loaded) {
+            logger_.Error("Could not load " + config_.split_file + " after " + std::to_string(attempts) +
+                          " attempts; the SDK is ready with no feature flags, so evaluations return control" +
+                          (config_.refresh_enabled ? " until a refresh can read the file." : "."));
+        }
         MarkReady();
     }
     if (!config_.refresh_enabled) return;
@@ -266,6 +312,7 @@ void Localhost::Run() {
             try {
                 Synchronize();
             } catch (const LocalhostError&) {
+                // Synchronize logged why; the next refresh tries again.
             }
             next_flags = now + flags_every;
         }

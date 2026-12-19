@@ -2,6 +2,7 @@
 
 #include <condition_variable>
 #include <deque>
+#include <exception>
 #include <map>
 #include <mutex>
 #include <variant>
@@ -130,8 +131,10 @@ struct Dispatcher::State {
     void Invoke(const EventHandler& handler, SdkEvent event, const EventMetadata* metadata) {
         try {
             handler(event, metadata);
+        } catch (const std::exception& e) {
+            logger.Error(std::string("Error running the ") + EventName(event) + " event handler: " + e.what());
         } catch (...) {
-            logger.Error(std::string("Error running the ") + EventName(event) + " event handler");
+            logger.Error(std::string("Error running the ") + EventName(event) + " event handler (unknown exception)");
         }
     }
 
@@ -220,8 +223,10 @@ struct Dispatcher::State {
             ImpressionData data{ToPublic(std::move(impression)), message.attributes, instance_id, sdk_version};
             try {
                 listener(data);
+            } catch (const std::exception& e) {
+                logger.Error(std::string("Impression listener raised an exception: ") + e.what());
             } catch (...) {
-                logger.Error("Impression listener raised an exception");
+                logger.Error("Impression listener raised an exception (unknown exception)");
             }
         }
     }
@@ -271,7 +276,7 @@ Dispatcher::Dispatcher(ImpressionListener listener, std::string instance_id, std
     state_->listener = std::move(listener);
     state_->instance_id = std::move(instance_id);
     state_->sdk_version = std::move(sdk_version);
-    state_->logger = std::move(logger);
+    state_->logger = logger.WithComponent("events");
     auto state = state_;
     thread_ = runtime::StartThread([state] { state->Run(); });
     thread_id_ = thread_.get_id();

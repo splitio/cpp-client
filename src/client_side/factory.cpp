@@ -125,10 +125,9 @@ CreateResult<SplitFactory> SplitFactory::TryCreate(const std::string& sdk_key, c
 SplitFactory SplitFactory::Create(const std::string& sdk_key, const Key& key, const Config& config) {
     auto created = TryCreate(sdk_key, key, config);
     if (created.value) return std::move(*created.value);
-    const runtime::Logger logger = detail::MakeLogger(SettingsOf(config).logger);
-    logger.Error(std::string("factory instantiation failed, the factory does nothing: ") +
-                 (created.error ? created.error->what() : "unknown error"));
-    return SplitFactory(detail::Inner::CreateNoOp(SettingsOf(config), true), key);
+    return SplitFactory(
+        detail::Inner::CreateNoOp(SettingsOf(config), true, created.error ? created.error->what() : "unknown error"),
+        key);
 }
 
 SplitClient SplitFactory::client() const {

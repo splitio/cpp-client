@@ -341,6 +341,7 @@ SPLIT_TEST(consumer_sdk_counts_and_logs_an_evaluation_that_throws_once_per_call)
     cfg.set_machine_name("host-a");
     auto errors = std::make_shared<std::vector<std::string>>();
     auto log_mutex = std::make_shared<std::mutex>();
+    cfg.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     cfg.set_logger([errors, log_mutex](split::LogLevel level, const std::string& m) {
         std::lock_guard<std::mutex> lock(*log_mutex);
         if (level == split::LogLevel::kError) errors->push_back(m);

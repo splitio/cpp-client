@@ -215,10 +215,17 @@ SPLIT_TEST(consumer_read_errors_are_logged_and_behave_like_missing_data) {
         const auto view = storage.View();
         view->Prefetch(std::string_view("k"), {"f1"});
         CHECK(view->flag("f1") == nullptr);
-        CHECK(log.Has("Error fetching feature flags from storage"));
+        CHECK(log.Has(
+            "consumer: Fetching feature flags from storage failed; evaluations of the flags that could not be read "
+            "return control ("));
         CHECK(view->FlagNamesBySets({"s"}).empty());
-        CHECK(log.Has("Error fetching feature flag from storage"));
+        CHECK(log.Has("Reading flag set members from storage failed; the call finds no flags in those sets ("));
         CHECK(!view->TrafficTypeExists("user"));
+        CHECK(log.Has("Reading traffic types from storage failed; the traffic type is treated as unknown ("));
+        // A second failing read of the same kind within 10 s is counted, not written again.
+        const auto before = log.lines.size();
+        CHECK(!view->TrafficTypeExists("user"));
+        CHECK(log.lines.size() == before);
     }
     store->fail_get = false;
 
@@ -228,7 +235,8 @@ SPLIT_TEST(consumer_read_errors_are_logged_and_behave_like_missing_data) {
         const auto view = storage.View();
         view->Prefetch(std::string_view("k"), {"f1"});
         CHECK(view->flag("f1") != nullptr);
-        CHECK(log.Has("Error testing members in segment stored in redis"));
+        CHECK(
+            log.Has("Reading segment memberships from storage failed; the key is treated as outside those segments ("));
         CHECK(!view->SegmentContains("seg", "k"));
         CHECK(!view->SegmentContains("seg", "someone-else"));
     }

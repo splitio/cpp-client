@@ -3,6 +3,7 @@
 #include <sstream>
 
 #include "core/labels.hpp"
+#include "runtime/environment.hpp"
 #include "runtime/http.hpp"
 #include "runtime/test_hooks.hpp"
 
@@ -23,6 +24,15 @@ std::string SecondsText(std::chrono::milliseconds timeout) {
     std::ostringstream out;
     out << static_cast<double>(timeout.count()) / 1000.0;
     return out.str();
+}
+
+const char* SourceName(RolloutPlanSource source) {
+    switch (source) {
+        case RolloutPlanSource::kFmeCloud: return "standalone";
+        case RolloutPlanSource::kLocalFile: return "localhost";
+        case RolloutPlanSource::kSharedStore: break;
+    }
+    return "consumer";
 }
 
 Key MakeKey(std::string matching, const std::optional<std::string>& bucketing) {
@@ -107,7 +117,9 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
                                      const ProductConfig& product, const std::optional<std::string>& device_key,
                                      const std::optional<std::string>& bucketing_key) {
     const auto created = std::chrono::steady_clock::now();
-    const runtime::Logger logger = MakeLogger(config.logger);
+    const auto startup_context = std::make_shared<StartupContext>();
+    const runtime::Logger base_logger = MakeLogger(config, startup_context);
+    const runtime::Logger logger = base_logger.WithComponent("factory");
     ValidateSdkKey(sdk_key, logger);
     const RolloutPlanSource source = edition.ChooseSource(sdk_key, product);
     const auto identity = NormalizeFactoryIdentity(edition, product, source, device_key, bucketing_key, logger);
@@ -119,7 +131,15 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         Sanitize(edition, config, product, sdk_key, logs, source == RolloutPlanSource::kSharedStore, normalized_device);
     Emit(logger, logs);
     runtime::RuntimeConfig& rc = sanitized.runtime;
-    rc.logger = logger;
+    rc.logger = base_logger.WithComponent("sync");
+    const std::string configuration =
+        std::string("Creating factory (") + SourceName(source) + " mode): " + runtime::DescribeConfig(rc);
+    if (logger.Enabled(runtime::LogLevel::kInfo)) {
+        logger.Info(configuration);
+        logger.Info("Environment: " + runtime::DescribeEnvironment());
+    } else {
+        startup_context->SetConfiguration(configuration);
+    }
 
     std::shared_ptr<Inner> inner(new Inner());
     inner->fork_generation_ = runtime::ForkGeneration();
@@ -127,11 +147,12 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     inner->device_key_ = normalized_device;
     inner->bucketing_key_ = normalized_bucketing;
     if (normalized_device) inner->flavor_ = rc.flavor;
-    inner->logger_ = logger;
+    inner->logger_ = base_logger.WithComponent("client");
     inner->fallback_config_ = sanitized.fallback;
     inner->evaluator_ = MakeEvaluator(EvaluationMode::kLocal, std::move(sanitized.fallback));
     inner->options_ =
-        core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile, rc.flavor->attribute_rules()};
+        core::ClientOptions{rc.labels_enabled, source == RolloutPlanSource::kLocalFile, rc.flavor->attribute_rules(),
+                            std::make_shared<const std::vector<std::string>>(rc.flag_sets_filter)};
     inner->flush_timeout_ = runtime::ClampDuration(config.flush_timeout);
     const auto [active, redundant] = RegisterFactory(sdk_key, logger);
     inner->registered_ = true;
@@ -140,7 +161,7 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
     try {
         const auto metadata = runtime::SdkMetadata::FromConfig(rc);
         inner->dispatcher_ = std::make_unique<Dispatcher>(config.impression_listener, metadata.machine_name,
-                                                          metadata.sdk_version, rc.impressions_queue_size, logger);
+                                                          metadata.sdk_version, rc.impressions_queue_size, base_logger);
         if (normalized_device) {
             inner->clients_.insert(ClientId(MakeKey(*normalized_device, normalized_bucketing)));
         }
@@ -152,23 +173,38 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
             case RolloutPlanSource::kFmeCloud: inner->StartFromFmeCloud(std::move(rc)); break;
         }
         inner->StartReadyTimer(config.ready_timeout, created);
-    } catch (const std::exception&) {
+    } catch (const std::exception& e) {
+        // Logged here because a constructor that throws leaves the caller nothing else to log with.
+        logger.Error(std::string("Factory creation failed while starting (") + e.what() +
+                     "); the partly started factory is shut down and the error is passed to the caller.");
         inner->Destroy();
         RethrowAsSdkError();
     }
     return inner;
 }
 
-std::shared_ptr<Inner> Inner::CreateNoOp(const CommonSettings& config, bool client_side) {
+std::shared_ptr<Inner> Inner::CreateNoOp(const CommonSettings& config, bool client_side, const std::string& reason) {
+    const runtime::Logger base_logger = MakeLogger(config, std::make_shared<StartupContext>());
+    if (!reason.empty()) {
+        base_logger.Error("factory",
+                          "Factory creation failed, so this factory does nothing and every evaluation "
+                          "returns the fallback treatment (or control): " +
+                              reason);
+    }
     core::FallbackTreatmentsConfig fallback;
     try {
         // Warnings are dropped: the failed Create already reported what it could.
         core::Logs logs;
         fallback = SanitizeFallbacks(config, logs);
-    } catch (...) {
+    } catch (const std::exception& e) {
         fallback = {};  // the configuration is what failed: answer control
+        base_logger.Warning("factory", std::string("The fallback treatments could not be used (") + e.what() +
+                                           "); this factory answers control.");
+    } catch (...) {
+        fallback = {};
+        base_logger.Warning("factory", "The fallback treatments could not be used; this factory answers control.");
     }
-    return CreateNoOp(MakeLogger(config.logger), std::move(fallback), config.ready_timeout, client_side);
+    return CreateNoOp(base_logger.WithComponent("client"), std::move(fallback), config.ready_timeout, client_side);
 }
 
 std::shared_ptr<Inner> Inner::CreateNoOp(runtime::Logger logger, core::FallbackTreatmentsConfig fallback,
@@ -347,6 +383,10 @@ bool Inner::WaitReady(const Key& key, std::chrono::milliseconds timeout) {
     const bool ready = another_key ? WaitForKey(key.matching_key, timeout) : WaitForBackend(timeout);
     if (ready) return true;
     if (IsDestroyed() || ClientDestroyed(key)) return false;
+    logger_.Warning("factory", "Waiting for the SDK to be ready timed out after " + SecondsText(timeout) +
+                                   " s; it keeps trying in the background, and evaluations return the fallback "
+                                   "treatment (or control) until it is ready. The WARN and ERROR lines above give "
+                                   "the cause.");
     telemetry_->RecordBurTimeout();
     dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, ScopeOf(key));
     return false;
@@ -484,6 +524,9 @@ bool Inner::AddKey(std::string key, std::optional<std::string> bucketing_key, Ke
     if (runtime_->AddKey(key)) {
         runtime::KeyRegisteredHook::Run(key);
         ArmReadyTimer(scope);
+        // The key is customer data: the line gives the count only.
+        logger_.Debug("client", "Client created for a new key; loading its segment memberships (" +
+                                    std::to_string(clients_.size()) + " clients).");
         return true;
     }
     clients_.erase(id);
@@ -514,6 +557,7 @@ bool Inner::RemoveKey(const std::string& key) {
         destroyed_timeout_scopes_.erase(scope);
         it = clients_.erase(it);
     }
+    logger_.Debug("client", "Key removed (" + std::to_string(clients_.size()) + " clients).");
     return true;
 }
 
@@ -538,6 +582,10 @@ bool Inner::DestroyKey(const Key& key) {
             std::lock_guard<std::mutex> lock(ready_mutex_);
             loaded_keys_.erase(key.matching_key);
         }
+        const std::size_t left =
+            clients_.size() > destroyed_clients_.size() ? clients_.size() - destroyed_clients_.size() : 0;
+        logger_.Debug("client", "Client destroyed (" + std::to_string(left) +
+                                    " clients left); flushing its impressions and events.");
     }
     Flush(flush_timeout_);
     return true;
@@ -569,8 +617,10 @@ bool Inner::ScopeReady(const std::string& scope) const {
 void Inner::OnReadyTimeout(const std::string& scope) {
     if ((IsDestroyed() && !noop_) || Forked() || ScopeReady(scope)) return;
     if (!noop_) {
-        logger_.Warning("Ready timeout reached (" + SecondsText(ready_timeout_) +
-                        " s): the SDK is not ready yet; it keeps trying in the background");
+        logger_.Warning("factory", "Ready timeout reached (" + SecondsText(ready_timeout_) +
+                                       " s): the SDK is not ready yet; it keeps trying in the background. Check the "
+                                       "SDK key and network access to the Harness FME endpoints; the WARN and ERROR "
+                                       "lines above give the cause.");
     }
     dispatcher_->Notify(core::SdkInternalEvent::kSdkReadyTimedOut, scope);
 }
@@ -615,7 +665,7 @@ void Inner::WaitDestroyed() {
 
 void Inner::Destroy() {
     if (destroyed_.exchange(true)) {
-        logger_.Info("Factory already destroyed.");
+        logger_.Debug("factory", "Factory already destroyed.");
         WaitDestroyed();
         return;
     }
@@ -635,12 +685,14 @@ void Inner::Destroy() {
         }
     } done{*this};
     if (Forked()) {
-        logger_.Info("Factory destroy called after fork(): its threads belong to the parent process, nothing to stop.");
+        logger_.Info("factory",
+                     "Factory destroy called after fork(): its threads belong to the parent process, nothing to stop.");
         AbandonBackends();
         return;
     }
-    const auto deadline = std::chrono::steady_clock::now() + flush_timeout_;
-    logger_.Info("Factory destroy called, stopping tasks.");
+    const auto destroy_started = std::chrono::steady_clock::now();
+    const auto deadline = destroy_started + flush_timeout_;
+    logger_.Info("factory", "Factory destroy called, stopping tasks.");
     std::shared_ptr<Inner> shared_noop;
     {
         std::lock_guard<std::mutex> lock(noop_mutex_);
@@ -657,6 +709,11 @@ void Inner::Destroy() {
     if (local_) local_->stop();
     if (dispatcher_) dispatcher_->Stop(deadline);
     if (registered_.exchange(false)) UnregisterFactory(sdk_key_);
+    logger_.Info("factory", "Factory destroyed in " +
+                                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                   std::chrono::steady_clock::now() - destroy_started)
+                                                   .count()) +
+                                " ms.");
 }
 
 bool Inner::Flush(std::chrono::milliseconds timeout) {
@@ -664,12 +721,26 @@ bool Inner::Flush(std::chrono::milliseconds timeout) {
     if (runtime_) {
         if (runtime_->recorder()->consent() != runtime::Consent::kGranted) {
             const auto [impressions, events] = runtime_->recorder()->Pending();
-            return impressions + events == 0;
+            if (impressions + events == 0) return true;
+            logger_.Warning("factory", "Flush did not send " + std::to_string(impressions) + " impression(s) and " +
+                                           std::to_string(events) +
+                                           " event(s): user consent is not granted, so they stay queued.");
+            return false;
         }
         return runtime_->Flush(timeout);
     }
     return true;
 }
+
+void Inner::SetLogLevel(LogLevel level) {
+    const LogLevel previous = log_level();
+    logger_.SetThreshold(ThresholdFor(level));
+    // Written only when the new level shows INFO lines.
+    logger_.Info("factory",
+                 std::string("Log level changed from ") + LogLevelName(previous) + " to " + LogLevelName(level) + ".");
+}
+
+LogLevel Inner::log_level() const { return LevelOf(logger_.threshold()); }
 
 void Inner::SetUserConsent(UserConsent consent) {
     if (noop_ || ForkedCall("set_user_consent")) return;
@@ -686,7 +757,20 @@ void Inner::SetUserConsent(UserConsent consent) {
     const auto mapped = consent == UserConsent::kGranted    ? runtime::Consent::kGranted
                         : consent == UserConsent::kDeclined ? runtime::Consent::kDeclined
                                                             : runtime::Consent::kUnknown;
+    const auto previous = runtime_->recorder()->consent();
     runtime_->recorder()->set_consent(mapped);
+    if (previous != mapped) {
+        const auto name = [](runtime::Consent c) {
+            return c == runtime::Consent::kGranted    ? "GRANTED"
+                   : c == runtime::Consent::kDeclined ? "DECLINED"
+                                                      : "UNKNOWN";
+        };
+        logger_.Info("client", std::string("User consent changed from ") + name(previous) + " to " + name(mapped) +
+                                   (mapped == runtime::Consent::kGranted ? ": impressions and events are sent."
+                                    : mapped == runtime::Consent::kDeclined
+                                        ? ": impressions and events are not sent."
+                                        : ": impressions and events are kept until consent is given."));
+    }
 }
 
 UserConsent Inner::user_consent() const {
@@ -787,7 +871,7 @@ R Inner::Evaluate(core::Method method, const Key& key, const Attributes* attribu
         const auto snap = data();
         const core::Client client(st, *snap, *evaluator_, options_, runtime::NowMs());
         auto outcome = run(client);
-        Emit(logger_, outcome.logs);
+        EmitCallLogs(outcome.logs);
         // An evaluation that threw returned its fallback, so the call goes on; it still counts as an exception.
         if (outcome.exception) RecordException(op);
         if (!outcome.impressions.empty()) {
@@ -837,10 +921,25 @@ core::EvaluationResult Inner::Treatment(core::Method method, const Key& key, con
 bool Inner::FlagSetsNotReady(core::Method method, const Key& key) {
     if (Forked() || StateFor(key) != core::SdkState::kNotReady) return false;
     telemetry_->RecordNotReadyUsage();
-    logger_.Warning(std::string(core::MethodName(method)) +
-                    ": The SDK is not ready, results may be incorrect. Make sure to wait for SDK readiness before "
-                    "using this method; no treatments are returned and no impressions are recorded");
+    if (const auto suffix = not_ready_throttle_.Next()) {
+        logger_.Warning(std::string(core::MethodName(method)) +
+                        ": The SDK is not ready, results may be incorrect. Make sure to wait for SDK readiness before "
+                        "using this method; no treatments are returned and no impressions are recorded" +
+                        *suffix);
+    }
     return true;
+}
+
+void Inner::EmitCallLogs(const core::Logs& logs) {
+    for (const auto& entry : logs) {
+        if (entry.level == core::LogLevel::kError) {
+            logger_.Error(entry.message);
+        } else if (entry.message.find(core::kNotReadyMessage) == std::string::npos) {
+            logger_.Warning(entry.message);
+        } else if (const auto suffix = not_ready_throttle_.Next()) {
+            logger_.Warning(entry.message + *suffix);
+        }
+    }
 }
 
 core::Treatments Inner::treatments(core::Method method, const Key& key, const std::vector<std::string>& targets,
@@ -884,7 +983,7 @@ bool Inner::Track(const Key& key, const std::string& traffic_type, const std::st
             client.Track(core::Input::string(key.matching_key), core::Input::string(traffic_type),
                          core::Input::string(event_type), value ? core::Input::Floating(*value) : core::Input::Null(),
                          properties ? core::Input::FromJson(ToJson(*properties)) : core::Input::Null());
-        Emit(logger_, outcome.logs);
+        EmitCallLogs(outcome.logs);
         return outcome.result && RecordEvent(std::move(*outcome.result), ElapsedMs(start));
     } catch (const std::exception& e) {
         logger_.Error(std::string("track: an exception occurred: ") + e.what());

@@ -21,11 +21,26 @@ namespace split::runtime {
 inline constexpr const char* kSpecVersion = "1.3";
 inline constexpr const char* kSpec11 = "1.1";
 
+// The likely cause of an HTTP status the SDK services return, for log lines; empty when the status says enough.
+inline std::string StatusHint(long status) {
+    switch (status) {
+        case 401:
+        case 403:
+            return " (the SDK key was refused: check that it is a valid key of the right type for this SDK and "
+                   "environment)";
+        case 404: return " (not found: check the configured service URLs)";
+        case 429: return " (rate limited by the service)";
+        default: return status >= 500 ? " (service error)" : "";
+    }
+}
+
 // A non-2xx response (status set) or a transport failure (no status).
 class ApiError : public std::runtime_error {
 public:
     ApiError(std::optional<long> status, const std::string& message)
-        : std::runtime_error(status ? "HTTP " + std::to_string(*status) + ": " + message : message), status_(status) {}
+        : std::runtime_error(status ? "HTTP " + std::to_string(*status) + ": " + message + StatusHint(*status)
+                                    : message),
+          status_(status) {}
     std::optional<long> status() const noexcept { return status_; }
 
 private:

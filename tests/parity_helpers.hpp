@@ -147,6 +147,7 @@ public:
         config.set_impressions_mode(mode);
         config.set_impressions_refresh_rate(std::chrono::minutes(10));
         config.set_events_push_rate(std::chrono::minutes(10));
+        config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
         config.set_logger([logs](split::LogLevel level, const std::string& message) { logs->Add(level, message); });
         return config;
     }

@@ -281,11 +281,24 @@ SPLIT_TEST(localhost_refresh_applies_changes_and_skips_unchanged_files) {
     localhost.Refresh();
     CHECK(!localhost.snapshot()->SegmentContains("beta", "old"));
     CHECK(localhost.snapshot()->SegmentContains("beta", "u2"));
+    CHECK(s.Logged("beta.json has till 3, older than the loaded change number 6; it is ignored."));
 
     // A flag file whose `till` is older than the stored change number is ignored.
     s.Write("flags.json", Definitions({MakeFlag("f1", "beta")}, 5));
     localhost.Refresh();
     CHECK(localhost.snapshot()->flag("f3") != nullptr);
+    CHECK(s.Logged("have till 5, older than the loaded change number 20; they are ignored."));
+    localhost.stop();
+}
+
+SPLIT_TEST(localhost_a_segment_file_naming_another_segment_is_reported) {
+    Setup s;
+    s.Write("flags.json", Definitions({MakeFlag("f1", "beta")}, 10));
+    s.Write("beta.json", SegmentFileJson("gamma", {"u1"}, {}, 5));
+    Localhost localhost(s.Config("flags.json"), s.MakeSink(), s.MakeLogger());
+    localhost.Start();
+    CHECK(localhost.BlockUntilReady(5s));
+    CHECK(s.Logged("names the segment gamma, not beta"));
     localhost.stop();
 }
 
@@ -342,7 +355,7 @@ SPLIT_TEST(localhost_a_segment_file_that_is_missing_or_invalid_is_logged_and_the
     CHECK(localhost.snapshot()->flag("f3") != nullptr);
     CHECK(s.Logged("Could not fetch segment: ghost"));
     CHECK(s.Logged("Could not fetch segment: bad"));
-    CHECK(s.Logged("Failed to schedule sync one or all segment(s) below."));
+    CHECK(s.Logged("Failed to synchronize one or more of these segments: "));
     CHECK(!localhost.snapshot()->SegmentChangeNumber("ghost"));
     localhost.stop();
 }
@@ -352,7 +365,7 @@ SPLIT_TEST(localhost_json_file_that_never_loads_still_becomes_ready_after_the_re
     Localhost localhost(s.Config("absent.json"), s.MakeSink(), s.MakeLogger(), FastTimings(3));
     localhost.Start();
     CHECK(localhost.BlockUntilReady(5s));
-    CHECK(s.Logged("Failed syncing all"));
+    CHECK(s.Logged("after 3 attempts; the SDK is ready with no feature flags"));
     CHECK_EQ(localhost.snapshot()->FlagCount(), std::size_t{0});
     localhost.stop();
 }
@@ -365,7 +378,7 @@ SPLIT_TEST(localhost_stop_ends_the_initial_retries_without_becoming_ready) {
     slow.on_demand_retries = 5;
     Localhost localhost(s.Config("absent.json"), s.MakeSink(), s.MakeLogger(), slow);
     localhost.Start();
-    CHECK(WaitUntil([&] { return s.Logged("Failed syncing all"); }));
+    CHECK(WaitUntil([&] { return s.Logged("(attempt 1 of 5); retrying."); }));
     const auto begin = std::chrono::steady_clock::now();
     localhost.stop();
     CHECK(std::chrono::steady_clock::now() - begin < 5s);

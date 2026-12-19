@@ -2,6 +2,7 @@
 #define SPLIT_CORE_CLIENT_HPP_
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -98,6 +99,9 @@ struct ClientOptions {
     // Localhost mode skips the traffic type existence check in `track`.
     bool localhost = false;
     AttributeRules attribute_rules = AttributeRules::kServer;
+    // The configured flag sets filter (Config::set_flag_sets_filter), or null/empty for none. A by-flag-set call
+    // that names a set outside it warns and ignores that set, since the SDK never syncs its flags.
+    std::shared_ptr<const std::vector<std::string>> flag_sets_filter;
 };
 
 using Treatments = std::vector<std::pair<std::string, TreatmentWithConfig>>;

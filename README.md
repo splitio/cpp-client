@@ -137,6 +137,29 @@ Storage I/O limits in consumer mode:
 - `Config::set_redis_socket_timeout` bounds each socket wait (the TLS handshake and each command), not a whole call. One call may connect, retry and follow Cluster `MOVED` or `ASK` redirections, so it can take several timeouts.
 - `Config::set_flush_timeout` applies to each of the two flush phases of `Destroy()` (the delivery thread ending, then the final flush), so `Destroy()` may take up to about twice `flush_timeout` plus the time to join threads; it is not a total shutdown limit; it cannot cancel a backend call already in progress. Redis socket waits have their own timeouts. A `StorageWrapper` must bound its own I/O, because the SDK cannot interrupt it.
 
+### Logging
+
+By default the SDK writes WARN and ERROR lines to stderr. Set the level with `Config::set_log_level` (`kDebug`, `kInfo`, `kWarning`, `kError` or `kNone`), or override it without a rebuild with the `SPLIT_LOG_LEVEL` environment variable (`debug`, `info`, `warn`, `error` or `none`). The level applies to every destination. To change it while the application runs, for example to turn on DEBUG while a problem is happening and back off afterwards, call `factory.SetLogLevel(split::LogLevel::kDebug)`; it wins over both settings, takes effect on every thread at once, applies to that factory only, and `factory.log_level()` returns the level in effect.
+
+```text
+2026-12-19T10:15:02.123Z WARN  [split#1] [tid 4242] sync:streaming: Streaming connection failed (...); polling covers the gap until it reconnects.
+```
+
+Each line has a UTC timestamp, the level, the factory (`split#N`, so several factories in one process can be told apart), the thread and a component: `factory`, `client`, `sync`, `sync:flags`, `sync:auth`, `sync:streaming`, `http`, `delivery`, `cache`, `events`, `status`, `config`, and `consumer`, `localhost`, `redis` or `pluggable` on the server side.
+
+To send the lines to your own logging system, register `Config::set_log_handler`. It receives a `split::LogRecord` with the level, time, component, message, factory id and thread id as separate fields. `Config::set_logger` receives the level and the text instead. A handler takes precedence over a logger, and an exception thrown by either is dropped.
+
+What each level adds:
+
+- **ERROR**: something failed and data or functionality is affected, for example a rejected SDK key, a feature flag that could not be parsed, or impressions dropped after a failed retry.
+- **WARN**: something failed and the SDK is recovering, for example a failed fetch that will be retried, a streaming connection that fell back to polling, or the ready timeout. Also calls that cannot answer as intended: invalid input, a feature flag that does not exist once the SDK is ready, a flag set outside the configured filter or with no feature flags, or a `Track` traffic type that no flag uses.
+- **INFO**: lifecycle. The factory's effective configuration, with the SDK key masked to its last four characters and proxy credentials removed. The environment (OS and version, CPU architecture and count, compiler, C++ standard library, libc, and libcurl, TLS and zlib versions). Readiness and how long it took, the sync mode, every applied feature flag change with its change number, kills, consent changes, destroy and how long it took, and a status line at each telemetry interval (hourly by default).
+- **DEBUG**: every HTTP request and response with its status, latency and size; segment and membership updates; client creation and removal.
+
+At the default level these INFO lines are hidden, so the factory writes the environment and its configuration once, just before its first WARN or ERROR line and at that line's level. Every problem report then names the platform and settings, and a run with no problems writes nothing.
+
+The logs never contain the SDK key (only its last four characters), matching or bucketing keys, attribute or property values, segment members, header values, certificates, proxy credentials, or this machine's host name, IP addresses or user name (the configured service and storage addresses do appear, so a connection error says where it was going). Evaluations before the SDK is ready log at most one warning every 10 seconds, and in consumer mode each kind of failed storage read logs at most one error every 10 seconds; the next line written says how many were suppressed.
+
 ### Configuration safeguards
 
 `Config::set_impressions_queue_size` and `Config::set_events_queue_size` must be greater than zero. A zero value logs a warning and uses the default capacity of 10,000; it does not select an unbounded queue. The impression listener uses the sanitized impressions capacity too.

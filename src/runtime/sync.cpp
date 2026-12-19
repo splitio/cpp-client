@@ -51,7 +51,7 @@ SyncContext::SyncContext(std::shared_ptr<InMemoryStorage> storage, std::shared_p
       health_(std::move(health)),
       timings_(timings),
       parse_options_(std::move(parse_options)),
-      logger_(std::move(logger)),
+      logger_(logger.WithComponent("sync")),
       stop_(std::move(stop)) {}
 
 void SyncContext::Emit(InternalEvent event, const NameSet& names) const {
@@ -80,24 +80,46 @@ std::string NameSuffix(const core::Json& raw) {
     return "";
 }
 
+// Up to `max` names, comma separated, then "(+N more)": a log line names what changed without growing with the
+// whole definition set.
+std::string NameList(const NameSet& names, std::size_t max = 10) {
+    std::string out;
+    std::size_t i = 0;
+    for (const auto& name : names) {  // a std::set, so sorted
+        if (i == max) break;
+        if (i++ != 0) out += ", ";
+        out += name;
+    }
+    if (names.size() > max) out += " (+" + std::to_string(names.size() - max) + " more)";
+    return out;
+}
+
 }  // namespace
 
-std::optional<core::Flag> SyncContext::ParseFlag(const core::Json& raw) const {
+namespace {
+
+std::string ParseFailure(const char* what, const core::Json& raw, const char* reason, const char* consequence) {
+    const std::string name = NameSuffix(raw);
+    return std::string(what) + name + " could not be parsed (" + reason + "); " +
+           (name.empty() ? "it is skipped" : consequence) + ".";
+}
+
+}  // namespace
+
+std::optional<core::Flag> SyncContext::ParseFlag(const core::Json& raw, const char* consequence) const {
     try {
         return core::Flag::FromJson(raw, parse_options_);
     } catch (const std::exception& e) {
-        logger_.Error(std::string("Ignoring feature flag that could not be parsed") + NameSuffix(raw) + ": " +
-                      e.what());
+        logger_.Error(ParseFailure("Feature flag", raw, e.what(), consequence));
         return std::nullopt;
     }
 }
 
-std::optional<core::RuleBasedSegment> SyncContext::ParseRbs(const core::Json& raw) const {
+std::optional<core::RuleBasedSegment> SyncContext::ParseRbs(const core::Json& raw, const char* consequence) const {
     try {
         return core::RuleBasedSegment::FromJson(raw, parse_options_);
     } catch (const std::exception& e) {
-        logger_.Error(std::string("Ignoring rule-based segment that could not be parsed") + NameSuffix(raw) + ": " +
-                      e.what());
+        logger_.Error(ParseFailure("Rule-based segment", raw, e.what(), consequence));
         return std::nullopt;
     }
 }
@@ -164,16 +186,36 @@ std::tuple<std::int64_t, std::int64_t, NameSet> SyncContext::FetchFlagsUntil(con
         FlagsFetch fetched = FetchPage(cn, rbs_cn, options);
         const SplitChanges& changes = fetched.changes;
         auto [rbs_segments, rbs_changed] = storage_->UpdateRuleBasedSegments(
-            ParseAll<core::RuleBasedSegment>(changes.rbs.d, [this](const auto& raw) { return ParseRbs(raw); }),
+            ParseAll<core::RuleBasedSegment>(
+                changes.rbs.d,
+                [this](const auto& raw) {
+                    return ParseRbs(raw,
+                                    "it is removed until a valid definition arrives, so flags that use it evaluate to "
+                                    "control");
+                }),
             changes.rbs.t, fetched.clear_storage);
         auto [flag_segments, changed] = storage_->UpdateFlags(
-            ParseAll<core::Flag>(changes.ff.d, [this](const auto& raw) { return ParseFlag(raw); }), changes.ff.t,
-            fetched.clear_storage);
+            ParseAll<core::Flag>(changes.ff.d,
+                                 [this](const auto& raw) {
+                                     return ParseFlag(
+                                         raw,
+                                         "it is removed until a valid definition arrives, so it evaluates to control "
+                                         "or its fallback treatment");
+                                 }),
+            changes.ff.t, fetched.clear_storage);
         if (cache_) cache_->RecordFlags(changes, fetched.clear_storage);
         lock.Release();  // Event callbacks must not run under the fetch lock.
         if (cache_) cache_->SaveIfDue(false, NowMs());
         segments.insert(flag_segments.begin(), flag_segments.end());
         segments.insert(rbs_segments.begin(), rbs_segments.end());
+        if (!changed.empty() && logger_.Enabled(LogLevel::kInfo)) {
+            logger_.Info("Feature flags updated to change number " + std::to_string(changes.ff.t) +
+                         (fetched.clear_storage ? " (storage replaced)" : "") + ": " + std::to_string(changed.size()) +
+                         " changed: " + NameList(changed) + ".");
+        }
+        if (rbs_changed) {
+            logger_.Info("Rule-based segments updated to change number " + std::to_string(changes.rbs.t) + ".");
+        }
         if (!changed.empty()) Emit(InternalEvent::kFlagsUpdated, changed);
         if (rbs_changed) Emit(InternalEvent::kRuleBasedSegmentsUpdated, {});
         if (changes.ff.t == changes.ff.s && changes.rbs.t == changes.rbs.s) {
@@ -206,6 +248,8 @@ void SyncContext::ReleaseFlagLock(std::unique_lock<std::mutex>& lock) {
         NameSet killed;
         for (const auto& [name, kill] : kills) {
             if (storage_->KillLocally(name, kill.default_treatment, kill.change_number)) {
+                logger_.Info("Feature flag " + name + " killed (change number " + std::to_string(kill.change_number) +
+                             "): it now returns its default treatment " + kill.default_treatment + ".");
                 killed.insert(name);
                 if (cache_) cache_->RecordKill(name, kill.default_treatment, kill.change_number);
             }
@@ -256,8 +300,11 @@ NameSet SyncContext::SynchronizeFlags(std::optional<std::int64_t> till, std::opt
                       " attempts.");
         health_->RecordSuccess(Resource::kFlags);
     } else {
-        logger_.Debug("No changes fetched after " + std::to_string(retries - bypass.remaining) +
-                      " attempts with CDN bypassed.");
+        logger_.Warning("Feature flags did not reach " +
+                        (till ? "change number " + std::to_string(*till) : std::string("the latest change number")) +
+                        " after " + std::to_string(retries - bypass.remaining) +
+                        " attempts with the CDN bypassed (stored " + std::to_string(bypass.change_number) +
+                        "); the next poll or update tries again.");
     }
     return std::move(first.segments);
 }
@@ -293,13 +340,12 @@ SyncAllResult SyncContext::SyncAll(bool retry) {
                 logger_.Debug("URI too long exception caught, aborting retries");
                 return SyncAllResult::kUriTooLong;
             }
-            logger_.Warning(std::string("Exception caught when trying to sync all data: feature flags sync failed (") +
-                            e.what() + ")");
-            if (!retry) break;
-            if (e.kind() == SyncError::Kind::kClientError) {
-                logger_.Warning("The request was rejected; it will not be retried until the next poll");
-                break;
-            }
+            const bool rejected = e.kind() == SyncError::Kind::kClientError;
+            logger_.Warning(std::string("Synchronizing feature flags and segments failed (") + e.what() + ")" +
+                            (!retry     ? "."
+                             : rejected ? "; the request was rejected, so it is not retried until the next poll."
+                                        : "; retrying with backoff."));
+            if (!retry || rejected) break;
         }
         if (stop_->WaitFor(backoff.NextWait())) break;
     }
@@ -332,10 +378,16 @@ private:
 
 }  // namespace
 
+namespace {
+constexpr const char* kUriTooLongPollMessage =
+    "Polling feature flags failed: the configured flag sets make the request URI too long (HTTP 414); configure "
+    "fewer or shorter flag sets.";
+}  // namespace
+
 void SyncContext::PollFlagsOnce(const StopSignal& stop) {
     // The polling loop is the outermost caller here, so it reports a failed poll (the next period tries again).
     if (!synced_.load()) {
-        if (SyncAll(false) == SyncAllResult::kUriTooLong) logger_.Error("URI too long exception caught, sync failed");
+        if (SyncAll(false) == SyncAllResult::kUriTooLong) logger_.Error(kUriTooLongPollMessage);
         return;
     }
     try {
@@ -344,8 +396,8 @@ void SyncContext::PollFlagsOnce(const StopSignal& stop) {
         // Destroy() cut the request short: there is nothing to report.
         if (stop.StopRequested() || stop_->StopRequested()) return;
         logger_.Error(e.kind() == SyncError::Kind::kUriTooLong
-                          ? "URI too long exception caught, sync failed"
-                          : std::string("feature flags sync failed (") + e.what() + ")");
+                          ? kUriTooLongPollMessage
+                          : std::string("Polling feature flags failed (") + e.what() + "); retrying at the next poll.");
     }
 }
 
@@ -359,10 +411,10 @@ void SyncContext::Poll(Millis flags_every, Millis segments_every, StopSignal& st
     auto poll_segments = [this] {
         try {
             segment_feed_->Synchronize(std::nullopt);
-        } catch (const std::exception&) {
-            logger_.Error("Unexpected exception while polling segments");
+        } catch (const std::exception& e) {
+            logger_.Error(std::string("Polling segments failed (") + e.what() + "); retrying at the next poll.");
         } catch (...) {
-            logger_.Error("Unexpected exception while polling segments");
+            logger_.Error("Polling segments failed (unknown exception); retrying at the next poll.");
         }
     };
     auto poll_flags = [this, &stop] { PollFlagsOnce(stop); };

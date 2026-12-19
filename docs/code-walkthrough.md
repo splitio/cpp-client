@@ -57,6 +57,7 @@ The constructor does not wait for readiness. It validates, starts background thr
    - `ValidateConfig` throws `SdkError` for an invalid SDK key, for both Redis and a storage wrapper set together, and (client-side only) for the `localhost` key, Redis, a storage wrapper, an invalid device key, or a zero `device_max_response_bytes`.
    - `sanitize` turns the public `Config` into a `RuntimeConfig`: it clamps rates, copies network and recording settings, applies the flag-set filter, and picks the flavor.
    - If `Inner::create` was given a device key (only `client_side::SplitFactory` does), the flavor is `ClientSideFlavor`. Otherwise it is `ServerSideFlavor`.
+   - `MakeLogger` (`src/sdk/logging.cpp`) builds the factory's `runtime::Logger` from the level, `SPLIT_LOG_LEVEL` and the handler or logger. Each layer tags its lines with `Logger::WithComponent` (`http`, `sync:flags`, `delivery` and so on). Every copy shares one atomic threshold, so `Factory::SetLogLevel` (`Logger::SetThreshold`) changes the level of the whole factory while it runs. At INFO, the factory logs `DescribeConfig` and `DescribeEnvironment` (`src/runtime/environment.cpp`): the effective configuration with secrets removed, and the OS, architecture and library versions.
 3. Builds the `core::Evaluator`, the `ClientOptions`, registers the factory, and builds the `Dispatcher` (the events thread).
 4. Starts the chosen source (`StartFromFmeCloud`, `StartFromLocalFile` or `StartFromSharedStore`). On any failure it calls `Destroy()` and rethrows as an `SdkError`.
 

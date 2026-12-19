@@ -114,6 +114,15 @@ public:
     // Readiness and sync health.
     Status status() const;
 
+    // Changes the level of this factory's log lines from now on, on every thread, without restarting it. It wins over
+    // Config::set_log_level and SPLIT_LOG_LEVEL, which only set the level the factory starts with; kNone turns
+    // logging off and any other level turns it back on. A factory that started with INFO hidden writes its
+    // environment and configuration once, before the first line written after the change. Use it to turn on DEBUG
+    // while a problem happens and back off afterwards. The level of other factories does not change.
+    void SetLogLevel(LogLevel level) const;
+    // The level in effect now.
+    LogLevel log_level() const;
+
     // Flushes impressions, events and telemetry (bounded by Config::set_flush_timeout), stops every
     // background thread and makes all clients return control. Idempotent: a second call from another
     // thread, while the first is still flushing, blocks until the first has finished (a call from an

@@ -26,7 +26,7 @@ PluggableBackend::PluggableBackend(std::shared_ptr<StorageWrapper> wrapper, cons
                                    Logger logger)
     : wrapper_(std::move(wrapper)),
       prefix_(prefix && !prefix->empty() ? *prefix + "." : ""),
-      logger_(std::move(logger)) {}
+      logger_(logger.WithComponent("pluggable")) {}
 
 std::vector<std::optional<std::string>> PluggableBackend::GetMany(const std::string& tmpl,
                                                                   const std::vector<std::string>& names) {

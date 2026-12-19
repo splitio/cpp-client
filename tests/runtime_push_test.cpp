@@ -207,10 +207,11 @@ struct OverflowGate {
     Logger logger() {
         return Logger([this](LogLevel, const std::string& text) {
             std::lock_guard<std::mutex> lock(mutex);
-            if (text.find("Processing feature flag update") == 0 || text.find("Processing segment_update:") == 0) {
+            if (text.find("Processing feature flag update") != std::string::npos ||
+                text.find("Processing segment_update:") != std::string::npos) {
                 ++processed;
             }
-            if (text.find("error parsing event") == 0) ++parse_errors;
+            if (text.find("Could not parse a streaming event") != std::string::npos) ++parse_errors;
             if (text.find("Streaming work queue full") != std::string::npos) {
                 observed = true;
                 changed.notify_all();
@@ -652,7 +653,7 @@ SPLIT_TEST(push_instant_update_fetches_missing_rule_based_segment_without_flag_t
     CHECK_EQ(env.Requests("/splitChanges"), before + 3);
     for (const auto& r : env.server.Requests("/splitChanges")) CHECK(!r.HasParam("till"));
     std::lock_guard<std::mutex> lock(log_mutex);
-    for (const auto& m : logs) CHECK(m.find("No changes fetched") == std::string::npos);
+    for (const auto& m : logs) CHECK(m.find("attempts with the CDN bypassed") == std::string::npos);
 }
 
 // A failed initial sync leaves the SDK not ready, but streaming still starts and its full sync

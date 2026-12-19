@@ -53,7 +53,9 @@ SPLIT_CONFIG_SETTER(sync_enabled, bool, sync_enabled)
 SPLIT_CONFIG_SETTER(retry_enabled, bool, retry_enabled)
 SPLIT_CONFIG_SETTER(flush_timeout, std::chrono::milliseconds, flush_timeout)
 SPLIT_CONFIG_SETTER(ready_timeout, std::chrono::milliseconds, ready_timeout)
+SPLIT_CONFIG_SETTER(log_level, LogLevel, log_level)
 SPLIT_CONFIG_SETTER(logger, Logger, logger)
+SPLIT_CONFIG_SETTER(log_handler, LogHandler, log_handler)
 SPLIT_CONFIG_SETTER(user_consent, UserConsent, user_consent)
 
 #undef SPLIT_CONFIG_SETTER

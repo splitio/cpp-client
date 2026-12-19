@@ -75,6 +75,7 @@ private:
     void Synchronize();
     void MarkReady();
     void Run();
+    void RunLoop();
     void Emit(InternalEvent event, const NameSet& names) const;
 
     LocalhostConfig config_;

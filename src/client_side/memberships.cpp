@@ -86,8 +86,9 @@ private:
             } catch (const ApiError& e) {
                 // Destroy() or a removed key cut the request short: that is not a failure to report.
                 if (sync_.stop().StopRequested() || retired_.load()) return false;
-                sync_.logger().Error("Exception raised while fetching memberships");
-                sync_.logger().Debug(std::string("Exception information: ") + e.what());
+                // The key itself is customer data and is not logged.
+                sync_.logger().Error(std::string("Fetching the segment memberships of a key failed (") + e.what() +
+                                     "); the next poll or streaming update tries again.");
                 return false;
             }
             // The key was removed while the request was out: nothing of it is kept.
@@ -100,6 +101,12 @@ private:
             MembershipsBeforeStoreHook::Run(key_);
             if (!StoreIfLive(std::move(next), changed)) return false;
             sync_.health().RecordSuccess(Resource::kSegments);
+            if (!changed.empty() && sync_.logger().Enabled(LogLevel::kDebug)) {
+                std::string list;
+                for (const auto& name : changed) list += (list.empty() ? "" : ", ") + name;
+                sync_.logger().Debug(std::string("Segment memberships of a key ") + (loaded_ ? "updated" : "loaded") +
+                                     ": " + std::to_string(changed.size()) + " segments changed: " + list + ".");
+            }
             first = !loaded_;
             loaded_ = true;
         }

@@ -1,5 +1,4 @@
 #include <cstdlib>
-#include <iostream>
 #include <map>
 #include <mutex>
 
@@ -138,28 +137,6 @@ std::size_t ActiveFactories(const std::string& sdk_key) {
     return it == Registry().end() ? 0 : it->second;
 }
 
-runtime::Logger MakeLogger(const split::Logger& logger) {
-    if (logger) {
-        return runtime::Logger([logger](runtime::LogLevel level, const std::string& message) {
-            LogLevel out = LogLevel::kError;
-            switch (level) {
-                case runtime::LogLevel::kDebug: out = LogLevel::kDebug; break;
-                case runtime::LogLevel::kInfo: out = LogLevel::kInfo; break;
-                case runtime::LogLevel::kWarning: out = LogLevel::kWarning; break;
-                case runtime::LogLevel::kError: out = LogLevel::kError; break;
-            }
-            try {
-                logger(out, message);
-            } catch (...) {
-            }
-        });
-    }
-    return runtime::Logger([](runtime::LogLevel level, const std::string& message) {
-        if (level == runtime::LogLevel::kWarning) std::cerr << "[split] WARNING " << message << '\n';
-        if (level == runtime::LogLevel::kError) std::cerr << "[split] ERROR " << message << '\n';
-    });
-}
-
 void Emit(const runtime::Logger& logger, const core::Logs& logs) {
     for (const auto& entry : logs) {
         if (entry.level == core::LogLevel::kError) {
@@ -258,7 +235,7 @@ void ApplyFlagSets(const CommonSettings& config, runtime::RuntimeConfig& rc, cor
     init.flag_sets_invalid = sets.size() > valid.size() ? sets.size() - valid.size() : 0;
     if (consumer) {
         core::AddWarning(logs,
-                         "config: FlagSets filter is not applicable for Consumer modes where the SDK does keep "
+                         "config: FlagSets filter is not applicable for Consumer modes where the SDK does not keep "
                          "rollout data in sync. FlagSet filter was discarded.");
     } else {
         rc.flag_sets_filter = std::move(valid);
@@ -311,6 +288,11 @@ Sanitized Sanitize(const Edition& edition, const CommonSettings& config, const P
     // After the flavor is known: the client-side flavor keeps any positive impressions period.
     rc.impressions_refresh_rate = runtime::RuntimeConfig::SanitizeImpressionsRefreshRate(
         rc.impressions_mode, config.impressions_refresh_rate, *rc.flavor);
+    if (config.impressions_refresh_rate && *config.impressions_refresh_rate != rc.impressions_refresh_rate) {
+        core::AddWarning(logs, "impressionsRefreshRate of " + std::to_string(config.impressions_refresh_rate->count()) +
+                                   " ms is not allowed for this impressions mode, using " +
+                                   std::to_string(rc.impressions_refresh_rate.count()) + " ms.");
+    }
     rc.features_refresh_rate = config.features_refresh_rate.value_or(rc.flavor->DefaultPollRate());
     rc.segments_refresh_rate = config.segments_refresh_rate.value_or(rc.flavor->DefaultPollRate());
     ApplyFlagSets(config, rc, logs, consumer);

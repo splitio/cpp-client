@@ -137,6 +137,7 @@ public:
         config.set_features_refresh_rate(50ms);
         config.set_segments_refresh_rate(50ms);
         config.set_impressions_mode(split::ImpressionsMode::kDebug);
+        config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
         config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);
@@ -737,6 +738,7 @@ SPLIT_TEST(sdk_layer_noop_creation_failure_log_names_the_failed_part_and_its_rea
     for (const int skips : {0, 1}) {
         auto logs = std::make_shared<Logs>();
         split::client_side::Config config;
+        config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
         config.set_logger([logs](split::LogLevel, const std::string& message) {
             std::lock_guard<std::mutex> lock(logs->mutex);
             logs->lines.push_back(message);

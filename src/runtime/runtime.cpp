@@ -31,6 +31,20 @@ SyncTimings ForFlavor(SyncTimings timings, const Flavor& flavor) {
     return timings;
 }
 
+// The body of a background thread. An exception leaving a std::thread ends the host process, so one that gets this
+// far is logged at ERROR with what stops working, and the thread ends.
+template <typename F>
+void RunThread(const Logger& logger, const char* thread, const char* consequence, F&& body) noexcept {
+    try {
+        body();
+    } catch (const std::exception& e) {
+        logger.Error(std::string("The ") + thread + " thread stopped on an unexpected error (" + e.what() + "); " +
+                     consequence);
+    } catch (...) {
+        logger.Error(std::string("The ") + thread + " thread stopped on an unknown error; " + consequence);
+    }
+}
+
 }  // namespace
 
 Runtime::Runtime(RuntimeConfig config, EventSink sink, SyncTimings timings)
@@ -92,8 +106,14 @@ void Runtime::Start() {
     std::lock_guard<std::mutex> lock(mutex_);
     // Stopped by the callback or by another thread meanwhile: there is nothing left to run.
     if (stopped_ || stop_deferred_) return;
-    sync_thread_ = std::thread([this] { RunSync(); });
-    delivery_thread_ = std::thread([data = data_, stop = stop_] { data->RunPeriodic(*stop); });
+    sync_thread_ = std::thread([this] {
+        RunThread(config_.logger, "synchronization",
+                  "feature flags and segments are no longer updated. Please report this error.", [this] { RunSync(); });
+    });
+    delivery_thread_ = std::thread([data = data_, stop = stop_, logger = config_.logger] {
+        RunThread(logger, "delivery", "impressions, events and telemetry are no longer sent. Please report this error.",
+                  [&] { data->RunPeriodic(*stop); });
+    });
 }
 
 bool Runtime::Prepare() {
@@ -112,6 +132,20 @@ bool Runtime::Prepare() {
     data_ =
         std::make_shared<DataSync>(recorder_, Senders(http.Abortable(abort_delivery_), *telemetry_, config_, metadata),
                                    storage_, config_, created_at_);
+    data_->SetStatusSource([health = health_] {
+        const Status st = health->status();
+        const std::int64_t now = NowMs();
+        auto age = [&](Resource r) {
+            const auto it = st.last_successful_sync.find(r);
+            return it == st.last_successful_sync.end() ? std::string("never")
+                                                       : std::to_string((now - it->second) / 1000) + "s_ago";
+        };
+        const char* mode = st.mode == SyncMode::kStreaming ? "streaming"
+                           : st.mode == SyncMode::kPolling ? "polling"
+                                                           : "idle";
+        return std::string("ready=") + (st.ready ? "yes" : "no") + " sync=" + mode +
+               " last_flags_sync=" + age(Resource::kFlags) + " last_segments_sync=" + age(Resource::kSegments);
+    });
     sync_->OnSynced([this] { MarkReady(); });
     if (config_.cache && !config_.flavor->CacheIdentity().empty()) {
         std::string flag_sets;
@@ -131,11 +165,11 @@ bool Runtime::LoadCache() {
     if (!loaded) return false;
     std::vector<core::RuleBasedSegment> rbs;
     for (const auto& raw : loaded->rule_based_segments) {
-        if (auto parsed = sync_->ParseRbs(raw)) rbs.push_back(std::move(*parsed));
+        if (auto parsed = sync_->ParseRbs(raw, "it is not loaded from the cache")) rbs.push_back(std::move(*parsed));
     }
     std::vector<core::Flag> flags;
     for (const auto& raw : loaded->flags) {
-        if (auto parsed = sync_->ParseFlag(raw)) flags.push_back(std::move(*parsed));
+        if (auto parsed = sync_->ParseFlag(raw, "it is not loaded from the cache")) flags.push_back(std::move(*parsed));
     }
     // Same order as a network page: rule-based segments first, memberships before flags are used.
     storage_->UpdateRuleBasedSegments(std::move(rbs), loaded->rule_based_segments_till, true);
@@ -143,8 +177,10 @@ bool Runtime::LoadCache() {
     storage_->UpdateFlags(std::move(flags), loaded->flags_till, true);
     cache_saved_ms_.store(loaded->saved_ms);
     from_cache_.store(true);
-    config_.logger.Info("Loaded " + std::to_string(storage_->snapshot()->FlagCount()) +
-                        " feature flags from the cache; synchronizing in the background.");
+    config_.logger.Info("cache", "Loaded " + std::to_string(storage_->snapshot()->FlagCount()) +
+                                     " feature flags from the cache (saved " +
+                                     std::to_string((NowMs() - loaded->saved_ms) / 1000) +
+                                     " s ago); synchronizing in the background.");
     return true;
 }
 
@@ -152,8 +188,10 @@ void Runtime::MarkReady() {
     // A stop during the sync leaves the SDK not ready.
     if (stop_->StopRequested()) return;
     health_->SetReady();
-    telemetry_->RecordReadyTime(
-        std::chrono::duration_cast<Millis>(std::chrono::steady_clock::now() - created_at_).count());
+    const auto ready_ms = std::chrono::duration_cast<Millis>(std::chrono::steady_clock::now() - created_at_).count();
+    telemetry_->RecordReadyTime(ready_ms);
+    config_.logger.Info("SDK is ready: " + std::to_string(storage_->snapshot()->FlagCount()) +
+                        " feature flags synchronized in " + std::to_string(ready_ms) + " ms.");
     data_->StartConfig();
     ReadyCallback callback;
     {
@@ -202,10 +240,14 @@ void Runtime::RunSync() {
                 stop_);
             return;
         } catch (const HttpError& e) {
-            config_.logger.Error(std::string("Could not start streaming (") + e.what() + "); using polling");
+            config_.logger.Warning("sync:streaming",
+                                   std::string("Could not start streaming (") + e.what() + "); using polling.");
         }
     }
     health_->SetMode(SyncMode::kPolling);
+    config_.logger.Info("Synchronizing by polling: feature flags every " +
+                        std::to_string(config_.features_refresh_rate.count() / 1000) + " s, segments every " +
+                        std::to_string(config_.segments_refresh_rate.count() / 1000) + " s.");
     sync_->Poll(config_.features_refresh_rate, config_.segments_refresh_rate);
 }
 
@@ -332,17 +374,19 @@ bool Runtime::stop() {
 void Runtime::ReportFinalFlush(bool ok, const std::string& failures) {
     // One line per stop: an exception is named as the cause, and only a flush without one timed out.
     if (ok) {
-        if (!failures.empty()) config_.logger.Error("Flushing queued data on destroy failed (" + failures + ")");
+        if (!failures.empty())
+            config_.logger.Error("delivery", "Flushing queued data on destroy failed (" + failures + ")");
         return;
     }
     const auto [queued_impressions, queued_events] = recorder_->Pending();
     const Unsent unsent = data_->unsent();
     const std::string cause = failures.empty() ? "timed out" : "failed (" + failures + ")";
-    config_.logger.Warning("Flushing queued data on destroy " + cause + "; " +
-                           std::to_string(queued_impressions + unsent.impressions) + " impressions, " +
-                           std::to_string(queued_events + unsent.events) + " events, " + std::to_string(unsent.counts) +
-                           " counts and " + std::to_string(unsent.unique_keys) + " unique keys" +
-                           (unsent.init_config ? ", and the init config," : "") + " were not sent");
+    config_.logger.Error("delivery", "Flushing queued data on destroy " + cause + "; " +
+                                         std::to_string(queued_impressions + unsent.impressions) + " impressions, " +
+                                         std::to_string(queued_events + unsent.events) + " events, " +
+                                         std::to_string(unsent.counts) + " counts and " +
+                                         std::to_string(unsent.unique_keys) + " unique keys" +
+                                         (unsent.init_config ? ", and the init config," : "") + " were not sent");
 }
 
 }  // namespace split::runtime

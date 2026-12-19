@@ -95,6 +95,7 @@ split::server_side::Config StandaloneConfig(const std::string& url) {
     split::server_side::Config config;
     config.set_split_proxy(url);
     config.set_streaming_enabled(false);
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([](split::LogLevel, const std::string& message) {
         if (message.find("fork") != std::string::npos) ++fork_messages;
     });

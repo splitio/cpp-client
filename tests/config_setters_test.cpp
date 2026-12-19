@@ -29,7 +29,8 @@ SPLIT_TEST(config_default_constructed_holds_the_library_defaults) {
     CHECK(c.flush_timeout == 5s && c.ready_timeout == 10s);
     CHECK(!c.flag_filter && !c.fallback_treatments.global && c.fallback_treatments.by_flag.empty());
     CHECK(!c.proxy && !c.tls.ca_pem && !c.tls.client_identity_pem && c.tls.pinned_public_keys.empty());
-    CHECK(!c.logger && !c.impression_listener && !c.header_hook);
+    CHECK(!c.logger && !c.log_handler && !c.impression_listener && !c.header_hook);
+    CHECK(c.log_level == split::LogLevel::kWarning);
     CHECK_EQ(c.urls.sdk, std::string("https://sdk.split.io/api"));
     CHECK_EQ(c.urls.streaming, std::string("https://streaming.split.io"));
     CHECK(!c.device_cache && c.device_max_response_bytes == 8u * 1024 * 1024);
@@ -69,6 +70,8 @@ SPLIT_TEST(config_common_setters_reach_their_settings) {
         .set_flush_timeout(700ms)
         .set_ready_timeout(800ms)
         .set_logger([&](split::LogLevel, const std::string&) { ++logged; })
+        .set_log_handler([&](const split::LogRecord&) { ++logged; })
+        .set_log_level(split::LogLevel::kDebug)
         .set_user_consent(split::UserConsent::kUnknown);
 
     const auto& c = split::client_side::SettingsOf(config);
@@ -83,9 +86,11 @@ SPLIT_TEST(config_common_setters_reach_their_settings) {
     CHECK(c.header_hook && c.header_hook().at("x-a") == "1");
     CHECK(!c.sync_enabled && !c.retry_enabled && c.flush_timeout == 700ms && c.ready_timeout == 800ms);
     CHECK(c.user_consent == split::UserConsent::kUnknown);
+    CHECK(c.log_level == split::LogLevel::kDebug);
     c.logger(split::LogLevel::kInfo, "m");
+    c.log_handler(split::LogRecord{});
     c.impression_listener(split::ImpressionData{});
-    CHECK(logged == 1 && listened == 1);
+    CHECK(logged == 2 && listened == 1);
 }
 
 SPLIT_TEST(config_fallback_url_proxy_and_tls_setters_reach_their_settings) {

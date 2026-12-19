@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -58,7 +59,10 @@ public:
     // Counts or keys whose post failed are put back for the next run. False on failure.
     bool SyncCounts();
     bool SyncUniqueKeys();
+    // Also writes the periodic status line (INFO): `status_source` (set before RunPeriodic starts) gives the
+    // synchronization half, this class adds what is stored and what is queued.
     void SyncStats();
+    void SetStatusSource(std::function<std::string()> status_source) { status_source_ = std::move(status_source); }
 
     // Marks the init-config post as due; the delivery thread sends it on its next turn.
     void StartConfig();
@@ -119,6 +123,7 @@ private:
     bool config_due_ = false;
     bool config_sent_ = false;
     std::atomic<bool> key_refused_{false};
+    std::function<std::string()> status_source_;
     // A failed bulk of that kind waits for its one retry on the next scheduled run.
     std::atomic<bool> impressions_retry_pending_{false};
     std::atomic<bool> events_retry_pending_{false};

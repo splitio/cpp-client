@@ -91,6 +91,7 @@ split::server_side::Config MakeLocalhostConfig(const std::shared_ptr<Logs>& logs
     split::server_side::Config config;
     config.set_split_file((dir / "flags.json").string());
     config.set_segment_directory(dir.string());
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([logs](split::LogLevel level, const std::string& message) {
         std::lock_guard<std::mutex> lock(logs->mutex);
         logs->lines.emplace_back(level, message);

@@ -1,5 +1,6 @@
 #include "core/client.hpp"
 
+#include <algorithm>
 #include <tuple>
 #include <utility>
 
@@ -215,8 +216,33 @@ Outcome<Treatments> Client::GetTreatmentsByFlagSets(Method method, const Input& 
                                                     const Input& attributes, const Input* properties) const {
     const std::string op = MethodName(method);
     Logs logs;
-    const std::vector<std::string> sets = ValidateFlagSets(logs, flag_sets, op);
+    std::vector<std::string> sets = ValidateFlagSets(logs, flag_sets, op);
+    if (options_.flag_sets_filter && !options_.flag_sets_filter->empty()) {
+        const std::vector<std::string>& filter = *options_.flag_sets_filter;
+        const auto outside = [&](const std::string& set) {
+            if (std::find(filter.begin(), filter.end(), set) != filter.end()) return false;
+            AddWarning(logs, op + ": you passed " + set +
+                                 " which is not part of the configured FlagSetsFilter, ignoring Flag Set.");
+            return true;
+        };
+        sets.erase(std::remove_if(sets.begin(), sets.end(), outside), sets.end());
+    }
     std::vector<std::string> names = sets.empty() ? std::vector<std::string>{} : data_.FlagNamesBySets(sets);
+    if (state_ == SdkState::kReady && !sets.empty()) {
+        const auto warn_empty = [&](const std::string& set) {
+            AddWarning(logs, op + ": you passed " + set +
+                                 " flag set that does not contain cached feature flag names. Please double check "
+                                 "what flag sets are in use in the Split user interface.");
+        };
+        if (names.empty()) {
+            for (const std::string& set : sets) warn_empty(set);
+        } else if (sets.size() > 1) {
+            // Only a call naming several sets, some with flags, needs a lookup per set to say which ones are empty.
+            for (const std::string& set : sets) {
+                if (data_.FlagNamesBySets({set}).empty()) warn_empty(set);
+            }
+        }
+    }
     if (names.empty()) {
         AddWarning(logs, op + ": No valid Flag set or no feature flags found for evaluating treatments");
         return MakeOutcome(Treatments{}, std::move(logs));

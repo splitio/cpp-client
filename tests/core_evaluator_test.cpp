@@ -1,5 +1,9 @@
+#include <cstddef>
+#include <initializer_list>
+#include <memory>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "check.hpp"
 #include "core/client.hpp"
@@ -330,6 +334,79 @@ SPLIT_TEST(client_uses_whatever_evaluator_it_is_given) {
     const auto unknown =
         client.GetTreatment(Method::kTreatment, Input::string("k"), Input::string("other"), Input::Null());
     CHECK_EQ(unknown.result.treatment, std::string("control"));
+}
+
+namespace {
+
+// Flag set "s1" holds the one flag TableEvaluator knows; every other set is empty.
+class SetData : public NoDefinitions {
+public:
+    std::vector<std::string> FlagNamesBySets(const std::vector<std::string>& sets) const override {
+        for (const auto& set : sets) {
+            if (set == "s1") return {"from-table"};
+        }
+        return {};
+    }
+};
+
+std::size_t CountContaining(const Logs& logs, const std::string& text) {
+    std::size_t n = 0;
+    for (const auto& entry : logs) {
+        if (entry.message.find(text) != std::string::npos) ++n;
+    }
+    return n;
+}
+
+Input Sets(std::initializer_list<const char*> names) {
+    std::vector<Input> items;
+    for (const char* name : names) items.push_back(Input::string(name));
+    return Input::List(std::move(items));
+}
+
+}  // namespace
+
+// As in the JavaScript SDK: a set outside the configured filter is named and ignored (its flags are never synced), and
+// once the SDK is ready a set without flags is named, so a call that returns fewer treatments than expected says why.
+SPLIT_TEST(client_by_flag_sets_warns_about_sets_outside_the_filter_and_sets_without_flags) {
+    const SetData data;
+    const TableEvaluator evaluator;
+    ClientOptions options;
+    options.flag_sets_filter = std::make_shared<const std::vector<std::string>>(std::vector<std::string>{"s1", "s2"});
+    const Client client(SdkState::kReady, data, evaluator, options, 0);
+
+    const auto out = client.GetTreatmentsByFlagSets(Method::kTreatmentsByFlagSets, Input::string("k"),
+                                                    Sets({"s1", "s3", "s2"}), Input::Null());
+    CHECK_EQ(out.result.size(), std::size_t{1});
+    CHECK_EQ(CountContaining(out.logs,
+                             "get_treatments_by_flag_sets: you passed s3 which is not part of the configured "
+                             "FlagSetsFilter, ignoring Flag Set."),
+             std::size_t{1});
+    CHECK_EQ(CountContaining(out.logs,
+                             "get_treatments_by_flag_sets: you passed s2 flag set that does not contain "
+                             "cached feature flag names."),
+             std::size_t{1});
+    CHECK_EQ(CountContaining(out.logs, "you passed s1"), std::size_t{0});
+    CHECK_EQ(CountContaining(out.logs, "s3 flag set that does not contain"), std::size_t{0});
+
+    // Without a filter every valid set is looked up; a single empty set is named as well as the general warning.
+    const Client unfiltered(SdkState::kReady, data, evaluator, {}, 0);
+    const auto empty = unfiltered.GetTreatmentsByFlagSet(Method::kTreatmentsByFlagSet, Input::string("k"),
+                                                         Input::string("s9"), Input::Null());
+    CHECK(empty.result.empty());
+    CHECK_EQ(CountContaining(empty.logs, "you passed s9 flag set that does not contain cached feature flag names"),
+             std::size_t{1});
+    CHECK_EQ(CountContaining(empty.logs, "No valid Flag set or no feature flags found"), std::size_t{1});
+    CHECK_EQ(CountContaining(empty.logs, "FlagSetsFilter"), std::size_t{0});
+}
+
+// Before the SDK is ready no set has flags yet, so an empty set says nothing about the set.
+SPLIT_TEST(client_by_flag_sets_does_not_call_a_set_empty_before_the_sdk_is_ready) {
+    const SetData data;
+    const TableEvaluator evaluator;
+    const Client client(SdkState::kNotReady, data, evaluator, {}, 0);
+    const auto out = client.GetTreatmentsByFlagSet(Method::kTreatmentsByFlagSet, Input::string("k"),
+                                                   Input::string("s9"), Input::Null());
+    CHECK_EQ(CountContaining(out.logs, "does not contain cached feature flag names"), std::size_t{0});
 }
 
 namespace {

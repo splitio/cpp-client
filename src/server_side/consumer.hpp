@@ -5,7 +5,9 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -22,6 +24,7 @@
 #include "runtime/config.hpp"
 #include "runtime/http.hpp"
 #include "runtime/local_backend.hpp"
+#include "runtime/log_throttle.hpp"
 #include "runtime/status.hpp"
 #include "runtime/storage.hpp"
 #include "runtime/sync.hpp"
@@ -117,6 +120,9 @@ public:
 
     const std::shared_ptr<ConsumerBackend>& backend() const noexcept { return backend_; }
     const Logger& logger() const noexcept { return logger_; }
+    // Logs a failed storage read as one Error carrying the cause. Every SDK call can hit the same failure while the
+    // store is down, so each distinct message is written at most once per 10 s with a count of the ones left out.
+    void LogReadError(const std::string& message, const std::exception& e) const;
     // A view for one SDK call.
     std::unique_ptr<ConsumerView> View() const;
     // Every stored flag (manager splits). Throws StoreError.
@@ -143,6 +149,8 @@ private:
     mutable std::mutex mutex_;
     mutable Cache<std::shared_ptr<const core::Flag>> flags_;
     mutable Cache<bool> traffic_types_;
+    mutable std::mutex throttles_mutex_;
+    mutable std::map<std::string, LogThrottle> read_error_throttles_;
 };
 
 // One call's data. prefetch reads the flags, their dependencies, rule-based segments and the

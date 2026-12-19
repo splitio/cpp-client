@@ -4,7 +4,8 @@
 
 int main() {
     split::client_side::Config config;
-    config.set_logger([](split::LogLevel, const std::string&) {});
+    // The invalid key below is deliberate, so the error it logs is expected: turn logging off.
+    config.set_log_level(split::LogLevel::kNone);
 
     // An invalid SDK key creates a NoOp factory, so this sample needs no network or credentials.
     auto factory = split::client_side::SplitFactory::Create("", "device-1", config);

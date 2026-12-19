@@ -769,7 +769,7 @@ SPLIT_TEST(delivery_destroy_does_not_retry_when_the_key_is_refused) {
     RuntimeConfig c = h.config();
     c.logger = Logger([&](LogLevel level, const std::string& m) {
         std::lock_guard<std::mutex> lock(mutex);
-        if (level == LogLevel::kWarning && m.find("Flushing queued data on destroy") != std::string::npos) {
+        if (level == LogLevel::kError && m.find("Flushing queued data on destroy") != std::string::npos) {
             warnings.push_back(m);
         }
     });
@@ -978,7 +978,10 @@ SPLIT_TEST(delivery_polling_reports_each_failed_flag_fetch_with_one_error) {
     CHECK(errors.size() + 1 >= static_cast<std::size_t>(failed));
     CHECK(errors.size() <= static_cast<std::size_t>(failed));
     for (const auto& m : errors) {
-        CHECK_EQ(m, std::string("URI too long exception caught, sync failed"));
-        if (m != "URI too long exception caught, sync failed") std::fprintf(stderr, "  error log: %s\n", m.c_str());
+        const std::string want =
+            "sync: Polling feature flags failed: the configured flag sets make the request URI too long (HTTP 414); "
+            "configure fewer or shorter flag sets.";
+        CHECK_EQ(m, want);
+        if (m != want) std::fprintf(stderr, "  error log: %s\n", m.c_str());
     }
 }

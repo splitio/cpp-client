@@ -93,6 +93,6 @@ SPLIT_TEST(logs_never_carry_a_matching_key_at_any_level) {
     }
     // The requests were logged, so the check above looked at the lines that could have leaked.
     bool saw_request = false;
-    for (const auto& line : lines) saw_request = saw_request || line.second.find("GET ") == 0;
+    for (const auto& line : lines) saw_request = saw_request || line.second.find("http: GET ") == 0;
     CHECK(saw_request);
 }

@@ -261,6 +261,7 @@ SPLIT_TEST(host_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         ++listener_calls;
         throw std::runtime_error("listener failed");
     });
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); });
     split::server_side::SplitFactory factory("localhost", config);
     std::atomic<int> handler_calls{0};
@@ -415,6 +416,7 @@ SPLIT_TEST(host_client_throwing_callbacks_do_not_escape_or_stop_the_sdk) {
         ++listener_calls;
         throw std::runtime_error("listener failed");
     });
+    config.set_log_level(split::LogLevel::kDebug);  // every line, as before levels existed
     config.set_logger([](split::LogLevel, const std::string&) { throw std::runtime_error("logger failed"); });
     split::client_side::SplitFactory factory("device-sdk-key", split::Key("dev-1"), config);
     auto client = factory.client();

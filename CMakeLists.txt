@@ -141,6 +141,7 @@ add_library(split_commons
     src/runtime/config.cpp
     src/runtime/delivery.cpp
     src/runtime/fork.cpp
+    src/runtime/environment.cpp
     src/runtime/http.cpp
     src/runtime/net.cpp
     src/runtime/push.cpp
@@ -153,6 +154,7 @@ add_library(split_commons
     src/runtime/telemetry.cpp
     src/sdk/config.cpp
     src/sdk/dispatcher.cpp
+    src/sdk/logging.cpp
     src/sdk/inner.cpp
     src/sdk/ready_timer.cpp
     src/sdk/factory.cpp)
@@ -311,6 +313,7 @@ add_executable(split_tests
     tests/runtime_sync_test.cpp
     tests/runtime_telemetry_test.cpp
     tests/config_setters_test.cpp
+    tests/logging_test.cpp
     tests/sdk_test.cpp
     tests/sdk_try_create_test.cpp
     tests/core_model_test.cpp

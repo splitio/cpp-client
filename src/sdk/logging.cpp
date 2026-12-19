@@ -272,7 +272,11 @@ runtime::Logger MakeLogger(const CommonSettings& config, std::shared_ptr<Startup
     if (context && level <= LogLevel::kInfo) context->MarkWritten();  // the factory logs it at INFO itself
     if (context) {
         sink = [sink = std::move(sink), context = std::move(context)](const runtime::LogLine& line) {
-            if (const auto text = context->TakeOnce()) sink(runtime::LogLine{line.level, "factory", 0, *text});
+            // Guarded on its own: a handler that throws on the context line must still get the line it precedes.
+            try {
+                if (const auto text = context->TakeOnce()) sink(runtime::LogLine{line.level, "factory", 0, *text});
+            } catch (...) {
+            }
             sink(line);
         };
     }

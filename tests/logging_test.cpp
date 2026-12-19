@@ -382,6 +382,24 @@ SPLIT_TEST(logging_startup_context_comes_once_before_the_first_line_when_info_is
     CHECK_EQ(captured.records[2].message, std::string("second problem"));
 }
 
+// The context line and the line it precedes reach the handler in one call; a handler that throws on the context line
+// must not lose the warning itself.
+SPLIT_TEST(logging_handler_throwing_on_the_startup_context_still_gets_the_line) {
+    ScopedLogLevelEnv env(nullptr);
+    std::vector<std::string> delivered;
+    split::client_side::Config config;
+    config.set_log_handler([&delivered](const split::LogRecord& r) {
+        if (r.message.find("Context for the messages that follow") == 0) throw std::runtime_error("handler failed");
+        delivered.push_back(r.message);
+    });
+    auto context = std::make_shared<split::detail::StartupContext>();
+    const auto logger = split::detail::MakeLogger(split::client_side::SettingsOf(config), context);
+    context->SetConfiguration("Creating factory (standalone mode): sdk=\"9.9.9\"");
+    logger.Warning("sync", "first problem");
+    logger.Error("sync", "second problem");
+    CHECK((delivered == std::vector<std::string>{"first problem", "second problem"}));
+}
+
 // A warning about the settings comes before the configuration is known: it gets the environment, and the first line
 // after the configuration is set gets the configuration, each once.
 SPLIT_TEST(logging_startup_context_configuration_follows_an_early_warning) {

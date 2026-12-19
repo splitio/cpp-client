@@ -8,7 +8,7 @@ entry when it is decided and record the decision where it belongs (header commen
 
 Raised 3 November 2026 during the host-protection audit. Status: **decided 5 November 2026: keep the throwing
 constructors and add `TryCreate`; extended with the Dart-style `Create` when the API was aligned with Dart (FME-21869).
-Still open for Comcast: do they build with exceptions? See [`docs/comcast-questions.md`](comcast-questions.md).**
+Still open for the customer: do they build with exceptions?**
 
 ### Decided and built
 
@@ -32,7 +32,7 @@ them, and the server-side `BlockUntilReady` still throws `SdkError(kTimeout)`. T
 other SDK has one; `WaitUntilReady` was removed on 20 November 2026) and the client side has no blocking wait at
 all, so such a host polls `IsReady()` or `status()`, or waits for `kSdkReady` from an event handler.
 
-**Still to ask Comcast:** is the application built with exceptions enabled, and do they compile the SDK themselves? The draft questions are in [`docs/comcast-questions.md`](comcast-questions.md).
+**Still to ask the customer:** is the application built with exceptions enabled, and do they compile the SDK themselves?
 
 ### What the other SDKs do
 
@@ -63,7 +63,7 @@ later as `Create` (with the Dart alignment), next to the constructors and `TryCr
 ### What it blocks
 
 - The public API review before release now includes `Create`, `TryCreate` and `CreateResult`.
-- The Comcast integration design, if their build disables exceptions. Which creation path they use is asked in [`docs/comcast-questions.md`](comcast-questions.md).
+- The customer's integration design, if their build disables exceptions, and which creation path they use.
 
 ## 2. Remote (thin) evaluation: build it, and how does a user switch to it?
 
@@ -113,7 +113,7 @@ with an `SdkError`, marked experimental.
 
 ### What it blocks
 
-Nothing today. The default device path is local evaluation with `kFmeCloud`. It matters only if Comcast does not
+Nothing today. The default device path is local evaluation with `kFmeCloud`. It matters only if the customer does not
 want rules on the device, or has a memory budget the downloaded rules cannot fit. Both are open customer
 questions. The contract in `ARCHITECTURE.md` was read from the public `javascript-thin-client` source and needs
 confirmation from the Harness team before anything is built on it.
@@ -121,7 +121,7 @@ confirmation from the Harness team before anything is built on it.
 ## 3. How long may a device stay not ready after a failed first sync?
 
 Raised 4 November 2026 by `tests/runtime_outage_test.cpp`. Status: **applied 5 November 2026 as a default, still open
-for Comcast's answer** (option 2 below, client-side flavor only).
+for the customer's answer** (option 2 below, client-side flavor only).
 
 ### Applied
 
@@ -130,7 +130,7 @@ and all of its value (`Flavor::InitialSyncRetryPolicy`, `Backoff` jitter). The s
 then 30-60 s. The server-side flavor is unchanged (2 s up to 600 s). What the other SDKs do, read from their source on
 5 November: Go 2 s to 10 min (same as the old value, and Rust); Java capped at 10 s; Python base 10 s capped at 30 s
 (flags); Dart client-side makes one attempt and then recovers on the next poll (60 s). The 600 s cap was the outlier.
-Whether devices should retry faster still depends on Comcast's boot behaviour and on how many devices start together,
+Whether devices should retry faster still depends on the customer's boot behaviour and on how many devices start together,
 which is not known. It is not a `Config` field (option 3) until a customer needs it.
 
 ### What happened before
@@ -162,13 +162,13 @@ customer needs to tune it. It changes behaviour, so it should land with its own 
 
 ### What it blocks
 
-Nothing yet. It matters for devices that boot before the network is up, which is common. Ask Comcast how their
+Nothing yet. It matters for devices that boot before the network is up, which is common. Ask the customer how their
 boxes behave at boot and whether first boot without a cache is a real case.
 
 ## 4. How much memory may the first sync use?
 
 Raised 5 November 2026 by the heap and memory-limit runs in `docs/qualification-results.md`. Status: **open, needs
-Comcast's flag count and memory budget.**
+the customer's flag count and memory budget.**
 
 ### What happens today
 
@@ -189,10 +189,10 @@ glibc then keeps the freed memory, so resident size stays near the peak until so
    not without agreement.
 4. **Fetch in pages**, if the service supports a `limit`. Unknown; not checked against the live service.
 
-My recommendation (not decided): option 1 now, and option 2 if Comcast's budget is under about 100 MB with thousands of
+My recommendation (not decided): option 1 now, and option 2 if the customer's budget is under about 100 MB with thousands of
 flags, since the peak decides whether the process survives.
 
 ### What it blocks
 
-- Calling the device footprint qualified (row 7 and row 11 of the plan), and the budget answer for Comcast.
+- Calling the device footprint qualified (row 7 and row 11 of the plan), and the budget answer for the customer.
 - It does not block anything else.

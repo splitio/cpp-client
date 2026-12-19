@@ -200,8 +200,8 @@ public:
     //
     //     2026-12-19T10:15:02.123Z WARN  [split#1] [tid 4242] sync:streaming: Falling back to polling. Reason: ...
     //
-    // (UTC timestamp, level, factory id, thread id, component, message). The README's Logging section lists the
-    // messages and their codes.
+    // (UTC timestamp, level, factory id, thread id, component, message). The README's Logging section describes what
+    // each level adds and what is never logged.
     //
     // The least severe level written (kWarning by default). kInfo adds the startup line (SDK version, platform and
     // effective configuration) and lifecycle events: ready, sync mode changes, shutdown. kDebug adds per-request and

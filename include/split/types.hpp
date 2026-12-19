@@ -181,8 +181,8 @@ struct LogRecord {
     LogLevel level = LogLevel::kInfo;
     // When the line was written.
     std::chrono::system_clock::time_point time;
-    // The part of the SDK that wrote it, such as "sync", "sync:streaming", "sync:submitter", "factory" or
-    // "engine". Empty for a line that does not name one.
+    // The part of the SDK that wrote it, such as "factory", "sync", "sync:streaming", "http" or "delivery".
+    // Empty for a line that does not name one.
     std::string component;
     // Reserved for a stable number per kind of message, so that alerts can match on it rather than on the text. No
     // codes are assigned yet: it is 0 on every line in this release.

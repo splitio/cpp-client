@@ -10,7 +10,7 @@
 # Each row calls tools/docker-check.sh and keeps its full output in LOG_DIR (default: ./x86-check-logs). A row that
 # fails does not stop the others; the exit status is the number of failed rows. Takes about 30 to 60 minutes.
 #
-#   GCC 11   C++20  AddressSanitizer + UBSan   Comcast's likely compiler, the CI default
+#   GCC 11   C++20  AddressSanitizer + UBSan   the likely device compiler, the CI default
 #   GCC 11   C++17  none                       the lowest standard the library supports
 #   GCC 13   C++17  none
 #   Clang 18 C++17  AddressSanitizer + UBSan

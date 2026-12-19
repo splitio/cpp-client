@@ -6,7 +6,7 @@ The native client, factory and manager support server evaluation, impression and
 
 **Choose the mode explicitly.** The default uses a server-side SDK key on trusted servers. Creating a `split::client_side::SplitFactory` with a key selects local evaluation for that identity (and any others you ask the factory for) and requires a **client-side SDK key**. Never embed a server-side key on a device. The SDK cannot determine credential scope from the key string; choosing the correct credential is the application's responsibility.
 
-Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on Comcast's RDK/EntOS hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
+Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on RDK/EntOS device hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
 
 **Two entry points, one engine.** Like the Dart SDK, each flavor has its own namespace and header, and both call their factory `SplitFactory`:
 
@@ -38,7 +38,7 @@ factory.Destroy();  // flushes impressions, events and telemetry
 
 **Attributes, options and properties.** Every evaluation call takes `const Attributes&` and `const EvaluationOptions&`, and `Track` takes `const Properties&`, all optional: pass a variable or an inline `{{"plan", "pro"}}`, or omit the argument (`{}` says the same). There is no pointer form, so `nullptr` and `&attributes` do not compile.
 
-**Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` on a server-side factory throws `split::SdkError(kTimeout)` when the SDK is not ready in time. The client-side SDK is asynchronous, like Dart and JavaScript: use `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
+**Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error once and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` on a server-side factory throws `split::SdkError(kTimeout)` when the SDK is not ready in time. The client-side SDK is asynchronous, like Dart and JavaScript: use `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
 
 The SDK key `localhost` reads definitions from `Config::set_split_file` (JSON, YAML or the legacy `.split` format) and sends nothing. Evaluation uses local memory in standalone and localhost modes. Redis and pluggable consumers perform storage I/O during evaluation, so their latency depends on the backend. Evaluation errors return control or a configured fallback rather than throwing.
 
@@ -147,7 +147,7 @@ By default the SDK writes WARN and ERROR lines to stderr. Set the level with `Co
 
 Each line has a UTC timestamp, the level, the factory (`split#N`, so several factories in one process can be told apart), the thread and a component: `factory`, `client`, `sync`, `sync:flags`, `sync:auth`, `sync:streaming`, `http`, `delivery`, `cache`, `events`, `status`, `config`, and `consumer`, `localhost`, `redis` or `pluggable` on the server side.
 
-To send the lines to your own logging system, register `Config::set_log_handler`. It receives a `split::LogRecord` with the level, time, component, message, factory id and thread id as separate fields. `Config::set_logger` receives the level and the text instead. A handler takes precedence over a logger, and an exception thrown by either is dropped.
+To send the lines to your own logging system, register `Config::set_log_handler`. It receives a `split::LogRecord` with the level, time, component, message, factory id and thread id as separate fields, plus a `code` field reserved for stable message numbers (0 on every line in this release). `Config::set_logger` receives the level and the text instead. A handler takes precedence over a logger, and an exception thrown by either is dropped.
 
 What each level adds:
 
@@ -158,7 +158,7 @@ What each level adds:
 
 At the default level these INFO lines are hidden, so the factory writes the environment and its configuration once, just before its first WARN or ERROR line and at that line's level. Every problem report then names the platform and settings, and a run with no problems writes nothing.
 
-The logs never contain the SDK key (only its last four characters), matching or bucketing keys, attribute or property values, segment members, header values, certificates, proxy credentials, or this machine's host name, IP addresses or user name (the configured service and storage addresses do appear, so a connection error says where it was going). Evaluations before the SDK is ready log at most one warning every 10 seconds, and in consumer mode each kind of failed storage read logs at most one error every 10 seconds; the next line written says how many were suppressed.
+The logs never contain the SDK key (only its last four characters), matching or bucketing keys, attribute or property values, segment members, header values, certificates, proxy credentials, this machine's host name, IP addresses or user name, or the text of exceptions thrown by application callbacks (event handlers, the impression listener, a storage wrapper). The configured service and storage addresses do appear, so a connection error says where it was going, but a custom service URL shows only its scheme, host and port, and DEBUG request lines replace query strings with `?<redacted>`. Evaluations before the SDK is ready log at most one warning every 10 seconds, and in consumer mode each kind of failed storage read logs at most one error every 10 seconds; the next line written says how many were suppressed.
 
 ### Configuration safeguards
 
@@ -248,7 +248,7 @@ ctest --test-dir build -R split_package --output-on-failure
 
 The ticket that asked for the SDK leaves the platforms open, so this is what has been checked, not a support commitment.
 
-The historical results below cover the server SDK before device support. They are not device-mode test evidence. Full Linux device validation is deferred until implementation is integrated; Comcast's actual RDK/EntOS toolchain, hardware and resource budgets remain unverified.
+The historical results below cover the server SDK before device support. They are not device-mode test evidence. Full Linux device validation is deferred until implementation is integrated; a real RDK/EntOS device toolchain, hardware and resource budgets remain unverified.
 
 | OS | Compiler | Checked |
 |---|---|---|

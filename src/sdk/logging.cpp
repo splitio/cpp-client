@@ -216,20 +216,31 @@ StartupContext::StartupContext() : environment_(runtime::DescribeEnvironment()) 
 void StartupContext::SetConfiguration(std::string description) {
     std::lock_guard<std::mutex> lock(mutex_);
     configuration_ = std::move(description);
+    configuration_set_.store(true, std::memory_order_release);
 }
 
 void StartupContext::MarkWritten() noexcept { written_.store(true, std::memory_order_release); }
 
 std::optional<std::string> StartupContext::TakeOnce() {
     if (written_.load(std::memory_order_acquire)) return std::nullopt;
+    if (environment_written_.load(std::memory_order_acquire) && !configuration_set_.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
     std::lock_guard<std::mutex> lock(mutex_);
-    if (written_.exchange(true, std::memory_order_acq_rel)) return std::nullopt;
-    std::string out =
-        "Context for the messages that follow (written once; set the log level to info to log it at "
-        "startup): Environment: " +
-        environment_;
-    if (!configuration_.empty()) out += ". " + configuration_;
-    return out;
+    if (written_.load(std::memory_order_acquire)) return std::nullopt;
+    std::string parts;
+    if (!environment_written_.load(std::memory_order_relaxed)) {
+        parts = "Environment: " + environment_;
+        environment_written_.store(true, std::memory_order_release);
+    }
+    if (!configuration_.empty()) {
+        if (!parts.empty()) parts += ". ";
+        parts += configuration_;
+        written_.store(true, std::memory_order_release);
+    }
+    if (parts.empty()) return std::nullopt;
+    return "Context for the messages that follow (written once; set the log level to info to log it at startup): " +
+           parts;
 }
 
 runtime::Logger MakeLogger(const CommonSettings& config, std::shared_ptr<StartupContext> context) {

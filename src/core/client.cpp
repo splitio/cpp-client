@@ -228,19 +228,13 @@ Outcome<Treatments> Client::GetTreatmentsByFlagSets(Method method, const Input& 
         sets.erase(std::remove_if(sets.begin(), sets.end(), outside), sets.end());
     }
     std::vector<std::string> names = sets.empty() ? std::vector<std::string>{} : data_.FlagNamesBySets(sets);
-    if (state_ == SdkState::kReady && !sets.empty()) {
-        const auto warn_empty = [&](const std::string& set) {
+    // Each set is named only when none has flags: telling the empty ones apart from the rest would take a lookup per
+    // set, which in consumer mode is a storage read per set on every call.
+    if (state_ == SdkState::kReady && !sets.empty() && names.empty()) {
+        for (const std::string& set : sets) {
             AddWarning(logs, op + ": you passed " + set +
                                  " flag set that does not contain cached feature flag names. Please double check "
                                  "what flag sets are in use in the Split user interface.");
-        };
-        if (names.empty()) {
-            for (const std::string& set : sets) warn_empty(set);
-        } else if (sets.size() > 1) {
-            // Only a call naming several sets, some with flags, needs a lookup per set to say which ones are empty.
-            for (const std::string& set : sets) {
-                if (data_.FlagNamesBySets({set}).empty()) warn_empty(set);
-            }
         }
     }
     if (names.empty()) {

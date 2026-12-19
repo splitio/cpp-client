@@ -165,8 +165,8 @@ struct Context {
 };
 
 // Runs `fn` on behalf of a background thread. An exception must not leave the thread: it would end the
-// host process. It is logged (at ERROR, without its text, which may carry request details) and false is
-// returned.
+// host process. It is logged at ERROR with its text (HTTP errors reach here with the SDK key and query already
+// scrubbed) and false is returned.
 template <typename F>
 bool Guarded(const Logger& logger, const char* what, F&& fn) {
     try {

@@ -175,16 +175,17 @@ HttpClient HttpClient::Abortable(std::shared_ptr<const std::atomic<bool>> flag) 
 HttpResponse HttpClient::Get(std::string_view base, std::string_view path, const Query& query,
                              const Headers& extra) const {
     const std::string url = BuildUrl(base, path, query);
-    const std::string label = "GET " + ScrubQuery(url);
-    settings_->logger.Debug(label);
+    // Built only for DEBUG, its only reader (here and in Send): scrubbing the URL costs a parse on every request.
+    const std::string label = settings_->logger.Enabled(LogLevel::kDebug) ? "GET " + ScrubQuery(url) : std::string();
+    if (!label.empty()) settings_->logger.Debug(label);
     return Send(url, label, nullptr, extra);
 }
 
 HttpResponse HttpClient::Post(std::string_view base, std::string_view path, const std::string& json_body,
                               const Headers& extra) const {
     const std::string url = BuildUrl(base, path, {});
-    const std::string label = "POST " + ScrubQuery(url);
-    settings_->logger.Debug(label + " (" + std::to_string(json_body.size()) + " bytes)");
+    const std::string label = settings_->logger.Enabled(LogLevel::kDebug) ? "POST " + ScrubQuery(url) : std::string();
+    if (!label.empty()) settings_->logger.Debug(label + " (" + std::to_string(json_body.size()) + " bytes)");
     return Send(url, label, &json_body, extra);
 }
 

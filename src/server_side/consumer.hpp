@@ -122,7 +122,7 @@ public:
     const Logger& logger() const noexcept { return logger_; }
     // Logs a failed storage read as one Error carrying the cause. Every SDK call can hit the same failure while the
     // store is down, so each distinct message is written at most once per 10 s with a count of the ones left out.
-    void LogReadError(const std::string& message, const std::exception& e) const;
+    void LogReadError(const std::string& message, const StoreError& e) const;
     // A view for one SDK call.
     std::unique_ptr<ConsumerView> View() const;
     // Every stored flag (manager splits). Throws StoreError.

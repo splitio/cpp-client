@@ -169,14 +169,14 @@ ConsumerStorage::ConsumerStorage(std::shared_ptr<ConsumerBackend> backend, std::
 
 std::unique_ptr<ConsumerView> ConsumerStorage::View() const { return std::make_unique<ConsumerView>(*this); }
 
-void ConsumerStorage::LogReadError(const std::string& message, const std::exception& e) const {
+void ConsumerStorage::LogReadError(const std::string& message, const StoreError& e) const {
     std::optional<std::string> suffix;
     {
         std::lock_guard<std::mutex> lock(throttles_mutex_);
         auto it = read_error_throttles_.try_emplace(message, std::chrono::seconds(10)).first;
         suffix = it->second.Next();
     }
-    if (suffix) logger_.Error(message + " (" + e.what() + ")" + *suffix);
+    if (suffix) logger_.Error(message + " (" + LoggableText(e) + ")" + *suffix);
 }
 
 template <typename T>
@@ -384,13 +384,13 @@ WriteResult ConsumerRecorder::write(const std::vector<Write>& writes, const std:
             return WriteResult::kStored;
         } catch (const UncertainWriteError& e) {
             logger_.Error("Error recording " + what +
-                          "; part of it may have been stored, so it is not retried: " + e.what());
+                          "; part of it may have been stored, so it is not retried: " + LoggableText(e));
             return WriteResult::kUncertain;
         } catch (const std::exception& e) {
             if (attempt == 0) {
-                logger_.Warning("Writing " + what + " to storage failed, retrying: " + e.what());
+                logger_.Warning("Writing " + what + " to storage failed, retrying: " + LoggableText(e));
             } else {
-                logger_.Error("Error recording " + what + ": " + e.what());
+                logger_.Error("Error recording " + what + ": " + LoggableText(e));
             }
         }
     }

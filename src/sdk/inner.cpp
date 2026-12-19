@@ -186,10 +186,8 @@ std::shared_ptr<Inner> Inner::Create(const Edition& edition, const std::string& 
         }
         inner->StartFrom(source, edition, config, product, std::move(rc));
         inner->StartReadyTimer(config.ready_timeout, created);
-    } catch (const std::exception& e) {
-        // Logged here because a constructor that throws leaves the caller nothing else to log with.
-        logger.Error(std::string("Factory creation failed while starting (") + e.what() +
-                     "); the partly started factory is shut down and the error is passed to the caller.");
+    } catch (...) {
+        // Not logged here: the error goes to the caller, and the non-throwing Create logs it once, through CreateNoOp.
         inner->Destroy();
         RethrowAsSdkError();
     }

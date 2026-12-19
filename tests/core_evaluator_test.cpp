@@ -366,7 +366,7 @@ Input Sets(std::initializer_list<const char*> names) {
 }  // namespace
 
 // As in the JavaScript SDK: a set outside the configured filter is named and ignored (its flags are never synced), and
-// once the SDK is ready a set without flags is named, so a call that returns fewer treatments than expected says why.
+// once the SDK is ready, when no named set has flags, each set is named, so a call that returns nothing says why.
 SPLIT_TEST(client_by_flag_sets_warns_about_sets_outside_the_filter_and_sets_without_flags) {
     const SetData data;
     const TableEvaluator evaluator;
@@ -381,10 +381,8 @@ SPLIT_TEST(client_by_flag_sets_warns_about_sets_outside_the_filter_and_sets_with
                              "get_treatments_by_flag_sets: you passed s3 which is not part of the configured "
                              "FlagSetsFilter, ignoring Flag Set."),
              std::size_t{1});
-    CHECK_EQ(CountContaining(out.logs,
-                             "get_treatments_by_flag_sets: you passed s2 flag set that does not contain "
-                             "cached feature flag names."),
-             std::size_t{1});
+    // s1 has flags, so the sets are not looked up one by one: s2 is not named (that would cost a read per set).
+    CHECK_EQ(CountContaining(out.logs, "s2 flag set that does not contain"), std::size_t{0});
     CHECK_EQ(CountContaining(out.logs, "you passed s1"), std::size_t{0});
     CHECK_EQ(CountContaining(out.logs, "s3 flag set that does not contain"), std::size_t{0});
 

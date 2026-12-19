@@ -14,7 +14,7 @@ auto Guarded(F f) -> decltype(f()) {
     } catch (const StoreError&) {
         throw;
     } catch (const std::exception& e) {
-        throw StoreError(e.what());
+        throw StoreError(e.what(), true);
     } catch (...) {
         throw StoreError("storage wrapper raised an unknown exception");
     }
@@ -99,7 +99,7 @@ void PluggableBackend::expire(const std::string& k) {
             return 0;
         });
     } catch (const StoreError& e) {
-        logger_.Warning("Could not set the TTL of " + k + ": " + e.what());
+        logger_.Warning("Could not set the TTL of " + k + ": " + LoggableText(e));
     }
 }
 
@@ -137,7 +137,8 @@ void PluggableBackend::write(const std::vector<Write>& writes) {
             f();
         } catch (const StoreError& e) {
             if (applied == 0) throw;
-            throw UncertainWriteError(std::string(e.what()) + " (after part of the batch was stored)");
+            throw UncertainWriteError(std::string(e.what()) + " (after part of the batch was stored)",
+                                      e.from_application());
         }
         ++applied;
     };
@@ -165,7 +166,7 @@ void PluggableBackend::write(const std::vector<Write>& writes) {
             apply([&] { Telemetry(w); });
         } catch (const StoreError& e) {
             if (only_telemetry) throw;
-            logger_.Warning(std::string("Could not write telemetry to storage: ") + e.what());
+            logger_.Warning(std::string("Could not write telemetry to storage: ") + LoggableText(e));
         }
     }
 }

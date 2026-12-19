@@ -131,10 +131,10 @@ struct Dispatcher::State {
     void Invoke(const EventHandler& handler, SdkEvent event, const EventMetadata* metadata) {
         try {
             handler(event, metadata);
-        } catch (const std::exception& e) {
-            logger.Error(std::string("Error running the ") + EventName(event) + " event handler: " + e.what());
         } catch (...) {
-            logger.Error(std::string("Error running the ") + EventName(event) + " event handler (unknown exception)");
+            // The handler is application code: its exception text may quote keys or attributes, so it is not logged.
+            logger.Error(std::string("Error running the ") + EventName(event) +
+                         " event handler: it threw an exception; the other handlers still run.");
         }
     }
 
@@ -223,10 +223,9 @@ struct Dispatcher::State {
             ImpressionData data{ToPublic(std::move(impression)), message.attributes, instance_id, sdk_version};
             try {
                 listener(data);
-            } catch (const std::exception& e) {
-                logger.Error(std::string("Impression listener raised an exception: ") + e.what());
             } catch (...) {
-                logger.Error("Impression listener raised an exception (unknown exception)");
+                // The listener is application code and sees keys and attributes: its exception text is not logged.
+                logger.Error("Impression listener raised an exception; it still receives the next impressions.");
             }
         }
     }

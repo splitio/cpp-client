@@ -278,6 +278,23 @@ SPLIT_TEST(consumer_traffic_type_read_errors_are_not_cached_as_missing) {
     CHECK(!storage.View()->TrafficTypeExists("account"));
 }
 
+// A StorageWrapper is application code: its exception text may quote keys or credentials, so the log says only
+// that it failed, while the error passed back keeps the text.
+SPLIT_TEST(consumer_storage_wrapper_exception_text_is_not_logged) {
+    auto memory = std::make_shared<Memory>();
+    auto lines = std::make_shared<std::vector<std::string>>();
+    split::runtime::Logger logger([lines](split::runtime::LogLevel, const std::string& m) { lines->push_back(m); });
+    ConsumerStorage storage(std::make_shared<PluggableBackend>(memory, std::nullopt, logger), Millis(60'000), logger);
+    memory->fail_reads = 1;
+    CHECK(!storage.View()->TrafficTypeExists("user"));
+    bool reported = false;
+    for (const auto& m : *lines) {
+        CHECK(m.find("injected read failure") == std::string::npos);
+        reported = reported || m.find("the storage wrapper raised an exception") != std::string::npos;
+    }
+    CHECK(reported);
+}
+
 SPLIT_TEST(consumer_sdk_over_a_storage_wrapper_evaluates_and_writes_back) {
     auto memory = std::make_shared<Memory>();
     memory->Set("SPLITIO.split.f1", MakeFlag("f1", "on", "seg", {"s1"}).dump());

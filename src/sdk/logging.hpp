@@ -29,13 +29,17 @@ public:
     void SetConfiguration(std::string description);
     // The factory wrote the environment and configuration itself, at INFO: the context is not written again.
     void MarkWritten() noexcept;
-    // The context line the first time it is called, nullopt after that (or after MarkWritten).
+    // The context not yet written, or nullopt (always after MarkWritten). The environment comes with the first call;
+    // the configuration with the first call after SetConfiguration, so that warnings written before the configuration
+    // is known (about the settings themselves) do not use up the context without it.
     std::optional<std::string> TakeOnce();
 
 private:
     std::mutex mutex_;
-    // Checked without the lock on every line once it is set.
+    // Checked without the lock on every line: written_ once both parts are out; the other two between the parts.
     std::atomic<bool> written_{false};
+    std::atomic<bool> environment_written_{false};
+    std::atomic<bool> configuration_set_{false};
     std::string environment_;
     std::string configuration_;
 };

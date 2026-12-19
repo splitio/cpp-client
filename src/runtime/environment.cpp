@@ -250,12 +250,19 @@ std::string DescribeConfig(const RuntimeConfig& config) {
     for (const auto& set : config.flag_sets_filter) sets += (sets.empty() ? "" : ",") + set;
     Add(out, "flag_sets", sets.empty() ? "none" : sets);
     const ServiceUrls defaults;
-    Add(out, "sdk_url", config.urls.sdk == defaults.sdk ? "default" : config.urls.sdk);
-    Add(out, "events_url", config.urls.events == defaults.events ? "default" : config.urls.events);
-    Add(out, "auth_url", config.urls.auth == defaults.auth ? "default" : config.urls.auth);
-    Add(out, "streaming_url", config.urls.streaming == defaults.streaming ? "default" : config.urls.streaming);
-    Add(out, "telemetry_url", config.urls.telemetry == defaults.telemetry ? "default" : config.urls.telemetry);
-    Add(out, "proxy", config.proxy ? RedactUrlCredentials(config.proxy->url) : "none");
+    // A custom endpoint (a gateway, say) can carry credentials or a token: only scheme, host and path are written.
+    const auto url = [](const std::string& value, const std::string& default_value) {
+        return value == default_value ? std::string("default")
+                                      : RedactUrlCredentials(value.substr(0, value.find_first_of("?#")));
+    };
+    Add(out, "sdk_url", url(config.urls.sdk, defaults.sdk));
+    Add(out, "events_url", url(config.urls.events, defaults.events));
+    Add(out, "auth_url", url(config.urls.auth, defaults.auth));
+    Add(out, "streaming_url", url(config.urls.streaming, defaults.streaming));
+    Add(out, "telemetry_url", url(config.urls.telemetry, defaults.telemetry));
+    Add(out, "proxy",
+        config.proxy ? RedactUrlCredentials(config.proxy->url.substr(0, config.proxy->url.find_first_of("?#")))
+                     : "none");
     if (config.proxy) Add(out, "proxy_auth", YesNo(config.proxy->basic_auth.has_value()));
     Add(out, "tls_ca", config.tls.ca_pem ? "custom" : "system");
     Add(out, "tls_client_cert", YesNo(config.tls.client_identity_pem.has_value()));

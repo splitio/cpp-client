@@ -15,7 +15,7 @@ namespace split::runtime {
 enum class LogLevel { kDebug, kInfo, kWarning, kError };
 
 // One line as the SDK writes it: `component` names the part of the SDK ("sync:streaming", "factory"; may be empty)
-// and `code` is the message's catalog number (0 for none).
+// and `code` is reserved for a message catalog number (always 0 for now; see split::LogRecord::code).
 struct LogLine {
     LogLevel level;
     const char* component;

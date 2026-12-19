@@ -305,13 +305,17 @@ SPLIT_TEST(logging_describe_config_carries_no_secret) {
     config.tls.ca_pem = std::string("-----BEGIN CERTIFICATE-----PEMBODY");
     config.tls.client_identity_pem = std::string("-----BEGIN PRIVATE KEY-----KEYBODY");
     config.header_hook = [] { return std::map<std::string, std::string>{{"X-Hdr", "hdr-secret"}}; };
+    config.urls.sdk = "https://guser:gpass@gateway.internal/api?token=qsecret";
+    config.urls.events = "https://events.internal/api#fsecret";
     const std::string line = split::runtime::DescribeConfig(config);
-    for (const char* secret :
-         {"secret-sdk-key-value", "puser", "ppass", "buser", "bpass", "PEMBODY", "KEYBODY", "hdr-secret"}) {
+    for (const char* secret : {"secret-sdk-key-value", "puser", "ppass", "buser", "bpass", "PEMBODY", "KEYBODY",
+                               "hdr-secret", "guser", "gpass", "qsecret", "fsecret"}) {
         CHECK(line.find(secret) == std::string::npos);
     }
     CHECK(line.find("...WXYZ") != std::string::npos);
     CHECK(line.find("proxy.internal:3128") != std::string::npos);
+    CHECK(line.find("sdk_url=https://***@gateway.internal/api") != std::string::npos);
+    CHECK(line.find("events_url=https://events.internal/api") != std::string::npos);
     CHECK(line.find("tls_ca=custom") != std::string::npos);
 }
 
@@ -367,6 +371,31 @@ SPLIT_TEST(logging_startup_context_comes_once_before_the_first_line_when_info_is
     CHECK(context_record.message.find("Creating factory (standalone mode): sdk=\"9.9.9\"") != std::string::npos);
     CHECK_EQ(captured.records[1].message, std::string("first problem"));
     CHECK_EQ(captured.records[2].message, std::string("second problem"));
+}
+
+// A warning about the settings comes before the configuration is known: it gets the environment, and the first line
+// after the configuration is set gets the configuration, each once.
+SPLIT_TEST(logging_startup_context_configuration_follows_an_early_warning) {
+    ScopedLogLevelEnv env(nullptr);
+    Captured captured;
+    const auto config = CapturingConfig(captured);
+    auto context = std::make_shared<split::detail::StartupContext>();
+    const auto logger = split::detail::MakeLogger(split::client_side::SettingsOf(config), context);
+    logger.Warning("config", "early warning");
+    context->SetConfiguration("Creating factory (standalone mode): sdk=\"9.9.9\"");
+    logger.Warning("sync", "later problem");
+    logger.Warning("sync", "third problem");
+    CHECK_EQ(captured.records.size(), std::size_t{5});
+    if (captured.records.size() != 5) return;
+    CHECK(captured.records[0].message.find("Context for the messages that follow") == 0);
+    CHECK(captured.records[0].message.find("os=") != std::string::npos);
+    CHECK(captured.records[0].message.find("Creating factory") == std::string::npos);
+    CHECK_EQ(captured.records[1].message, std::string("early warning"));
+    CHECK(captured.records[2].message.find("Context for the messages that follow") == 0);
+    CHECK(captured.records[2].message.find("os=") == std::string::npos);
+    CHECK(captured.records[2].message.find("Creating factory (standalone mode)") != std::string::npos);
+    CHECK_EQ(captured.records[3].message, std::string("later problem"));
+    CHECK_EQ(captured.records[4].message, std::string("third problem"));
 }
 
 SPLIT_TEST(logging_startup_context_is_not_repeated_when_info_is_visible) {

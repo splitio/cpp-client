@@ -94,6 +94,8 @@ SPLIT_TEST(several_handlers_of_one_event_run_in_order_and_a_throwing_one_does_no
         CHECK(position("b1") < position("b2"));
     }
     CHECK(logs->Contains("Error running the SdkReady event handler"));
+    // The handler is application code: its exception text may carry private data and is never logged.
+    CHECK(!logs->Contains("handler failure"));
 
     // Several kSdkUpdate handlers hear every update, in order.
     Heard first_update, second_update;

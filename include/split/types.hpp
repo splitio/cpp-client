@@ -184,8 +184,8 @@ struct LogRecord {
     // The part of the SDK that wrote it, such as "sync", "sync:streaming", "sync:submitter", "factory" or
     // "engine". Empty for a line that does not name one.
     std::string component;
-    // The stable number of this kind of message, documented in the README's Logging section; 0 for a line that has
-    // none. A code keeps its meaning across releases, so alerts can match on it rather than on the text.
+    // Reserved for a stable number per kind of message, so that alerts can match on it rather than on the text. No
+    // codes are assigned yet: it is 0 on every line in this release.
     int code = 0;
     // The text, without the timestamp, level or factory prefix that the stderr output adds.
     std::string message;

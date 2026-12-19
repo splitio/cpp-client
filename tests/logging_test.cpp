@@ -11,10 +11,16 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #include "check.hpp"
 #include "client_side/settings.hpp"
 #include "runtime/api.hpp"
 #include "runtime/environment.hpp"
+#include "runtime/fork.hpp"
 #include "runtime/log_throttle.hpp"
 #include "runtime/logger.hpp"
 #include "sdk/inner.hpp"
@@ -466,6 +472,85 @@ SPLIT_TEST(logging_failed_factory_creation_is_logged_once_by_every_entry_point) 
     }
 }
 
+std::vector<std::string> Errors(const Captured& captured) {
+    std::vector<std::string> out;
+    for (const auto& r : captured.records) {
+        // The startup context comes at the level of the line it precedes; it is not a report of its own.
+        if (r.level == split::LogLevel::kError && r.message.find("Context for the messages that follow") != 0) {
+            out.push_back(r.message);
+        }
+    }
+    return out;
+}
+
+// An argument the validation rejects is one ERROR record, which keeps the validation's own explanation.
+SPLIT_TEST(logging_invalid_factory_arguments_are_one_error_with_the_reason) {
+    ScopedLogLevelEnv env(nullptr);
+    {
+        Captured captured;
+        const auto created = split::client_side::SplitFactory::TryCreate("", "device-1", CapturingConfig(captured));
+        CHECK(!created.value.has_value());
+        const auto errors = Errors(captured);
+        CHECK_EQ(errors.size(), std::size_t{1});
+        CHECK(!errors.empty() && errors[0].find("Factory creation failed") == 0 &&
+              errors[0].find("you passed an empty sdk_key") != std::string::npos);
+    }
+    {
+        Captured captured;
+        const auto created = split::client_side::SplitFactory::TryCreate("some-sdk-key", "", CapturingConfig(captured));
+        CHECK(!created.value.has_value());
+        const auto errors = Errors(captured);
+        CHECK_EQ(errors.size(), std::size_t{1});
+        CHECK(!errors.empty() && errors[0].find("Factory creation failed: factory instantiation: you passed") == 0);
+    }
+}
+
+#ifndef _WIN32
+namespace {
+
+// Forks, runs `body` in the child and returns its exit code (-1 when it did not exit normally).
+template <typename Body>
+int InChild(Body body) {
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        ::alarm(20);
+        ::_exit(body());
+    }
+    int status = 0;
+    if (pid < 0 || ::waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) return -1;
+    return WEXITSTATUS(status);
+}
+
+}  // namespace
+
+// A child created by fork() does not write the inherited startup context: another thread of the parent may have
+// held its lock at the fork, and the child would then wait on it for ever. Its own lines still get through.
+SPLIT_TEST(logging_startup_context_is_skipped_in_a_fork_child) {
+    ScopedLogLevelEnv env(nullptr);
+    Captured captured;
+    const auto logger = split::detail::MakeLogger(split::client_side::SettingsOf(CapturingConfig(captured)),
+                                                  std::make_shared<split::detail::StartupContext>());
+    const int code = InChild([&] {
+        logger.Warning("in the child");
+        if (captured.records.size() != 1) return 2;
+        return captured.records[0].message == "in the child" ? 0 : 3;
+    });
+    CHECK_EQ(code, 0);
+    logger.Warning("in the parent");
+    CHECK_EQ(captured.records.size(), std::size_t{2});
+    CHECK(captured.records[0].message.find("Context for the messages that follow") == 0);
+}
+
+// The thread id is cached per thread, but a fork child's thread has its own id, not the parent's.
+SPLIT_TEST(logging_thread_id_is_the_fork_childs_own) {
+    const std::uint64_t parent = split::detail::CurrentThreadId();
+    CHECK_EQ(split::detail::CurrentThreadId(), parent);
+    const int code = InChild([parent] { return split::detail::CurrentThreadId() != parent ? 0 : 2; });
+    CHECK_EQ(code, 0);
+    CHECK_EQ(split::detail::CurrentThreadId(), parent);
+}
+#endif
+
 // Factory::SetLogLevel: the level changes for every component of the factory while it runs, from kNone included.
 SPLIT_TEST(logging_threshold_change_reaches_every_copy_of_the_logger) {
     ScopedLogLevelEnv env(nullptr);
@@ -494,7 +579,7 @@ SPLIT_TEST(logging_set_log_level_on_a_factory_wins_over_the_environment_and_writ
     ScopedLogLevelEnv env("none");
     Captured captured;
     const auto config = CapturingConfig(captured);
-    const auto inner = split::detail::Inner::CreateNoOp(split::client_side::SettingsOf(config), true, "bad settings");
+    const auto inner = split::detail::Inner::CreateNoOp(split::client_side::SettingsOf(config), true);
     CHECK(captured.records.empty());
     CHECK(inner->log_level() == split::LogLevel::kNone);
 

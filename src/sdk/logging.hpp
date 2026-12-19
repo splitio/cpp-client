@@ -31,7 +31,8 @@ public:
     void MarkWritten() noexcept;
     // The context not yet written, or nullopt (always after MarkWritten). The environment comes with the first call;
     // the configuration with the first call after SetConfiguration, so that warnings written before the configuration
-    // is known (about the settings themselves) do not use up the context without it.
+    // is known (about the settings themselves) do not use up the context without it. Always nullopt in a child
+    // created by fork(): the lock may have been held by a thread the child does not have.
     std::optional<std::string> TakeOnce();
 
 private:
@@ -42,6 +43,8 @@ private:
     std::atomic<bool> configuration_set_{false};
     std::string environment_;
     std::string configuration_;
+    // runtime::ForkGeneration() when the context was made.
+    std::uint64_t fork_generation_;
 };
 
 // The factory's logger: the application's LogHandler, else its Logger, else stderr; lines below the effective level

@@ -28,6 +28,7 @@
 #endif
 
 #include "runtime/environment.hpp"
+#include "runtime/fork.hpp"
 #include "sdk/settings.hpp"
 
 namespace split::detail {
@@ -163,21 +164,34 @@ const char* LogLevelName(LogLevel level) noexcept {
     return "NONE";
 }
 
-std::uint64_t CurrentThreadId() noexcept {
-    thread_local const std::uint64_t id = [] {
+namespace {
+
+std::uint64_t QueryThreadId() noexcept {
 #if defined(__linux__)
-        return static_cast<std::uint64_t>(::syscall(SYS_gettid));
+    return static_cast<std::uint64_t>(::syscall(SYS_gettid));
 #elif defined(__APPLE__)
-        std::uint64_t tid = 0;
-        pthread_threadid_np(nullptr, &tid);
-        return tid;
+    std::uint64_t tid = 0;
+    pthread_threadid_np(nullptr, &tid);
+    return tid;
 #elif defined(_WIN32)
-        return static_cast<std::uint64_t>(::GetCurrentThreadId());
+    return static_cast<std::uint64_t>(::GetCurrentThreadId());
 #else
-        return static_cast<std::uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+    return static_cast<std::uint64_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
 #endif
-    }();
-    return id;
+}
+
+}  // namespace
+
+std::uint64_t CurrentThreadId() noexcept {
+    // Cached per thread, and again after fork(): the child's only thread has its own id but the parent's cache.
+    struct Cached {
+        std::uint64_t fork_generation;
+        std::uint64_t id;
+    };
+    thread_local Cached cached{runtime::ForkGeneration(), QueryThreadId()};
+    const std::uint64_t generation = runtime::ForkGeneration();
+    if (cached.fork_generation != generation) cached = Cached{generation, QueryThreadId()};
+    return cached.id;
 }
 
 std::string FormatLogLine(const LogRecord& record) {
@@ -211,7 +225,8 @@ LogLevel EffectiveLevel(const CommonSettings& config, std::optional<std::string>
 
 }  // namespace
 
-StartupContext::StartupContext() : environment_(runtime::DescribeEnvironment()) {}
+StartupContext::StartupContext()
+    : environment_(runtime::DescribeEnvironment()), fork_generation_(runtime::ForkGeneration()) {}
 
 void StartupContext::SetConfiguration(std::string description) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -223,6 +238,8 @@ void StartupContext::MarkWritten() noexcept { written_.store(true, std::memory_o
 
 std::optional<std::string> StartupContext::TakeOnce() {
     if (written_.load(std::memory_order_acquire)) return std::nullopt;
+    // Inherited through fork(): another thread of the parent may have held mutex_, which then stays locked for ever.
+    if (runtime::ForkGeneration() != fork_generation_) return std::nullopt;
     if (environment_written_.load(std::memory_order_acquire) && !configuration_set_.load(std::memory_order_acquire)) {
         return std::nullopt;
     }

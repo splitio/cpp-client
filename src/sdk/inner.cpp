@@ -54,12 +54,40 @@ std::string ClientScope(const Key& key) {
 
 std::string MatchingFromScope(const std::string& scope) { return scope.substr(0, scope.find('\0')); }
 
+// The normalized key, or nullopt; what the check found goes to `logs`.
+std::optional<Key> ValidatedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
+                                     const char* op, core::Logs& logs) {
+    const core::Input input = bucketing
+                                  ? core::Input::key(core::Input::string(matching), core::Input::string(*bucketing))
+                                  : core::Input::string(matching);
+    const auto key = core::ValidateKey(logs, input, op, core::AttributeRules::kBrowser);
+    if (!key) return std::nullopt;
+    return MakeKey(key->matching, key->bucketing);
+}
+
+// Writes the warnings of a factory-argument check, and throws SdkError with its first error, or with `fallback` when
+// the check failed without one. The error is not logged here: Inner::Create logs the failure once, with this text.
+void EmitOrThrow(const runtime::Logger& logger, const core::Logs& logs, bool valid, SdkError::Kind kind,
+                 const char* fallback) {
+    core::Logs warnings;
+    std::optional<std::string> error;
+    for (const auto& entry : logs) {
+        if (entry.level != core::LogLevel::kError) {
+            warnings.push_back(entry);
+        } else if (!error) {
+            error = entry.message;
+        }
+    }
+    Emit(logger, warnings);
+    if (!valid) throw SdkError(kind, error.value_or(fallback));
+}
+
 // Throws SdkError for an invalid SDK key. Warnings go to `logger`.
 void ValidateSdkKey(const std::string& sdk_key, const runtime::Logger& logger) {
     core::Logs logs;
     const bool valid = core::ValidateFactoryInstantiation(logs, core::Input::string(sdk_key));
-    Emit(logger, logs);
-    if (!valid) throw SdkError(SdkError::Kind::kInvalidSdkKey, "factory instantiation: you passed an invalid sdk_key");
+    EmitOrThrow(logger, logs, valid, SdkError::Kind::kInvalidSdkKey,
+                "factory instantiation: you passed an invalid sdk_key");
 }
 
 // Called from a catch block: rethrows the current exception as the SdkError kind that describes it.
@@ -88,10 +116,10 @@ FactoryIdentity NormalizeFactoryIdentity(const Edition& edition, const ProductCo
                                          const runtime::Logger& logger) {
     FactoryIdentity normalized{device_key, bucketing_key};
     if (device_key) {
-        const auto key = NormalizedIdentity(*device_key, bucketing_key, "factory instantiation", logger);
-        if (!key) {
-            throw SdkError(SdkError::Kind::kStart, "factory instantiation: you passed an invalid device_key");
-        }
+        core::Logs logs;
+        const auto key = ValidatedIdentity(*device_key, bucketing_key, "factory instantiation", logs);
+        EmitOrThrow(logger, logs, key.has_value(), SdkError::Kind::kStart,
+                    "factory instantiation: you passed an invalid device_key");
         normalized.device = key->matching_key;
         normalized.bucketing = key->bucketing_key;
     }
@@ -121,13 +149,9 @@ void ReportConfiguration(const runtime::Logger& logger, StartupContext& startup_
 std::optional<Key> NormalizedIdentity(const std::string& matching, const std::optional<std::string>& bucketing,
                                       const char* op, const runtime::Logger& logger) {
     core::Logs logs;
-    const core::Input input = bucketing
-                                  ? core::Input::key(core::Input::string(matching), core::Input::string(*bucketing))
-                                  : core::Input::string(matching);
-    const auto key = core::ValidateKey(logs, input, op, core::AttributeRules::kBrowser);
+    auto key = ValidatedIdentity(matching, bucketing, op, logs);
     Emit(logger, logs);
-    if (!key) return std::nullopt;
-    return MakeKey(key->matching, key->bucketing);
+    return key;
 }
 
 void Inner::StartFrom(RolloutPlanSource source, const Edition& edition, const CommonSettings& config,

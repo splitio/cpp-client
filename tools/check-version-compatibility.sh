@@ -30,12 +30,9 @@ restore() {
 }
 trap restore EXIT
 
-IFS=. read -r major minor patch <<<"${original_commons%%-*}"
-if [[ "$original_commons" == *-* ]]; then
-    # A prerelease already has a lower precedence than the numeric release; append an identifier for the compatible build.
-    compatible="${original_commons}.1"
-    incompatible="$major.$((minor + 1)).0"
-elif [[ "$major" == 0 ]]; then
+base_version="${original_commons%%-*}"
+IFS=. read -r major minor patch <<<"$base_version"
+if [[ "$major" == 0 ]]; then
     compatible="$major.$minor.$((patch + 1))"
     incompatible="$major.$((minor + 1)).0"
 else

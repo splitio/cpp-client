@@ -19,7 +19,7 @@ Device mode has streaming updates (with polling fallback), and a persistent on-d
 
 Both share the same evaluator, sync, impressions and delivery internals. These two factories are the whole public API.
 
-**Status: beta.** The examples below install the 0.3.0 release. The SDK and its package metadata are versioned independently; see [`versions/README.md`](versions/README.md).
+**Status: beta.** The examples below install the 0.3.0-beta prerelease. The SDK and its package metadata are versioned independently; see [`versions/README.md`](versions/README.md).
 
 ## Installation
 
@@ -70,7 +70,7 @@ Create `vcpkg-configuration.json` in your application's root directory:
     {
       "kind": "git",
       "repository": "https://github.com/splitio/split-vcpkg-registry",
-      "baseline": "9cc23f840a5d5dc6a17c45f5a72a8652b5e04cbd",
+      "baseline": "2aaff96e8611422e68f386edc3b1d94fcde32720",
       "packages": [
         "split-commons",
         "split-client-side"
@@ -80,7 +80,7 @@ Create `vcpkg-configuration.json` in your application's root directory:
 }
 ```
 
-The Harness registry baseline above contains `split-commons` and `split-client-side` 0.3.0. The `packages` list tells vcpkg which registry owns each package; it does not install every package in the list. Your application's `vcpkg.json` selects what to install. `split-commons` is included because it is a dependency of `split-client-side`.
+The Harness registry baseline above contains `split-commons` and `split-client-side` 0.3.0-beta. The `packages` list tells vcpkg which registry owns each package; it does not install every package in the list. Your application's `vcpkg.json` selects what to install. `split-commons` is included because it is a dependency of `split-client-side`.
 
 #### 3. Declare and link the SDK
 
@@ -137,7 +137,7 @@ set(SPLIT_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
 
 FetchContent_Declare(split_cpp_client
     GIT_REPOSITORY https://github.com/splitio/cpp-client.git
-    GIT_TAG split-client-side-v0.3.0
+    GIT_TAG split-client-side-v0.3.0-beta
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(split_cpp_client)
 
@@ -162,7 +162,7 @@ Use this when you want to install the SDK once and consume it from several CMake
 #### 1. Check out and install the client-side SDK
 
 ```sh
-git clone --depth 1 --branch split-client-side-v0.3.0 \
+git clone --depth 1 --branch split-client-side-v0.3.0-beta \
   https://github.com/splitio/cpp-client.git
 
 cmake -S cpp-client -B cpp-client-build \
@@ -211,7 +211,7 @@ The installation flow is the same. Substitute the values for the product you nee
 | --- | --- | --- |
 | vcpkg dependency | `split-client-side` | `split-server-side` |
 | Add to the registry `packages` list | `split-client-side` | `split-server-side` |
-| Release tag | `split-client-side-v0.3.0` | `split-server-side-v0.3.0` |
+| Release tag | `split-client-side-v0.3.0-beta` | `split-server-side-v0.3.0-beta` |
 | CMake package | `split-client-side` | `split-server-side` |
 | CMake target | `split::client_side` | `split::server_side` |
 | Runtime credential | Client-side SDK key | Server-side SDK key |

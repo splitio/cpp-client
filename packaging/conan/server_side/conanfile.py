@@ -59,9 +59,11 @@ class SplitServerSideConan(ConanFile):
 
     def _commons_requirement(self):
         version = self._commons_version()
-        major, minor, _ = (int(part) for part in version.split("."))
+        numeric_core = version.split("-", 1)[0]
+        major, minor, _ = (int(part) for part in numeric_core.split("."))
         upper = f"0.{minor + 1}.0" if major == 0 else f"{major + 1}.0.0"
-        return f"split-commons/[>={version} <{upper}]"
+        prerelease = ", include_prerelease" if "-" in version else ""
+        return f"split-commons/[>={version} <{upper}{prerelease}]"
 
     def requirements(self):
         # Patches share a 0.x minor; post-1.0 releases share a major.

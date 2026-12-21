@@ -82,10 +82,14 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
    known gaps from `docs/risk-strategy.md`. Product release notes must also identify the commons version built against
    and link to the compatibility rule in `versions/README.md`.
 8. **Publish and review the registry update.** The release owner runs `split_vcpkg_registry_release_cpp_client`
-   against the registry's `main` branch with the approved product tag. When several SDK release tags point at the same
-   commit, one run releases all of those SDK ports together. The pipeline generates the SDK ports, runs the registry
-   install tests, and opens a registry PR; it does not merge that PR automatically. The release owner reviews the diff
-   and test evidence, merges the PR, and records the resulting registry `main` commit as the released registry baseline.
+   with `tag` set to the approved `split-commons-v<x.y.z>`, `split-client-side-v<x.y.z>`, or
+   `split-server-side-v<x.y.z>` release, including commons-only releases. Set `registry_branch=main`,
+   `port_version=0` for a new release, and **`dry_run=false` explicitly**. The default `dry_run=true` only generates
+   and tests the ports; it pushes no branch and opens no PR. When several SDK release tags point at the same commit,
+   one run releases all of those SDK ports together. The publishing run generates the SDK ports, runs the registry
+   install tests, pushes a release branch, and opens a registry PR; it does not merge that PR automatically. The
+   release owner reviews the diff and test evidence, merges the PR, and records the resulting registry `main` commit
+   as the released registry baseline.
 9. **Advance the documentation pins explicitly.** The release owner, not the registry automation, updates both:
    - `split-vcpkg-registry/docs/install-guide.md`: the registry baseline and package versions in the customer guide.
    - `cpp-client/README.md`: the release tags, version references, and registry baseline in the installation examples.

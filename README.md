@@ -19,6 +19,215 @@ Device mode has streaming updates (with polling fallback), and a persistent on-d
 
 Both share the same evaluator, sync, impressions and delivery internals. These two factories are the whole public API.
 
+**Status: beta.** The examples below install the 0.3.0 release. The SDK and its package metadata are versioned independently; see [`versions/README.md`](versions/README.md).
+
+## Installation
+
+Choose one installation method:
+
+| Method | Best for | What you get |
+| --- | --- | --- |
+| [vcpkg](#option-1-vcpkg-with-the-harness-fme-registry) | Released packages and managed dependencies | `find_package(split-client-side)` and `split::client_side` |
+| [CMake FetchContent](#option-2-cmake-fetchcontent-from-a-release-tag) | Pinning the SDK source directly in a CMake project | The same targets, without a separate install step |
+| [Build and install a tag](#option-3-build-and-install-a-release-tag) | Installing the SDK into a prefix for one or more CMake projects | CMake packages under your chosen install prefix |
+
+### Installation requirements
+
+- A C++17 compiler. C++20 is also supported; GCC 11 or newer is tested.
+- CMake 3.24 or newer.
+- Git when installing from a tag.
+- A Harness FME **client-side** SDK key at runtime for the client-side SDK. A server-side key does not work with it. You do not need an SDK key to compile or link your application.
+- libcurl and zlib development files for a source build. vcpkg manages third-party dependencies for you. See [Requirements](#requirements) for the complete source-build dependency list.
+
+The SDK builds static libraries by default. For a shared-library source build on Linux or macOS, add `-DBUILD_SHARED_LIBS=ON`.
+
+### Option 1: vcpkg with the Harness FME registry
+
+The Harness packages are currently installed from the Harness FME registry, not Microsoft's default registry. Microsoft vcpkg supplies third-party dependencies such as curl and zlib.
+
+#### 1. Install vcpkg
+
+Skip this step if you already have vcpkg. These commands use the tested vcpkg release, 2026.10.16:
+
+```sh
+git clone --depth 1 --branch 2026.10.16 https://github.com/microsoft/vcpkg.git
+./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+export VCPKG_ROOT="$PWD/vcpkg"
+```
+
+#### 2. Configure the registry
+
+Create `vcpkg-configuration.json` in your application's root directory:
+
+```json
+{
+  "default-registry": {
+    "kind": "git",
+    "repository": "https://github.com/microsoft/vcpkg",
+    "baseline": "9eec002df1cd109f8f104cd966a763daf9751489"
+  },
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/splitio/split-vcpkg-registry",
+      "baseline": "9cc23f840a5d5dc6a17c45f5a72a8652b5e04cbd",
+      "packages": [
+        "split-commons",
+        "split-client-side"
+      ]
+    }
+  ]
+}
+```
+
+The Harness registry baseline above contains `split-commons` and `split-client-side` 0.3.0. The `packages` list tells vcpkg which registry owns each package; it does not install every package in the list. Your application's `vcpkg.json` selects what to install. `split-commons` is included because it is a dependency of `split-client-side`.
+
+#### 3. Declare and link the SDK
+
+Create `vcpkg.json` beside `vcpkg-configuration.json`:
+
+```json
+{
+  "dependencies": [ "split-client-side" ]
+}
+```
+
+Create or update `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+find_package(split-client-side CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+`split::client_side` carries the include paths, libraries, and transitive dependencies. You do not need a separate `find_package(split-commons)`.
+
+#### 4. Configure and build
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake --build build --parallel
+```
+
+The first configure downloads and builds dependencies, so it can take several minutes. Later builds can reuse vcpkg's binary cache. Add `-DCMAKE_CXX_STANDARD=20` to the configure command to build as C++20.
+
+### Option 2: CMake FetchContent from a release tag
+
+Use this when your project should fetch the SDK source itself. Pin `GIT_TAG` to a release tag rather than following a moving branch.
+
+Add the following to your application's `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+include(FetchContent)
+
+set(SPLIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SPLIT_SERVER_SIDE OFF CACHE BOOL "" FORCE)
+set(SPLIT_CLIENT_SIDE ON CACHE BOOL "" FORCE)
+set(SPLIT_FETCH_DEPENDENCIES ON CACHE BOOL "" FORCE)
+set(SPLIT_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(split_cpp_client
+    GIT_REPOSITORY https://github.com/splitio/cpp-client.git
+    GIT_TAG split-client-side-v0.3.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(split_cpp_client)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+Then configure and build normally:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+CMake clones the tag during the first configure. `SPLIT_FETCH_DEPENDENCIES=ON` downloads pinned dependencies that are not already installed. libcurl and zlib are still required on the system. To upgrade the SDK, change `GIT_TAG` and reconfigure.
+
+### Option 3: Build and install a release tag
+
+Use this when you want to install the SDK once and consume it from several CMake projects.
+
+#### 1. Check out and install the client-side SDK
+
+```sh
+git clone --depth 1 --branch split-client-side-v0.3.0 \
+  https://github.com/splitio/cpp-client.git
+
+cmake -S cpp-client -B cpp-client-build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$PWD/split-sdk" \
+  -DSPLIT_BUILD_TESTS=OFF \
+  -DSPLIT_SERVER_SIDE=OFF \
+  -DSPLIT_CLIENT_SIDE=ON \
+  -DSPLIT_WARNINGS_AS_ERRORS=OFF
+cmake --build cpp-client-build --parallel
+cmake --install cpp-client-build
+```
+
+The install contains `split-commons` and `split-client-side`; the server-side product is excluded. Keep dependency fetching enabled (the default) unless you have installed all source-build dependencies yourself.
+
+#### 2. Consume the installed package
+
+Use this `CMakeLists.txt` in your application:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+find_package(split-client-side CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+Point CMake at the install prefix:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$PWD/split-sdk"
+cmake --build build --parallel
+```
+
+To install to a system location such as `/opt/split-sdk`, use that as `CMAKE_INSTALL_PREFIX` and `CMAKE_PREFIX_PATH`; administrator permissions may be required. To upgrade, repeat the installation with a newer release tag.
+
+### Using the server-side SDK instead
+
+The installation flow is the same. Substitute the values for the product you need:
+
+| | Client-side | Server-side |
+| --- | --- | --- |
+| vcpkg dependency | `split-client-side` | `split-server-side` |
+| Add to the registry `packages` list | `split-client-side` | `split-server-side` |
+| Release tag | `split-client-side-v0.3.0` | `split-server-side-v0.3.0` |
+| CMake package | `split-client-side` | `split-server-side` |
+| CMake target | `split::client_side` | `split::server_side` |
+| Runtime credential | Client-side SDK key | Server-side SDK key |
+
+Keep `split-commons` in the registry `packages` list for either product. When building from source, set the option for the product you want to `ON` and the other to `OFF`.
+
+### Installation troubleshooting
+
+- **A Split package is not found by vcpkg:** check that `vcpkg-configuration.json` and `vcpkg.json` are beside each other, that the registry baseline is a Harness registry commit, and that each Harness package and its transitive `split-commons` dependency are in the registry `packages` list.
+- **`find_package` cannot find an installed SDK:** pass the same install prefix through `CMAKE_PREFIX_PATH`, and confirm that the requested product was built and installed.
+- **The SDK reports an authentication error:** check that the credential type matches the product. In particular, the client-side SDK requires a client-side key.
+- **Evaluations return `control` or an OpenFeature default:** wait for readiness. The client-side SDK is asynchronous; use `IsReady()` or the `kSdkReady` and `kSdkReadyTimedOut` events.
+- **You need more diagnostics:** set `SPLIT_LOG_LEVEL=debug`, or use `Config::set_log_level(split::LogLevel::kDebug)`. See [Logging](#logging).
+
+For the OpenFeature provider and a complete provider installation example, see the [Harness FME registry install guide](https://github.com/splitio/split-vcpkg-registry/blob/main/docs/install-guide.md).
+
 ## Usage
 
 ```cpp
@@ -172,34 +381,17 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 
 ### OpenFeature
 
-The provider has moved to the separate `split-openfeature-provider-cpp` repository. It is no longer built or installed
-by this repository, and this repository no longer provides the `SPLIT_OPENFEATURE` option, the `openfeature` install
-component, or OpenFeature Conan and vcpkg options.
+The provider lives in the separate [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client) repository. Install `split-openfeature-client` with vcpkg and link `split::openfeature_client`; vcpkg brings in `split-client-side`, `split-commons`, `openfeature-cpp-sdk`, and the provider's other dependencies.
 
-To migrate, install `split-commons` and the product you use from this repository, then build the provider from
-`split-openfeature-provider-cpp` and link its `split::openfeature` target. The provider API remains
-`split::SplitProvider` from `split/openfeature.hpp` and works with either product's factory.
+The provider API is `split::client_side::OpenFeatureProvider` from `<split/openfeature/client_side.hpp>`. For complete installation and evaluation instructions, use the [Harness FME registry install guide](https://github.com/splitio/split-vcpkg-registry/blob/main/docs/install-guide.md).
 
-## Use it from CMake
+## CMake package details
 
-Install the SDK, then find it as a CMake package:
+The [installation methods](#installation) above provide the same product targets. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), and segment definitions. `split::client_side` adds per-key memberships, the persistent cache, and several keys per factory. Link the product you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the other product's symbols are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # add -DBUILD_SHARED_LIBS=ON for a shared library
-cmake --build build
-cmake --install build --prefix /opt/split-sdk
-```
+Like the Dart SDK's three packages, each library is its own CMake package with its own version (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
 
-```cmake
-find_package(split-server-side CONFIG REQUIRED)   # or split-client-side; finds split-commons for you
-target_link_libraries(my_service PRIVATE split::server_side)   # or split::client_side
-```
-
-The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
-
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. Like the Dart SDK's three packages, each library is its own CMake package with its own version (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
-
-Conan 2 recipes and vcpkg overlay ports for the three packages are in [`packaging/`](packaging/README.md).
+Conan 2 recipes and vcpkg overlay ports for building this checkout are in [`packaging/`](packaging/README.md). For released vcpkg packages, use the [Harness FME registry](#option-1-vcpkg-with-the-harness-fme-registry) instead of the overlay ports.
 
 The install has one component per library (`commons`, `server_side`, and `client_side`), so a product can be installed without the other: `cmake --install build --component commons` followed by `--component server_side`. `tools/package-release.sh commons build` creates the commons archive, and `tools/package-release.sh server_side build` (or `client_side`) creates a separate product archive with a checksum and a `MANIFEST.txt` that records the required commons version. Install the commons and product archives separately and expose both prefixes through `CMAKE_PREFIX_PATH`. Each archive contains only its named component.
 

@@ -227,9 +227,9 @@ Each callback runs inside try/catch. On `stop`, the thread gets a grace period. 
 
 ## 11. OpenFeature
 
-The provider lives in `split-openfeature-provider-cpp`. It uses only the public SDK API (`GetTreatmentWithConfig`), as the Dart and
-JavaScript providers do, so this repository does not depend on the provider or the OpenFeature SDK.
-`detail::DetailsAccess` remains internal.
+The provider lives in [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client).
+It uses only the public SDK API (`GetTreatmentWithConfig`), so this repository does not depend on the provider or the
+OpenFeature SDK. `detail::DetailsAccess` remains internal.
 
 ## 12. Cache (`src/client_side/cache.cpp`, interface `runtime::SnapshotCache`)
 

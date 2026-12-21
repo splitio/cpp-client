@@ -1,8 +1,9 @@
 # Release process
 
-Draft of 18 November 2026. It turns the "Release gates" in the README into steps, says which gate has evidence from the
-Harness pipelines today, and lists what the owner still has to decide. Nothing here has been used for a release yet:
-all three libraries have the initial development version `0.1.0`.
+This document turns the "Release gates" in the README into steps, records the available Harness pipeline evidence,
+and lists the decisions the owner still has to make. The engineer running the release is the **release owner** and owns
+the publication and documentation-synchronization steps below through completion. Historical evidence and examples
+retain their original dates and versions; the current release versions are always the values in `versions/`.
 
 ## What is released
 
@@ -76,9 +77,26 @@ stage, so those parts cannot be met until one is added or the gate is reworded.
 6. Install the commons archive, then install each required product archive on top, and build `examples/device`
    (client side) or `examples/offline` (server side) against the resulting prefix.
 7. For commons, use the `split-commons-v<version>` tag and non-publishing validation workflow above. For products,
-   tag `<library>-v<version>` on the release commit, attach the archives, and write release notes that list header
-   changes, behaviour changes and known gaps from `docs/risk-strategy.md`. Product release notes must also identify
-   the commons version built against and link to the compatibility rule in `versions/README.md`.
+   tag `split-client-side-v<version>` or `split-server-side-v<version>` on the release commit. After receiving
+   publishing approval, attach the archives and write release notes that list header changes, behaviour changes and
+   known gaps from `docs/risk-strategy.md`. Product release notes must also identify the commons version built against
+   and link to the compatibility rule in `versions/README.md`.
+8. **Publish and review the registry update.** The release owner runs `split_vcpkg_registry_release_cpp_client`
+   against the registry's `main` branch with the approved product tag. When several SDK release tags point at the same
+   commit, one run releases all of those SDK ports together. The pipeline generates the SDK ports, runs the registry
+   install tests, and opens a registry PR; it does not merge that PR automatically. The release owner reviews the diff
+   and test evidence, merges the PR, and records the resulting registry `main` commit as the released registry baseline.
+9. **Advance the documentation pins explicitly.** The release owner, not the registry automation, updates both:
+   - `split-vcpkg-registry/docs/install-guide.md`: the registry baseline and package versions in the customer guide.
+   - `cpp-client/README.md`: the release tags, version references, and registry baseline in the installation examples.
+   For independently versioned releases, change the examples for the product being released and any required commons
+   minimum; do not mechanically change unrelated product tags. A newer registry baseline can make additional package
+   versions available, so verify that the complete example remains compatible. The registry guide owns the OpenFeature
+   provider configuration, while this repository owns its direct SDK examples; the release owner keeps them consistent.
+10. **Validate the published instructions.** Run `split_vcpkg_registry_check_guide` for the registry guide, and build
+    the README's `FetchContent` and tagged-source install consumers for the affected product. Include the registry PR,
+    documentation PR, and validation runs with the release evidence. Finish these documentation updates before
+    announcing the release; the registry pipeline does not update these files or their pins automatically.
 
 ## Rollback and support: decisions the owner has to make
 

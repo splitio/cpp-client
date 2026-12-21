@@ -1,7 +1,7 @@
 # Package-manager recipes
 
-The library is three packages with their own versions (`../versions/`), like the Dart SDK's three pub packages:
-`split-commons`, `split-server-side` and `split-client-side`. A product requires the commons; install the one you use.
+The library consists of three independently versioned packages (`../versions/`):
+`split-commons`, `split-server-side` and `split-client-side`. A product requires commons; install the one you use.
 
 ## Conan 2
 
@@ -24,10 +24,14 @@ vcpkg install split-server-side --overlay-ports=packaging/vcpkg/ports   # or spl
 ```
 
 `cmake/check-packaging-versions.cmake` (the `split_packaging_versions` test) fails when a port's `version` differs from
-`versions/`; edit both on a release.
+`versions/`; edit both on a release. These overlay ports build the local checkout. For released packages, follow the
+[Harness FME registry installation instructions](../README.md#option-1-vcpkg-with-the-harness-fme-registry) instead.
 
 ## The OpenFeature provider
 
-The provider lives in the separate `split-openfeature-provider-cpp` repository. It is no longer part of the
-`split-commons` CMake package or these Conan and vcpkg recipes; install the commons and product you use here, then build
-the provider from that repository.
+The provider lives in the separate [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client)
+repository. Install its `split-openfeature-client` package from the Harness FME vcpkg registry and link
+`split::openfeature_client`; the package brings in the client-side SDK, commons, OpenFeature SDK, and other dependencies.
+Use `split::client_side::OpenFeatureProvider` from `<split/openfeature/client_side.hpp>`. See the
+[registry install guide](https://github.com/splitio/split-vcpkg-registry/blob/main/docs/install-guide.md) for the complete
+configuration and an evaluation example.

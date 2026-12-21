@@ -55,7 +55,7 @@ cmake --install build-device --prefix /opt/split-sdk
 
 - libcurl 7.68 or newer and zlib from the target sysroot (system copies, linked dynamically).
 - nlohmann/json (header-only, compiled in) and PCRE2 (used from the sysroot if `find_package` finds it, otherwise downloaded and linked statically).
-- The OpenFeature provider is built separately from the `split-openfeature-provider-cpp` repository.
+- The OpenFeature provider is built separately from [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client).
 
 Related options: `SPLIT_BUILD_TESTS` (default ON for native builds, OFF when cross-compiling), `SPLIT_FETCH_DEPENDENCIES=OFF` to forbid downloads (every dependency must then be in the sysroot), `BUILD_SHARED_LIBS` for a shared library.
 

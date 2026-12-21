@@ -8,7 +8,7 @@ The native client, factory and manager support server evaluation, impression and
 
 Device mode has streaming updates (with polling fallback), and a persistent on-disk cache. It is verified against mock servers, the conformance suite and the staging service on macOS arm64 and in a Linux arm64 container; it has **not** been verified on RDK/EntOS device hardware, so qualify it on the target before production. It downloads flag rules, not full segment member lists. Thin/remote evaluation is not implemented.
 
-**Two entry points, one engine.** Like the Dart SDK, each flavor has its own namespace and header, and both call their factory `SplitFactory`:
+**Two entry points, one engine.** Each SDK flavor has its own namespace and header, and both call their factory `SplitFactory`:
 
 | | `#include <split/server_side.hpp>` | `#include <split/client_side.hpp>` |
 |---|---|---|
@@ -18,6 +18,215 @@ Device mode has streaming updates (with polling fallback), and a persistent on-d
 | Rules and segments | downloads flags and every referenced segment | downloads flags and the memberships of each served key |
 
 Both share the same evaluator, sync, impressions and delivery internals. These two factories are the whole public API.
+
+**Status: beta.** The examples below install the 0.3.0 release. The SDK and its package metadata are versioned independently; see [`versions/README.md`](versions/README.md).
+
+## Installation
+
+Choose one installation method:
+
+| Method | Best for | What you get |
+| --- | --- | --- |
+| [vcpkg](#option-1-vcpkg-with-the-harness-fme-registry) | Released packages and managed dependencies | `find_package(split-client-side)` and `split::client_side` |
+| [CMake FetchContent](#option-2-cmake-fetchcontent-from-a-release-tag) | Pinning the SDK source directly in a CMake project | The same targets, without a separate install step |
+| [Build and install a tag](#option-3-build-and-install-a-release-tag) | Installing the SDK into a prefix for one or more CMake projects | CMake packages under your chosen install prefix |
+
+### Installation requirements
+
+- A C++17 compiler. C++20 is also supported; GCC 11 or newer is tested.
+- CMake 3.24 or newer.
+- Git when installing from a tag.
+- A Harness FME **client-side** SDK key at runtime for the client-side SDK. A server-side key does not work with it. You do not need an SDK key to compile or link your application.
+- libcurl and zlib development files for a source build. vcpkg manages third-party dependencies for you. See [Requirements](#requirements) for the complete source-build dependency list.
+
+The SDK builds static libraries by default. For a shared-library source build on Linux or macOS, add `-DBUILD_SHARED_LIBS=ON`.
+
+### Option 1: vcpkg with the Harness FME registry
+
+The Harness packages are currently installed from the Harness FME registry, not Microsoft's default registry. Microsoft vcpkg supplies third-party dependencies such as curl and zlib.
+
+#### 1. Install vcpkg
+
+Skip this step if you already have vcpkg. These commands use the tested vcpkg release, 2026.10.16:
+
+```sh
+git clone --depth 1 --branch 2026.10.16 https://github.com/microsoft/vcpkg.git
+./vcpkg/bootstrap-vcpkg.sh -disableMetrics
+export VCPKG_ROOT="$PWD/vcpkg"
+```
+
+#### 2. Configure the registry
+
+Create `vcpkg-configuration.json` in your application's root directory:
+
+```json
+{
+  "default-registry": {
+    "kind": "git",
+    "repository": "https://github.com/microsoft/vcpkg",
+    "baseline": "9eec002df1cd109f8f104cd966a763daf9751489"
+  },
+  "registries": [
+    {
+      "kind": "git",
+      "repository": "https://github.com/splitio/split-vcpkg-registry",
+      "baseline": "9cc23f840a5d5dc6a17c45f5a72a8652b5e04cbd",
+      "packages": [
+        "split-commons",
+        "split-client-side"
+      ]
+    }
+  ]
+}
+```
+
+The Harness registry baseline above contains `split-commons` and `split-client-side` 0.3.0. The `packages` list tells vcpkg which registry owns each package; it does not install every package in the list. Your application's `vcpkg.json` selects what to install. `split-commons` is included because it is a dependency of `split-client-side`.
+
+#### 3. Declare and link the SDK
+
+Create `vcpkg.json` beside `vcpkg-configuration.json`:
+
+```json
+{
+  "dependencies": [ "split-client-side" ]
+}
+```
+
+Create or update `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+find_package(split-client-side CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+`split::client_side` carries the include paths, libraries, and transitive dependencies. You do not need a separate `find_package(split-commons)`.
+
+#### 4. Configure and build
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
+cmake --build build --parallel
+```
+
+The first configure downloads and builds dependencies, so it can take several minutes. Later builds can reuse vcpkg's binary cache. Add `-DCMAKE_CXX_STANDARD=20` to the configure command to build as C++20.
+
+### Option 2: CMake FetchContent from a release tag
+
+Use this when your project should fetch the SDK source itself. Pin `GIT_TAG` to a release tag rather than following a moving branch.
+
+Add the following to your application's `CMakeLists.txt`:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+include(FetchContent)
+
+set(SPLIT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SPLIT_SERVER_SIDE OFF CACHE BOOL "" FORCE)
+set(SPLIT_CLIENT_SIDE ON CACHE BOOL "" FORCE)
+set(SPLIT_FETCH_DEPENDENCIES ON CACHE BOOL "" FORCE)
+set(SPLIT_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(split_cpp_client
+    GIT_REPOSITORY https://github.com/splitio/cpp-client.git
+    GIT_TAG split-client-side-v0.3.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(split_cpp_client)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+Then configure and build normally:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+```
+
+CMake clones the tag during the first configure. `SPLIT_FETCH_DEPENDENCIES=ON` downloads pinned dependencies that are not already installed. libcurl and zlib are still required on the system. To upgrade the SDK, change `GIT_TAG` and reconfigure.
+
+### Option 3: Build and install a release tag
+
+Use this when you want to install the SDK once and consume it from several CMake projects.
+
+#### 1. Check out and install the client-side SDK
+
+```sh
+git clone --depth 1 --branch split-client-side-v0.3.0 \
+  https://github.com/splitio/cpp-client.git
+
+cmake -S cpp-client -B cpp-client-build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$PWD/split-sdk" \
+  -DSPLIT_BUILD_TESTS=OFF \
+  -DSPLIT_SERVER_SIDE=OFF \
+  -DSPLIT_CLIENT_SIDE=ON \
+  -DSPLIT_WARNINGS_AS_ERRORS=OFF
+cmake --build cpp-client-build --parallel
+cmake --install cpp-client-build
+```
+
+The install contains `split-commons` and `split-client-side`; the server-side product is excluded. Keep dependency fetching enabled (the default) unless you have installed all source-build dependencies yourself.
+
+#### 2. Consume the installed package
+
+Use this `CMakeLists.txt` in your application:
+
+```cmake
+cmake_minimum_required(VERSION 3.24)
+project(my_app LANGUAGES CXX)
+
+find_package(split-client-side CONFIG REQUIRED)
+
+add_executable(my_app main.cpp)
+target_compile_features(my_app PRIVATE cxx_std_17)
+target_link_libraries(my_app PRIVATE split::client_side)
+```
+
+Point CMake at the install prefix:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_PREFIX_PATH="$PWD/split-sdk"
+cmake --build build --parallel
+```
+
+To install to a system location such as `/opt/split-sdk`, use that as `CMAKE_INSTALL_PREFIX` and `CMAKE_PREFIX_PATH`; administrator permissions may be required. To upgrade, repeat the installation with a newer release tag.
+
+### Using the server-side SDK instead
+
+The installation flow is the same. Substitute the values for the product you need:
+
+| | Client-side | Server-side |
+| --- | --- | --- |
+| vcpkg dependency | `split-client-side` | `split-server-side` |
+| Add to the registry `packages` list | `split-client-side` | `split-server-side` |
+| Release tag | `split-client-side-v0.3.0` | `split-server-side-v0.3.0` |
+| CMake package | `split-client-side` | `split-server-side` |
+| CMake target | `split::client_side` | `split::server_side` |
+| Runtime credential | Client-side SDK key | Server-side SDK key |
+
+Keep `split-commons` in the registry `packages` list for either product. When building from source, set the option for the product you want to `ON` and the other to `OFF`.
+
+### Installation troubleshooting
+
+- **A Split package is not found by vcpkg:** check that `vcpkg-configuration.json` and `vcpkg.json` are beside each other, that the registry baseline is a Harness registry commit, and that each Harness package and its transitive `split-commons` dependency are in the registry `packages` list.
+- **`find_package` cannot find an installed SDK:** pass the same install prefix through `CMAKE_PREFIX_PATH`, and confirm that the requested product was built and installed.
+- **The SDK reports an authentication error:** check that the credential type matches the product. In particular, the client-side SDK requires a client-side key.
+- **Evaluations return `control` or an OpenFeature default:** wait for readiness. The client-side SDK is asynchronous; use `IsReady()` or the `kSdkReady` and `kSdkReadyTimedOut` events.
+- **You need more diagnostics:** set `SPLIT_LOG_LEVEL=debug`, or use `Config::set_log_level(split::LogLevel::kDebug)`. See [Logging](#logging).
+
+For the OpenFeature provider and a complete provider installation example, see the [Harness FME registry install guide](https://github.com/splitio/split-vcpkg-registry/blob/main/docs/install-guide.md).
 
 ## Usage
 
@@ -38,7 +247,7 @@ factory.Destroy();  // flushes impressions, events and telemetry
 
 **Attributes, options and properties.** Every evaluation call takes `const Attributes&` and `const EvaluationOptions&`, and `Track` takes `const Properties&`, all optional: pass a variable or an inline `{{"plan", "pro"}}`, or omit the argument (`{}` says the same). There is no pointer form, so `nullptr` and `&attributes` do not compile.
 
-**Errors.** `Create(...)` never throws, as in the Dart SDK: for an invalid key or configuration it logs the error once and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application starts whatever the SDK does. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` on a server-side factory throws `split::SdkError(kTimeout)` when the SDK is not ready in time. The client-side SDK is asynchronous, like Dart and JavaScript: use `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
+**Errors.** `Create(...)` never throws: for an invalid key or configuration it logs the error once and returns a factory that does nothing (`IsDestroyed()` is true, evaluations return control, `Track` returns false, nothing is sent), so the application can still start. The constructors throw `split::SdkError` instead, and `TryCreate(...)` returns a `split::CreateResult` holding the factory or the error and never throws, for a host that wants the reason without exceptions. `BlockUntilReady` on a server-side factory throws `split::SdkError(kTimeout)` when the SDK is not ready in time. The client-side SDK is asynchronous: use `IsReady()` and the events. An invalid key passed to `client(key)` logs an error and returns a client that does nothing.
 
 The SDK key `localhost` reads definitions from `Config::set_split_file` (JSON, YAML or the legacy `.split` format) and sends nothing. Evaluation uses local memory in standalone and localhost modes. Redis and pluggable consumers perform storage I/O during evaluation, so their latency depends on the backend. Evaluation errors return control or a configured fallback rather than throwing.
 
@@ -51,7 +260,7 @@ The same treatments, configs, details, attributes, flag sets and tracking API, w
 
 auto factory = split::client_side::SplitFactory::Create(client_side_sdk_key, "device-1");
 auto client = factory.client();
-client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags are ready */ });   // no blocking wait, as in Dart and JS
+client.On(split::SdkEvent::kSdkReady, [](auto, auto) { /* flags are ready */ });   // no blocking wait
 client.On(split::SdkEvent::kSdkReadyTimedOut, [](auto, auto) { /* Config::set_ready_timeout passed */ });
 auto treatment = client.GetTreatment("new_checkout");   // control until ready; IsReady() polls
 
@@ -81,7 +290,7 @@ client.Flush();                                               // push impression
 factory.Destroy();
 ```
 
-- **Several keys, one factory** (as in the Dart, JavaScript and Java client SDKs). `factory.client()` is the key the factory was created with; `factory.client(key)` starts serving another key and returns at once. Flags, connection and streaming channel are shared; memberships, readiness and events are per key (no limit on the number of keys, as in Dart and JavaScript). A key is ready when the flags and **its own** memberships are loaded; before that its client returns control and records an impression labeled `not ready`, with readiness available through its events and `IsReady()`. `kSdkReady`, `kSdkReadyTimedOut` and `kSdkUpdate` are delivered per key: a membership change of one key does not wake another key's `kSdkUpdate`; a flag change wakes all. The first key is the only one persisted in the device cache. `Destroy()` on any client flushes and permanently destroys that client without destroying the factory or its other clients. Streaming renews its token whenever the set of keys changes. A key's memberships are fetched in the background with a retry, so a key whose fetch fails does not hold the others back.
+- **Several keys, one factory.** `factory.client()` is the key the factory was created with; `factory.client(key)` starts serving another key and returns at once. Flags, connection and streaming channel are shared; memberships, readiness and events are per key, with no fixed key limit. A key is ready when the flags and **its own** memberships are loaded; before that its client returns control and records an impression labeled `not ready`, with readiness available through its events and `IsReady()`. `kSdkReady`, `kSdkReadyTimedOut` and `kSdkUpdate` are delivered per key: a membership change of one key does not wake another key's `kSdkUpdate`; a flag change wakes all. The first key is the only one persisted in the device cache. `Destroy()` on any client flushes and permanently destroys that client without destroying the factory or its other clients. Streaming renews its token whenever the set of keys changes. A key's memberships are fetched in the background with a retry, so a key whose fetch fails does not hold the others back.
 - The first key is `factory.client().key()`. A client evaluates and tracks for its own key only.
 - To end an identity completely, destroy its client or the factory; a handle to a destroyed client returns control, and requesting the same full key again does not revive it.
 - Flags come from `/splitChanges`; regular and large-segment memberships come from `/memberships/{encoded-key}`. Device mode never requests `/segmentChanges` or `/largeSegmentDefinition`. Readiness requires successful flag and membership synchronization.
@@ -93,18 +302,18 @@ factory.Destroy();
 
 Configure with `cmake -S examples/device -B build-device-sample -DCMAKE_PREFIX_PATH=/opt/split-sdk`, then build with `cmake --build build-device-sample`. Set `SPLIT_DEVICE_SDK_KEY_FILE` to a protected client-side credential file and `SPLIT_DEVICE_MATCHING_KEY` to the approved test identity, then run `build-device-sample/split_device_sample FLAG_NAME`.
 
-#### Where the client-side SDK differs from the documentation or the other SDKs
+#### Client-side behavior details
 
-Each difference is on purpose. `docs/client-side-docs-conformance.md` has the full review.
+These behaviors are intentional. Cross-SDK comparisons are documented in [`docs/client-side-parity.md`](docs/client-side-parity.md) and [`docs/dart-parity-audit.md`](docs/dart-parity-audit.md); [`docs/client-side-docs-conformance.md`](docs/client-side-docs-conformance.md) reviews the public documentation.
 
-- **429 and 408 are retried** like a 5xx, as the Dart SDK does. The Thin clients spec lists 429 as not retried, but it is written for the remote-evaluator thin client; a local-evaluation SDK that gives up on "too many requests" leaves the device without data.
-- **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 s and no separate first-push window. JavaScript and mobile use 30,000 impressions, 500 (JS) or 10,000 (mobile) events and 60 s (JS, Dart) or 1800 s (mobile) pushes. The smaller bounds fit device memory; the short period sends data from short-lived sessions soon.
-- **A failed impressions or events batch is retried once, then dropped**, as in Dart and JavaScript. It is put back and sent again on the next scheduled run; if that fails too it is dropped with a warning. A permanent 4xx (other than 401, 403, 408 and 429) drops it at once; 401 and 403 follow the retry-once-then-drop path. A device that is offline for about two push or refresh periods loses the failed batch (the device default for events is a 10 s push, so about 20 s). `Destroy()` and `Flush()` still try the queued data and leave failures queued. A full queue also drops data.
-- **No blocking wait on the client side.** Like the Dart and JavaScript client SDKs, the client-side SDK is asynchronous: use `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::set_ready_timeout`) or poll `IsReady()`. `BlockUntilReady` exists only on `server_side::SplitFactory`, as in Go, Java, Python and Ruby.
-- **`SplitSDKClientKey` is sent on the SSE stream only** (header and URL), not on REST calls, as in the Python and Rust SDKs this one follows. The Dart, Go and Java clients do not mention it, and it is not checked against the live service.
-- **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones. The JavaScript documentation says a listener attached afterwards is never called; the SDK events specification and Dart replay, and this SDK follows them.
-- **`server_side::SplitClient::Destroy()` destroys the whole factory.** Dart's server-side client only flushes and closes itself, but here the server-side client is a thin view over the factory, so there is nothing smaller to destroy; the Java and Go clients' `destroy()` behave the same way. The key-bound `client_side::SplitClient` does what Dart's client does and ends only its own key.
-- **No signal handler is installed.** The Dart server-side SDK installs SIGTERM and SIGINT handlers by default that destroy the factory. A C++ library that replaced a process-wide handler would take over a decision that belongs to the application, so call `Destroy()` from your own handler (from a thread the handler starts, not the signal context) or before `main` returns. Until `Destroy()` the queued impressions and events of a killed process are lost.
+- **429 and 408 are retried like a 5xx.** This lets local evaluation tolerate transient throttling or interruption instead of leaving the device without flag data.
+- **Device queue and push defaults** are 10,000 impressions, 10,000 events, an event push every 10 seconds, and no separate first-push window. The bounds fit device memory, and the short push period sends data from short-lived sessions promptly.
+- **A failed impressions or events batch is retried once, then dropped.** It is put back and sent again on the next scheduled run; if that fails too it is dropped with a warning. A permanent 4xx (other than 401, 403, 408 and 429) drops it at once; 401 and 403 follow the retry-once-then-drop path. A device that is offline for about two push or refresh periods loses the failed batch (the device default for events is a 10-second push, so about 20 seconds). `Destroy()` and `Flush()` still try the queued data and leave failures queued. A full queue also drops data.
+- **No blocking wait on the client side.** The client-side SDK is asynchronous: use `On(kSdkReady)` / `On(kSdkReadyTimedOut)` (`Config::set_ready_timeout`) or poll `IsReady()`. `BlockUntilReady` exists only on `server_side::SplitFactory`.
+- **`SplitSDKClientKey` is sent on the SSE stream only**, in its header and URL, not on REST calls.
+- **Late handlers are replayed the readiness events they missed**: `kSdkReady` and `kSdkReadyFromCache` once fired, `kSdkReadyTimedOut` only while the key is not ready, and never `kSdkUpdate`. Each late handler is called alone, in registration order after the earlier ones.
+- **Client and factory destruction have different scopes.** `server_side::SplitClient::Destroy()` destroys the whole factory. A key-bound `client_side::SplitClient::Destroy()` ends only its own key, leaving the factory and other clients operational.
+- **No signal handler is installed.** Call `Destroy()` from your own handler (from a thread the handler starts, not the signal context) or before `main` returns. Until `Destroy()` the queued impressions and events of a killed process are lost.
 - **Several handlers per event** are kept and called in registration order; a handler that throws is logged and does not stop the others. `kSdkReady` and `kSdkReadyFromCache` carry `initial_cache_load` and `last_update_timestamp`, and `kSdkUpdate` for a membership or segment change carries `kSegmentsUpdate` with no names (see `EventMetadata`).
 
 ### Lifecycle and processes
@@ -172,34 +381,17 @@ An explicit HTTP proxy URL must start with `http://` or `https://`. Invalid prox
 
 ### OpenFeature
 
-The provider has moved to the separate `split-openfeature-provider-cpp` repository. It is no longer built or installed
-by this repository, and this repository no longer provides the `SPLIT_OPENFEATURE` option, the `openfeature` install
-component, or OpenFeature Conan and vcpkg options.
+The provider lives in the separate [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client) repository. Install `split-openfeature-client` with vcpkg and link `split::openfeature_client`; vcpkg brings in `split-client-side`, `split-commons`, `openfeature-cpp-sdk`, and the provider's other dependencies.
 
-To migrate, install `split-commons` and the product you use from this repository, then build the provider from
-`split-openfeature-provider-cpp` and link its `split::openfeature` target. The provider API remains
-`split::SplitProvider` from `split/openfeature.hpp` and works with either product's factory.
+The provider API is `split::client_side::OpenFeatureProvider` from `<split/openfeature/client_side.hpp>`. For complete installation and evaluation instructions, use the [Harness FME registry install guide](https://github.com/splitio/split-vcpkg-registry/blob/main/docs/install-guide.md).
 
-## Use it from CMake
+## CMake package details
 
-Install the SDK, then find it as a CMake package:
+The [installation methods](#installation) above provide the same product targets. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), and segment definitions. `split::client_side` adds per-key memberships, the persistent cache, and several keys per factory. Link the product you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the other product's symbols are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
 
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release   # add -DBUILD_SHARED_LIBS=ON for a shared library
-cmake --build build
-cmake --install build --prefix /opt/split-sdk
-```
+Each library is a separately versioned CMake package (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
 
-```cmake
-find_package(split-server-side CONFIG REQUIRED)   # or split-client-side; finds split-commons for you
-target_link_libraries(my_service PRIVATE split::server_side)   # or split::client_side
-```
-
-The library is split the way the Dart SDK is. `split::commons` holds what both products share (evaluation, synchronization, streaming, recording) and is linked for you. `split::server_side` adds localhost mode, consumer mode (Redis and storage wrappers), segment definitions. `split::client_side` adds per-key memberships, the persistent cache and several keys per factory. Link the one you use: a program that links only `split::client_side` carries none of the server-side code, and a build test (`split_link_*`) checks that the symbols of the other product are absent. Linking both into one program works too. In the build tree (`add_subdirectory`, `FetchContent`) `split::sdk` is shorthand for both; it is not installed. A product can be left out of the build with `-DSPLIT_SERVER_SIDE=OFF` or `-DSPLIT_CLIENT_SIDE=OFF` (the tests need both).
-
-Configure the consumer with `-DCMAKE_PREFIX_PATH=/opt/split-sdk`. Like the Dart SDK's three packages, each library is its own CMake package with its own version (`versions/`): `split-commons` (`lib/cmake/split-commons`, the shared headers in `include/split`, the licence and notices), `split-server-side` (`include/split/server_side.hpp`, `include/split/server_side/`) and `split-client-side` (`include/split/client_side.hpp`, `include/split/client_side/`). Both product packages depend on `split-commons` at the version they were built against. `find_package(split-server-side CONFIG REQUIRED)` fails when that product was not built or not installed.
-
-Conan 2 recipes and vcpkg overlay ports for the three packages are in [`packaging/`](packaging/README.md).
+Conan 2 recipes and vcpkg overlay ports for building this checkout are in [`packaging/`](packaging/README.md). For released vcpkg packages, use the [Harness FME registry](#option-1-vcpkg-with-the-harness-fme-registry) instead of the overlay ports.
 
 The install has one component per library (`commons`, `server_side`, and `client_side`), so a product can be installed without the other: `cmake --install build --component commons` followed by `--component server_side`. `tools/package-release.sh commons build` creates the commons archive, and `tools/package-release.sh server_side build` (or `client_side`) creates a separate product archive with a checksum and a `MANIFEST.txt` that records the required commons version. Install the commons and product archives separately and expose both prefixes through `CMAKE_PREFIX_PATH`. Each archive contains only its named component.
 
@@ -271,7 +463,7 @@ A release needs all of these on the release commit:
 
 1. Every CI `test` job passes: unit tests and the full conformance suite with no skipped case files, under AddressSanitizer and UndefinedBehaviorSanitizer on Linux and macOS, ThreadSanitizer on Linux, C++17 and GCC 11 with C++20, and MSVC.
 2. Every CI `package` job passes: static and shared installs on Linux and macOS, static on Windows, each installed whole and per product and consumed through `find_package` by `examples/offline` (server-side) and `examples/device` (client-side). Shared builds must also pass the dependency-symbol and mixed-process isolation checks.
-3. The `versions/` file of each library being released (`commons`, `server_side`, `client_side`) holds the release version. Each library is versioned on its own, as in the Dart SDK; see `versions/README.md`.
+3. The `versions/` file of each library being released (`commons`, `server_side`, `client_side`) holds the release version. Each library is versioned independently; see `versions/README.md`.
 4. The approved Apache 2.0 project licence is included in the repository and installed package, and distribution is approved separately.
 5. Third-party notices are complete for the package being distributed. Bundled dependencies are installed and checked by `split_package`. Notices for system dependencies listed in `THIRD-PARTY.txt` must be supplied separately, and nobody has reviewed whether that set is complete.
 6. Redis integration tests pass with required single-node, Sentinel, Cluster and TLS fixtures; missing fixtures must fail the required-fixture job rather than count as passes.

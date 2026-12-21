@@ -13,7 +13,7 @@ This guide builds `split-commons`, `split-client-side`, and `split-server-side` 
 | Conan | A package in the Conan cache | The separate `split-commons` package satisfying the product's compatible range |
 | vcpkg | Files installed in the selected triplet's installation tree | The separate `split-commons` port in the same installation tree |
 
-**Important:** `tools/package-release.sh` accepts `commons`, `client_side`, or `server_side` and includes only that component in each archive. The OpenFeature provider is released from the separate `split-openfeature-provider-cpp` repository.
+**Important:** `tools/package-release.sh` accepts `commons`, `client_side`, or `server_side` and includes only that component in each archive. The OpenFeature provider is released separately from [`split-openfeature-provider-cpp-client`](https://github.com/splitio/split-openfeature-provider-cpp-client) and is packaged as `split-openfeature-client` in the Harness FME vcpkg registry.
 
 ## Prerequisites
 

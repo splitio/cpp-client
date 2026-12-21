@@ -14,18 +14,28 @@ work="$(mktemp -d /tmp/split-package-acceptance.XXXXXX)"
 original_commons="$(tr -d '[:space:]' <"$root/versions/commons")"
 original_client="$(tr -d '[:space:]' <"$root/versions/client_side")"
 original_server="$(tr -d '[:space:]' <"$root/versions/server_side")"
-original_port_version="$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$root/packaging/vcpkg/ports/split-commons/vcpkg.json")"
+commons_manifest="$root/packaging/vcpkg/ports/split-commons/vcpkg.json"
+original_port_field=version
+original_port_version="$(sed -n 's/^  "version": "\([^"]*\)",$/\1/p' "$commons_manifest")"
+if [[ -z "$original_port_version" ]]; then
+    original_port_field=version-semver
+    original_port_version="$(sed -n 's/^  "version-semver": "\([^"]*\)",$/\1/p' "$commons_manifest")"
+fi
 # restore() writes this value back, so an unread version would blank the tracked file.
 if [[ -z "$original_port_version" ]]; then
     rm -rf "$work"
     echo "ERROR: could not read the version from packaging/vcpkg/ports/split-commons/vcpkg.json" >&2
     exit 1
 fi
+set_port_version() {
+    sed -i.bak 's/^  "'"$original_port_field"'": ".*",$/  "'"$original_port_field"'": "'"$1"'",/' "$commons_manifest" && rm -f "$commons_manifest.bak"
+}
+
 restore() {
     status=$?
     trap - EXIT
     printf '%s\n' "$original_commons" >"$root/versions/commons"
-    sed -i.bak 's/^  "version": ".*",$/  "version": "'"$original_port_version"'",/' "$root/packaging/vcpkg/ports/split-commons/vcpkg.json" && rm -f "$root/packaging/vcpkg/ports/split-commons/vcpkg.json.bak"
+    set_port_version "$original_port_version"
     if [[ "$status" -ne 0 ]]; then
         for log in "$work"/*.log; do
             [[ -f "$log" ]] || continue
@@ -381,14 +391,14 @@ vcpkg)
     expect_missing server_side "$install_root/$triplet/share/split-server-side"
 
     printf '9.9.9\n' >"$root/versions/commons"
-    sed -i.bak 's/^  "version": ".*",$/  "version": "9.9.9",/' "$root/packaging/vcpkg/ports/split-commons/vcpkg.json" && rm -f "$root/packaging/vcpkg/ports/split-commons/vcpkg.json.bak"
+    set_port_version 9.9.9
     incompatible_root="$work/vcpkg-incompatible"
     vcpkg install split-commons \
         --overlay-ports="$root/packaging/vcpkg/ports" --x-install-root="$incompatible_root"
     expect_incompatible client_side "$install_root/$triplet/share/split-client-side" "$incompatible_root/$triplet/share/split-commons"
     expect_incompatible server_side "$install_root/$triplet/share/split-server-side" "$incompatible_root/$triplet/share/split-commons"
     printf '%s\n' "$original_commons" >"$root/versions/commons"
-    sed -i.bak 's/^  "version": ".*",$/  "version": "'"$original_port_version"'",/' "$root/packaging/vcpkg/ports/split-commons/vcpkg.json" && rm -f "$root/packaging/vcpkg/ports/split-commons/vcpkg.json.bak"
+    set_port_version "$original_port_version"
     ;;
 esac
 printf 'PASS: %s packaging acceptance\n' "$method"

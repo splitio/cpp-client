@@ -30,7 +30,8 @@ restore() {
 }
 trap restore EXIT
 
-IFS=. read -r major minor patch <<<"$original_commons"
+base_version="${original_commons%%-*}"
+IFS=. read -r major minor patch <<<"$base_version"
 if [[ "$major" == 0 ]]; then
     compatible="$major.$minor.$((patch + 1))"
     incompatible="$major.$((minor + 1)).0"

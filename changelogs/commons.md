@@ -3,7 +3,7 @@
 The core both products share: evaluation, synchronization, streaming, impression and event recording, and the
 factory machinery. Versioned in `versions/commons`. A product requires the commons version it was built with.
 
-## 0.3.0 (beta)
+## 0.3.0-beta
 
 - Logging for production. New in the public API: `Config::set_log_level` with `split::LogLevel` (`kNone` added after
   `kError`), `Config::set_log_handler` with `split::LogRecord` and `split::LogHandler` for structured logging, and

@@ -4,7 +4,7 @@ The client-side product: a client-side SDK key, a client bound to one key, sever
 readiness and events, persistent cache. Versioned in `versions/client_side`; reports `cpp_st-<version>` to the
 service. Requires `split-commons`.
 
-## 0.3.0 (beta)
+## 0.3.0-beta
 
 - Requires `split-commons` 0.3.0. Soname `0.3`. Logging for production: log level, structured log handler, runtime
   level changes and the `SPLIT_LOG_LEVEL` variable (see the commons changelog). No API changes in this product.

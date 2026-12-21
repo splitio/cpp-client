@@ -21,7 +21,7 @@ std::string DeclaredVersion(const std::string& library) {
     return line;
 }
 
-const std::regex kVersionForm(R"(\d+\.\d+\.\d+)");
+const std::regex kVersionForm(R"(\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)");
 
 }  // namespace
 
@@ -54,7 +54,7 @@ SPLIT_TEST(each_flavor_has_its_own_well_formed_sdk_version) {
     CHECK_EQ(client, "cpp_st-" + std::string(split::ClientSideVersion()));
     CHECK_EQ(server, "cpp_mt-" + std::string(split::ServerSideVersion()));
     CHECK(client != server);
-    const std::regex form(R"(cpp_(st|mt)-\d+\.\d+\.\d+)");
+    const std::regex form(R"(cpp_(st|mt)-\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)");
     CHECK(std::regex_match(client, form));
     CHECK(std::regex_match(server, form));
 }

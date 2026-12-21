@@ -10,11 +10,14 @@ include(GNUInstallDirs)
 # package has its own pubspec version. There is no single SDK version.
 foreach(_split_library IN ITEMS commons server_side client_side)
     file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library} _split_version LIMIT_COUNT 1)
-    if(NOT _split_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
-        message(FATAL_ERROR "versions/${_split_library} must hold <major>.<minor>.<patch>, found '${_split_version}'")
+    if(NOT _split_version MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$")
+        message(FATAL_ERROR "versions/${_split_library} must hold <major>.<minor>.<patch> with an optional prerelease suffix, found '${_split_version}'")
     endif()
     string(TOUPPER ${_split_library} _split_upper)
+    set(_split_version_string "${_split_version}")
+    string(REGEX MATCH "^[0-9]+\.[0-9]+\.[0-9]+" _split_version "${_split_version_string}")
     set(SPLIT_${_split_upper}_VERSION ${_split_version})
+    set(SPLIT_${_split_upper}_VERSION_STRING ${_split_version_string})
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/versions/${_split_library})
 endforeach()
 
@@ -162,7 +165,7 @@ add_library(split::commons ALIAS split_commons)
 # Each library's version has one source: its file in versions/. Each product's version.cpp builds its own
 # "cpp_st-<version>" or "cpp_mt-<version>" from it (see include/split/version.hpp).
 set_source_files_properties(src/version.cpp PROPERTIES
-    COMPILE_DEFINITIONS "SPLIT_COMMONS_VERSION_STRING=\"${SPLIT_COMMONS_VERSION}\"")
+    COMPILE_DEFINITIONS "SPLIT_COMMONS_VERSION_STRING=\"${SPLIT_COMMONS_VERSION_STRING}\"")
 set_target_properties(split_commons PROPERTIES EXPORT_NAME commons)
 
 target_include_directories(split_commons
@@ -225,7 +228,7 @@ if(SPLIT_SERVER_SIDE)
         src/server_side/segment_definitions.cpp
         src/server_side/version.cpp)
     set_source_files_properties(src/server_side/version.cpp PROPERTIES
-        COMPILE_DEFINITIONS "SPLIT_SERVER_SIDE_VERSION_STRING=\"${SPLIT_SERVER_SIDE_VERSION}\"")
+        COMPILE_DEFINITIONS "SPLIT_SERVER_SIDE_VERSION_STRING=\"${SPLIT_SERVER_SIDE_VERSION_STRING}\"")
     list(APPEND SPLIT_PRODUCT_TARGETS split_server_side)
     list(APPEND SPLIT_PRODUCT_COMPONENTS server_side)
     if(SPLIT_HIREDIS_TARGET)
@@ -251,7 +254,7 @@ if(SPLIT_CLIENT_SIDE)
         src/client_side/memberships.cpp
         src/client_side/version.cpp)
     set_source_files_properties(src/client_side/version.cpp PROPERTIES
-        COMPILE_DEFINITIONS "SPLIT_CLIENT_SIDE_VERSION_STRING=\"${SPLIT_CLIENT_SIDE_VERSION}\"")
+        COMPILE_DEFINITIONS "SPLIT_CLIENT_SIDE_VERSION_STRING=\"${SPLIT_CLIENT_SIDE_VERSION_STRING}\"")
     list(APPEND SPLIT_PRODUCT_TARGETS split_client_side)
     list(APPEND SPLIT_PRODUCT_COMPONENTS client_side)
 endif()

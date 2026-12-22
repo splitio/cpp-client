@@ -1,3 +1,5 @@
+cmake_policy(SET CMP0057 NEW)
+
 # Installs the built SDK and consumes it with find_package alone, three ways: everything at once, each
 # product with a separate commons install (matching the separate release archives), and separate prefixes.
 # The other product must be absent. Run with cmake -P and -DBUILD_DIR, -DPREFIX, -DSAMPLE_DIR, -DWORK_DIR,

@@ -88,8 +88,13 @@ void SdkRedis() {
         error = e.what();
     }
     // The message comes from the bundled hiredis's connect.
-    Expect(error.find("could not connect") != std::string::npos && error.find("refused") != std::string::npos,
-           "the SDK's hiredis reports the refused connection: " + error);
+    bool refused = error.find("could not connect") != std::string::npos && error.find("refused") != std::string::npos;
+#ifdef __APPLE__
+    // macOS hiredis can surface its TCP_NODELAY error after a refused nonblocking connect.
+    refused = refused || (error.find("could not connect") != std::string::npos &&
+                          error.find("TCP_NODELAY") != std::string::npos);
+#endif
+    Expect(refused, "the SDK's hiredis reports the refused connection: " + error);
 }
 #endif
 

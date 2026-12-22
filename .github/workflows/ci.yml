@@ -1,9 +1,7 @@
 name: CI
 
+# Harness pipelines are the required contributor checks. Manual dispatch is retained for diagnostics only.
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:

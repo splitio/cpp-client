@@ -499,6 +499,12 @@ void AddHeaderLines(Easy& easy, const Headers& headers) {
     }
 }
 
+void SetUrl(CURL* h, const std::string& url) {
+    curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+    // Target keys are URL components, not navigation: preserve encoded "." and ".." segments.
+    curl_easy_setopt(h, CURLOPT_PATH_AS_IS, 1L);
+}
+
 // Set at runtime for every request, not only at compile time: the request and every redirect target use https when
 // the URL is https (the SDK key is never sent in cleartext after a redirect), and http or https when the URL is
 // http (a localhost or test server). The _STR options need libcurl 7.85; older versions use the bitmask options.
@@ -633,9 +639,7 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
     AddHeaderLines(easy, RequestHeaders(s.hook, s.logger, s.sdk_key, extra));
 
     char errbuf[CURL_ERROR_SIZE] = {0};
-    curl_easy_setopt(h, CURLOPT_URL, url.c_str());
-    // Target keys are URL components, not navigation: preserve encoded "." and ".." segments.
-    curl_easy_setopt(h, CURLOPT_PATH_AS_IS, 1L);
+    SetUrl(h, url);
     curl_easy_setopt(h, CURLOPT_SHARE, Shared().handle);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h, CURLOPT_HTTPHEADER, easy.headers);

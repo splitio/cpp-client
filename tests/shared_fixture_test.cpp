@@ -35,6 +35,7 @@
 #include "check.hpp"
 #include "core/json.hpp"
 #include "mock_server.hpp"
+#include "runtime/environment.hpp"
 #include "split/client_side.hpp"
 
 using namespace std::chrono_literals;
@@ -92,7 +93,7 @@ void ToWireFormat(Json& node) {
     for (auto& [name, child] : node.items()) ToWireFormat(child);
 }
 
-bool NormalizeToWireFormat() { return std::getenv("SPLIT_DART_FIXTURES_NORMALIZE") != nullptr; }
+bool NormalizeToWireFormat() { return split::runtime::GetEnv("SPLIT_DART_FIXTURES_NORMALIZE") != nullptr; }
 
 // The backend of one suite, like Dart's MockBackend.stubFromFixtures.
 class FixtureBackend {
@@ -253,7 +254,7 @@ const KnownDifference kKnown[] = {
 
 // Reports each difference, as a failure unless it is a known one, and each known entry that no longer differs.
 void ReportDiffs(const std::string& suite, const Json& cases, Tally& tally) {
-    const bool strict = std::getenv("SPLIT_DART_FIXTURES_STRICT") != nullptr;
+    const bool strict = split::runtime::GetEnv("SPLIT_DART_FIXTURES_STRICT") != nullptr;
     std::set<const KnownDifference*> still_differ;
     for (const auto& d : diffs) {
         const std::string flag = cases[d.index].at("flagName");

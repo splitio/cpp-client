@@ -16,8 +16,8 @@ namespace split::runtime {
 // host.arch, and nothing that identifies a person or a machine.
 std::string DescribeEnvironment();
 
-// Read an environment variable. MSVC uses a thread-local copy and frees the _dupenv_s allocation;
-// other platforms use std::getenv. The returned pointer is valid until the next call on this thread.
+// Read an environment variable. MSVC uses thread-local copies and frees the _dupenv_s allocation;
+// other platforms use std::getenv. A returned pointer is valid until the next read of the same variable on this thread.
 const char* GetEnv(const char* name);
 
 // The effective configuration of a factory on one line, with secrets removed: the SDK key keeps only its last four

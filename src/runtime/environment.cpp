@@ -4,6 +4,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <thread>
 
 #include "split/version.hpp"
@@ -33,9 +34,10 @@ const char* GetEnv(const char* name) {
 #ifdef _MSC_VER
     char* raw = nullptr;
     size_t size = 0;
-    if (_dupenv_s(&raw, &size, name) != 0) return nullptr;
-    static thread_local std::string copy;
-    copy = raw == nullptr ? "" : raw;
+    if (_dupenv_s(&raw, &size, name) != 0 || raw == nullptr) return nullptr;
+    static thread_local std::map<std::string, std::string> copies;
+    auto& copy = copies[name];
+    copy = raw;
     std::free(raw);
     return copy.c_str();
 #else

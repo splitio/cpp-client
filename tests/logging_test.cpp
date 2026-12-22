@@ -37,7 +37,7 @@ namespace {
 class ScopedLogLevelEnv {
 public:
     explicit ScopedLogLevelEnv(const char* value) {
-        if (const char* old = std::getenv("SPLIT_LOG_LEVEL")) old_ = old;
+        if (const char* old = split::runtime::GetEnv("SPLIT_LOG_LEVEL")) old_ = old;
         Set(value);
     }
     ~ScopedLogLevelEnv() { Set(old_ ? old_->c_str() : nullptr); }
@@ -97,6 +97,36 @@ SPLIT_TEST(logging_parse_log_level_accepts_the_documented_names) {
     CHECK(!ParseLogLevel(""));
     CHECK(!ParseLogLevel("verbose"));
     CHECK(!ParseLogLevel("3"));
+}
+
+SPLIT_TEST(environment_getenv_preserves_values_and_reports_missing_variables) {
+    constexpr const char* kName = "SPLIT_TEST_GETENV";
+    constexpr const char* kOtherName = "SPLIT_TEST_GETENV_OTHER";
+    const auto set = [](const char* name, const char* value) {
+#if defined(_WIN32)
+        CHECK_EQ(_putenv_s(name, value ? value : ""), 0);
+#else
+        if (value) {
+            CHECK_EQ(setenv(name, value, 1), 0);
+        } else {
+            CHECK_EQ(unsetenv(name), 0);
+        }
+#endif
+    };
+    set(kName, nullptr);
+    set(kOtherName, nullptr);
+    CHECK(split::runtime::GetEnv(kName) == nullptr);
+    set(kName, "value");
+    set(kOtherName, "other");
+    const char* value = split::runtime::GetEnv(kName);
+    const char* other = split::runtime::GetEnv(kOtherName);
+    CHECK(value != nullptr);
+    CHECK(other != nullptr);
+    CHECK_EQ(std::string(value), "value");
+    CHECK_EQ(std::string(other), "other");
+    set(kName, nullptr);
+    set(kOtherName, nullptr);
+    CHECK(split::runtime::GetEnv(kName) == nullptr);
 }
 
 SPLIT_TEST(logging_stderr_line_has_timestamp_level_factory_thread_and_component) {

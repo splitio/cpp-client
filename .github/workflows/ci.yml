@@ -127,7 +127,7 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Require fatal undefined-behavior checks
-        if: ${{ matrix.sanitizer == 'address' || matrix.sanitizer == 'undefined' }}
+        if: ${{ env.EFFECTIVE_SANITIZER == 'address' || env.EFFECTIVE_SANITIZER == 'undefined' }}
         run: ctest --test-dir build -R "^split_ubsan_failure$" --output-on-failure --no-tests=error
   # Installs a Release build into a prefix outside the checkout and builds examples/offline against
   # it with find_package(split-server-side CONFIG REQUIRED) alone (the split_package test, which also

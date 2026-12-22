@@ -3,10 +3,12 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "core/json.hpp"
@@ -17,6 +19,17 @@
 #include "runtime/storage.hpp"
 
 namespace split::runtime {
+
+namespace detail {
+
+using CacheStatusProbe = std::filesystem::file_status (*)(const std::filesystem::path&, std::error_code&);
+
+// The error to report for an unreadable cache path, or nullopt for confirmed absence beneath directories.
+// The probe is an internal test seam for deterministic filesystem errors; production passes std::filesystem::status.
+std::optional<std::error_code> CacheLoadError(const std::filesystem::path& path, std::error_code error,
+                                              CacheStatusProbe probe);
+
+}  // namespace detail
 
 // Client-side persistent cache. Like the Harness mobile and browser SDKs it keeps the last
 // synchronized rollout plan on the device, so a restart can evaluate immediately (and offline)

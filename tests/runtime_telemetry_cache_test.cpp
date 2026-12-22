@@ -105,3 +105,21 @@ SPLIT_TEST(device_cache_load_reports_filesystem_errors_other_than_a_missing_file
     if (!lines.empty()) CHECK(lines[0].find("could not read the cache file (") != std::string::npos);
     std::filesystem::remove_all(directory);
 }
+
+SPLIT_TEST(device_cache_load_error_preserves_unexpected_ancestor_probe_failures) {
+    const auto missing = std::make_error_code(std::errc::no_such_file_or_directory);
+    const auto denied = detail::CacheLoadError(
+        "/tmp/cache/file.json", missing, +[](const std::filesystem::path&, std::error_code& ec) {
+            ec = std::make_error_code(std::errc::permission_denied);
+            return std::filesystem::file_status{};
+        });
+    CHECK(denied.has_value());
+    if (denied) CHECK_EQ(denied->value(), static_cast<int>(std::errc::permission_denied));
+
+    const auto absent = detail::CacheLoadError(
+        "/tmp/cache/file.json", missing, +[](const std::filesystem::path&, std::error_code& ec) {
+            ec = std::make_error_code(std::errc::no_such_file_or_directory);
+            return std::filesystem::file_status{};
+        });
+    CHECK(!absent.has_value());
+}

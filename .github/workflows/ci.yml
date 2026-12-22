@@ -51,8 +51,16 @@ jobs:
       - name: Resolve the optional conformance suite
         id: conformance
         shell: bash
+        env:
+          SPLIT_CONFORMANCE_REPO: ${{ vars.SPLIT_CONFORMANCE_REPO }}
+          SPLIT_CONFORMANCE_REF: ${{ vars.SPLIT_CONFORMANCE_REF }}
         run: |
-          if [[ -z "${{ vars.SPLIT_CONFORMANCE_REPO }}" || -z "${{ vars.SPLIT_CONFORMANCE_REF }}" ]]; then
+          if [[ -n "$SPLIT_CONFORMANCE_REPO" && -z "$SPLIT_CONFORMANCE_REF" ]] ||
+             [[ -z "$SPLIT_CONFORMANCE_REPO" && -n "$SPLIT_CONFORMANCE_REF" ]]; then
+            echo "::error::SPLIT_CONFORMANCE_REPO and SPLIT_CONFORMANCE_REF must be set together."
+            exit 1
+          fi
+          if [[ -z "$SPLIT_CONFORMANCE_REPO" ]]; then
             echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::notice::SPLIT_CONFORMANCE_REPO/REF are not set; running available tests without the external conformance suite."
           else

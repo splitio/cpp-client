@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "server_side/redis.hpp"
 
 #include <algorithm>
@@ -693,7 +699,7 @@ void RedisBackend::write(const std::vector<Write>& writes) {
             ++n;
             for (std::size_t i = 0; i < w.items.size(); i += kMaxPush) {
                 RedisCommand push{"RPUSH", k};
-                const auto end = (std::min)(w.items.size(), i + kMaxPush);
+                const auto end = std::min(w.items.size(), i + kMaxPush);
                 push.insert(push.end(), w.items.begin() + static_cast<std::ptrdiff_t>(i),
                             w.items.begin() + static_cast<std::ptrdiff_t>(end));
                 cmds.push_back(std::move(push));

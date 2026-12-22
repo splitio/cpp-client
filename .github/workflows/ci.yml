@@ -77,12 +77,44 @@ jobs:
           echo "CMAKE_TOOLCHAIN_FILE=$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" >> "$GITHUB_ENV"
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: ${{ matrix.compiler == 'msvc' }}
+      - name: Select the sanitizer
+        shell: bash
+        run: echo "EFFECTIVE_SANITIZER=${{ matrix.sanitizer }}" >> "$GITHUB_ENV"
+      # Some macOS runners cannot start ASan even with the checked-in dyld shim. Probe it before
+      # configuring so those runners still execute the normal tests instead of failing at process startup.
+      - name: Probe the macOS ASan runtime
+        if: ${{ runner.os == 'macOS' && matrix.sanitizer == 'address' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/asan-probe"
+          mkdir -p "$work"
+          printf 'int main() { return 0; }\n' > "$work/probe.cpp"
+          clang++ -std=c++17 -fsanitize=address -g "$work/probe.cpp" -o "$work/probe"
+          clang -shared -fPIC cmake/asan-dyld-shim.c -o "$work/libasan-shim.dylib"
+          if ! python3 - "$work/probe" "$work/libasan-shim.dylib" <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          env = dict(os.environ)
+          env["DYLD_INSERT_LIBRARIES"] = sys.argv[2]
+          try:
+              result = subprocess.run([sys.argv[1]], env=env, timeout=20)
+              raise SystemExit(result.returncode)
+          except subprocess.TimeoutExpired:
+              raise SystemExit(1)
+          PY
+          then
+            echo "EFFECTIVE_SANITIZER=" >> "$GITHUB_ENV"
+            echo "::warning::ASan cannot start on this macOS runner; running tests without it. Linux ASan coverage remains enabled."
+          fi
       - name: Configure
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Debug
           -DSPLIT_WARNINGS_AS_ERRORS=ON
-          -DSPLIT_SANITIZER=${{ matrix.sanitizer }}
+          -DSPLIT_SANITIZER=${{ env.EFFECTIVE_SANITIZER }}
           -DSPLIT_CONFORMANCE_DIR=${{ github.workspace }}/rust-client/conformance
           -DSPLIT_REQUIRE_CONFORMANCE=${{ steps.conformance.outputs.available }}
           -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std || 17 }}

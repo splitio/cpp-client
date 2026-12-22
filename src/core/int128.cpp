@@ -1,6 +1,7 @@
 #include "core/int128.hpp"
 
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace split::core {
@@ -144,7 +145,7 @@ std::optional<std::int64_t> Int128::ToI64() const noexcept {
         return std::nullopt;
     }
     if (lo_ == kI64Max + 1) {
-        return static_cast<std::int64_t>(-kI64Max - 1);
+        return std::numeric_limits<std::int64_t>::min();
     }
     return -static_cast<std::int64_t>(lo_);
 }

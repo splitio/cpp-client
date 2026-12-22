@@ -6,6 +6,7 @@
 #include <pthread.h>
 #endif
 
+#include "runtime/environment.hpp"
 #include "runtime/flavor.hpp"
 #include "sdk/inner.hpp"
 #include "split/version.hpp"
@@ -171,8 +172,8 @@ core::Json ToJson(const std::map<std::string, Value>& map) {
 }
 
 std::string HomeDirectory() {
-    if (const char* home = std::getenv("HOME"); home && *home) return home;
-    if (const char* profile = std::getenv("USERPROFILE"); profile && *profile) return profile;
+    if (const char* home = runtime::GetEnv("HOME"); home && *home) return home;
+    if (const char* profile = runtime::GetEnv("USERPROFILE"); profile && *profile) return profile;
     return ".";
 }
 

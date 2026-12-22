@@ -2,6 +2,7 @@
 
 #include <curl/curl.h>
 
+#include <cstdlib>
 #include <fstream>
 #include <thread>
 
@@ -27,6 +28,20 @@
 #endif
 
 namespace split::runtime {
+
+const char* GetEnv(const char* name) {
+#ifdef _MSC_VER
+    char* raw = nullptr;
+    size_t size = 0;
+    if (_dupenv_s(&raw, &size, name) != 0) return nullptr;
+    static thread_local std::string copy;
+    copy = raw == nullptr ? "" : raw;
+    std::free(raw);
+    return copy.c_str();
+#else
+    return std::getenv(name);
+#endif
+}
 
 namespace {
 

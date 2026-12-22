@@ -78,7 +78,7 @@ SPLIT_TEST(device_cache_load_reports_filesystem_errors_other_than_a_missing_file
     Logger logger([&lines](LogLevel, const std::string& message) { lines.push_back(message); });
 
     CacheConfig missing;
-    missing.directory = directory.string();
+    missing.directory = (directory / "absent-parent" / "cache").string();
     DeviceCache first_run(missing, {"sdk", "dev", ""}, logger);
     CHECK(!first_run.Load(1'000'000).has_value());
     CHECK(lines.empty());
@@ -92,6 +92,15 @@ SPLIT_TEST(device_cache_load_reports_filesystem_errors_other_than_a_missing_file
     unreachable.directory = blocker.string();
     DeviceCache broken(unreachable, {"sdk", "dev", ""}, logger);
     CHECK(!broken.Load(1'000'000).has_value());
+    CHECK_EQ(lines.size(), static_cast<std::size_t>(1));
+    if (!lines.empty()) CHECK(lines[0].find("could not read the cache file (") != std::string::npos);
+
+    // A regular file above, rather than exactly at, the configured directory is also a path error.
+    lines.clear();
+    CacheConfig nested_unreachable;
+    nested_unreachable.directory = (blocker / "child" / "cache").string();
+    DeviceCache nested_broken(nested_unreachable, {"sdk", "dev", ""}, logger);
+    CHECK(!nested_broken.Load(1'000'000).has_value());
     CHECK_EQ(lines.size(), static_cast<std::size_t>(1));
     if (!lines.empty()) CHECK(lines[0].find("could not read the cache file (") != std::string::npos);
     std::filesystem::remove_all(directory);

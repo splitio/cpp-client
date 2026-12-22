@@ -121,6 +121,19 @@ std::int64_t IntegerAt(const core::Json& object, const char* name, std::int64_t 
     return fallback;
 }
 
+bool HasNonDirectoryAncestor(const fs::path& path) {
+    fs::path current = path.parent_path();
+    while (!current.empty()) {
+        std::error_code ec;
+        const auto status = fs::status(current, ec);
+        if (!ec && fs::exists(status)) return !fs::is_directory(status);
+        const fs::path parent = current.parent_path();
+        if (parent == current) break;
+        current = parent;
+    }
+    return false;
+}
+
 }  // namespace
 
 DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger)
@@ -149,15 +162,9 @@ std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
         const auto size = fs::file_size(path_, ec);
         if (ec) {
             const bool missing = ec == std::errc::no_such_file_or_directory;
-            bool non_directory_parent = false;
-            if (missing) {
-                // Windows can report a path beneath a regular file as "not found" rather than "not a directory".
-                std::error_code parent_ec;
-                const auto parent_status = fs::status(fs::path(path_).parent_path(), parent_ec);
-                non_directory_parent = !parent_ec && fs::exists(parent_status) && !fs::is_directory(parent_status);
-            }
-            // Only a missing file is the normal first run; a permission, I/O or path error is reported.
-            if (!missing || non_directory_parent) {
+            // Windows can report a path beneath a regular file as "not found" rather than "not a directory".
+            // Check the nearest existing ancestor so nested blockers are not mistaken for a normal first run.
+            if (!missing || HasNonDirectoryAncestor(fs::path(path_))) {
                 logger_.Warning("could not read the cache file (" + ec.message() + "); starting without it");
             }
             return std::nullopt;

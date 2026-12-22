@@ -3,7 +3,7 @@ pipeline:
   identifier: cpp_client_package
   projectIdentifier: Harness_Split
   orgIdentifier: PROD
-  description: Builds the three standalone release archives (split-commons, split-server-side, split-client-side), checks that each holds only its own component, verifies the checksums, and installs the commons plus one product archive into a clean prefix to build a consumer. Nothing is published.
+  description: Builds the three standalone release archives (split-commons, split-server-side, split-client-side), checks that each holds only its own component, verifies the checksums, installs the commons plus one product archive into a clean prefix to build a consumer, generates an informational SBOM, and runs the ABI check. Nothing is published.
   tags:
     sdk: cpp
   properties:
@@ -96,6 +96,29 @@ pipeline:
                         ctest --test-dir "$work/build" --output-on-failure
                       done
                   timeout: 45m
+              - step:
+                  type: SscaOrchestration
+                  name: Generate SBOM
+                  identifier: generate_sbom
+                  description: Generate an SPDX JSON SBOM for the exact checked-out commit. Required evidence; SDK packages are not published.
+                  spec:
+                    mode: generation
+                    overrideConnectorRef: harnesscodeexperimentqueryengine
+                    source:
+                      type: repository
+                      spec:
+                        url: https://git0.harness.io/l7B_kbSEQD2wjrM7PShm5w/PROD/Harness_Split/cpp-client.git
+                        variant_type: commit
+                        variant: <+codebase.commitSha>
+                    tool:
+                      type: Syft
+                      spec:
+                        format: spdx-json
+                    resources:
+                      limits:
+                        memory: 500Mi
+                        cpu: 0.5
+                  timeout: 15m
               - step:
                   type: Run
                   name: ABI check

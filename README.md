@@ -518,6 +518,12 @@ examples/offline/ a standalone sample that consumes the installed package
 examples/device/  a networked C++20 device sample; running it requires an approved test environment
 ```
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the open-source workflow, build and integration checks, and CI requirements.
+Start with [ARCHITECTURE.md](ARCHITECTURE.md) before changing code. Coding agents can use the task-oriented guide in
+[.claude/README.md](.claude/README.md).
+
 ## Licence
 
 Licensed under the [Apache License, Version 2.0](LICENSE). The installed package includes the licence at `share/doc/split-sdk/LICENSE`. Third-party components retain their own licences; see `share/doc/split-sdk/third-party` and the release gates.

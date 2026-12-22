@@ -16,6 +16,17 @@ compiled-in constants, shared-library versions, installed package versions and C
 versions and minimums are maintained explicitly, and `split_packaging_versions` checks that all of them stay synchronized.
 A product package records the `split_commons` version it was built against as its minimum.
 
+A version may include a prerelease suffix such as `0.3.0-beta`. The full version, including the suffix, is used by the
+compiled SDK identity (`cpp_st` and `cpp_mt`), the version files and changelogs, and vcpkg's `version-semver` field.
+Numeric releases use vcpkg's `version` field instead. Prereleases sort below the corresponding numeric release
+(`0.3.0-beta < 0.3.0`), so a product built against a prerelease must declare that prerelease as its commons minimum,
+not the higher numeric minimum.
+
+CMake project and package-config versions accept only the numeric core (`major.minor.patch`), so the build separates
+that core from the full compiled SDK identity. The installed product config therefore uses the numeric core in
+`find_dependency(split-commons <core> CONFIG)`, while the product and commons manifests retain the full prerelease
+version where their package manager supports it.
+
 All three libraries start at `0.1.0`. Their versions are independent: releasing one library does not require changing
 the version of another.
 
@@ -66,9 +77,10 @@ This rule is published here and each product's release notes must identify the c
 
 ## Shared-library soname
 
-CMake sets the shared library's `VERSION` to the full `<major>.<minor>.<patch>` version. Its `SOVERSION`, and therefore
-its soname, is `<major>.<minor>` while the major version is `0`, and just `<major>` from `1.0.0` onward. Static
-libraries have no soname.
+CMake sets the shared library's `VERSION` to the numeric `<major>.<minor>.<patch>` core. Its `SOVERSION`, and therefore
+its soname, is `<major>.<minor>` while the major version is `0`, and just `<major>` from `1.0.0` onward. A prerelease
+suffix remains in the compiled SDK identity and package-manager metadata, not in CMake's `VERSION`. Static libraries
+have no soname.
 
 For the initial `0.1.0` release, each library has soname `0.1`. A `0.1.1` patch release keeps soname `0.1`; a `0.2.0`
 release changes it to `0.2`; and `1.0.0` changes it to `1`. Each library carries its own version and soname.

@@ -32,7 +32,7 @@ departs from it, the departure is listed under "Departures" and nowhere else. Fo
 
 ## Never rename by style alone
 
-A rename is a mechanical commit with no behaviour change (see `CONTRIBUTING.md`, "Commits"). Style never
+A rename is a mechanical commit with no behaviour change (see `CONTRIBUTING.md`, "Open-source workflow"). Style never
 justifies changing any of these:
 
 - Wire strings: JSON keys, HTTP paths and headers, query parameters, telemetry and `operationMode` values.
@@ -88,7 +88,7 @@ Each is deliberate. Do not "fix" them toward the guide.
 
 | Guide says | This repo does | Why |
 |---|---|---|
-| Do not use exceptions | Constructors and `block_until_ready` throw `SdkError`; internal code may throw; nothing else escapes the public API | A documented part of the API contract (`CONTRIBUTING.md`, open question Q1). Evaluation and tracking never throw. |
+| Do not use exceptions | Constructors and `block_until_ready` throw `SdkError`; internal code may throw; nothing else escapes the public API | A documented part of the API contract (`CONTRIBUTING.md`, "Public API changes"). Evaluation and tracking never throw. |
 | 80-column lines, 2-space indent | 120 columns, 4 spaces | `.clang-format` |
 | Files end in `.cc` and `.h` | `.cpp` and `.hpp` | Established extension; changing it is its own decision |
 | Target the latest C++ standard | C++17 is the floor; CI also builds C++20 with GCC 11 | The device toolchain is GCC 11. Do not use a feature missing from the build's `CMAKE_CXX_STANDARD`. |

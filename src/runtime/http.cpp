@@ -634,6 +634,8 @@ long HttpClient::Perform(const std::string& url, const std::string* body, const 
 
     char errbuf[CURL_ERROR_SIZE] = {0};
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+    // Target keys are URL components, not navigation: preserve encoded "." and ".." segments.
+    curl_easy_setopt(h, CURLOPT_PATH_AS_IS, 1L);
     curl_easy_setopt(h, CURLOPT_SHARE, Shared().handle);
     curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(h, CURLOPT_HTTPHEADER, easy.headers);

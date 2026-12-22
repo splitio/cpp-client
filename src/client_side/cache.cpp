@@ -148,8 +148,16 @@ std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
         std::error_code ec;
         const auto size = fs::file_size(path_, ec);
         if (ec) {
+            const bool missing = ec == std::errc::no_such_file_or_directory;
+            bool non_directory_parent = false;
+            if (missing) {
+                // Windows can report a path beneath a regular file as "not found" rather than "not a directory".
+                std::error_code parent_ec;
+                const auto parent_status = fs::status(fs::path(path_).parent_path(), parent_ec);
+                non_directory_parent = !parent_ec && fs::exists(parent_status) && !fs::is_directory(parent_status);
+            }
             // Only a missing file is the normal first run; a permission, I/O or path error is reported.
-            if (ec != std::errc::no_such_file_or_directory) {
+            if (!missing || non_directory_parent) {
                 logger_.Warning("could not read the cache file (" + ec.message() + "); starting without it");
             }
             return std::nullopt;

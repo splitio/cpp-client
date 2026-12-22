@@ -368,7 +368,7 @@ if(SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE)
     split_configure_target(split_link_client_only)
     add_test(NAME split_link_server_only_runs COMMAND split_link_server_only)
     add_test(NAME split_link_client_only_runs COMMAND split_link_client_only)
-    if(NOT SPLIT_SDK_SHARED)
+    if(NOT SPLIT_SDK_SHARED AND NOT MSVC)
         add_test(NAME split_link_server_only_symbols COMMAND ${CMAKE_COMMAND}
             -DNM=${CMAKE_NM} -DEXECUTABLE=$<TARGET_FILE:split_link_server_only>
             "-DPATTERNS=11client_side;7runtime11DeviceCache;7runtime11KeyRegistry;MakeClientSideFlavor;ClientMemberships"
@@ -377,6 +377,8 @@ if(SPLIT_SERVER_SIDE AND SPLIT_CLIENT_SIDE)
             -DNM=${CMAKE_NM} -DEXECUTABLE=$<TARGET_FILE:split_link_client_only>
             "-DPATTERNS=11server_side;7runtime9Localhost;7runtime15ConsumerStorage;7runtime12RedisBackend;7runtime16PluggableBackend;MakeServerSideFlavor;SegmentDefinitions;ConfigsClient"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/expect-absent-symbols.cmake)
+    elseif(NOT SPLIT_SDK_SHARED)
+        message(STATUS "split: MSVC has no nm-compatible symbol listing; the product link and run checks remain enabled")
     endif()
 endif()
 include(cmake/conformance.cmake)

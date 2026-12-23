@@ -311,9 +311,9 @@ SPLIT_TEST(consumer_payloads_match_what_the_synchronizer_reads) {
     i.bucketing_key = "b";
     i.time = 99;
     i.properties = R"({"a":1})";
-    CHECK_EQ(
-        m.impression(i),
-        R"json({"m": {"s": "cpp-1.0", "n": "host-a", "i": "10.0.0.1"}, "i": {"k": "k\"1", "b": "b", "f": "f", "t": "on", "r": "in segment", "c": 7, "m": 99, "properties": "{\"a\":1}"}})json");
+    const std::string expected =
+        R"json({"m": {"s": "cpp-1.0", "n": "host-a", "i": "10.0.0.1"}, "i": {"k": "k\"1", "b": "b", "f": "f", "t": "on", "r": "in segment", "c": 7, "m": 99, "properties": "{\"a\":1}"}})json";
+    CHECK_EQ(m.impression(i), expected);
     split::core::Impression bare;
     bare.key_name = "k";
     bare.feature = "f";

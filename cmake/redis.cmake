@@ -87,7 +87,12 @@ else()
             URL_HASH SHA256=eec7ef8641d221e144a58d5ef8d733c8c75c7fd487097a233aacb4fa33981cfb
             SOURCE_DIR ${CMAKE_BINARY_DIR}/_deps/hiredis-src/hiredis
             DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        # Do not generate hiredis's own install/export sets: hiredis_ssl links hiredis on Windows, and
+        # exporting both through Split's server-side set otherwise conflicts with hiredis's sets.
+        set(_split_previous_skip_install_rules ${CMAKE_SKIP_INSTALL_RULES})
+        set(CMAKE_SKIP_INSTALL_RULES ON)
         FetchContent_MakeAvailable(hiredis)
+        set(CMAKE_SKIP_INSTALL_RULES ${_split_previous_skip_install_rules})
         get_filename_component(_split_hiredis_name ${hiredis_SOURCE_DIR} NAME)
         if(NOT TARGET hiredis OR NOT _split_hiredis_name STREQUAL "hiredis")
             message(FATAL_ERROR "hiredis sources at ${hiredis_SOURCE_DIR} are not usable. With "

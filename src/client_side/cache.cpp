@@ -123,6 +123,35 @@ std::int64_t IntegerAt(const core::Json& object, const char* name, std::int64_t 
 
 }  // namespace
 
+namespace detail {
+
+std::optional<std::error_code> CacheLoadError(const fs::path& path, std::error_code error, CacheStatusProbe probe) {
+    if (error != std::errc::no_such_file_or_directory) return error;
+    if (probe == nullptr) return std::make_error_code(std::errc::invalid_argument);
+    fs::path current = path.parent_path();
+    while (!current.empty()) {
+        std::error_code probe_error;
+        const auto status = probe(current, probe_error);
+        if (probe_error == std::errc::no_such_file_or_directory) {
+            const fs::path parent = current.parent_path();
+            if (parent == current) break;
+            current = parent;
+            continue;
+        }
+        if (probe_error) return probe_error;
+        if (fs::exists(status)) {
+            if (!fs::is_directory(status)) return error;
+            return std::nullopt;
+        }
+        const fs::path parent = current.parent_path();
+        if (parent == current) break;
+        current = parent;
+    }
+    return std::nullopt;
+}
+
+}  // namespace detail
+
 DeviceCache::DeviceCache(CacheConfig config, const std::vector<std::string>& identity, Logger logger)
     : config_(std::move(config)), logger_(logger.WithComponent("cache")) {
     if (config_.expiration < std::chrono::hours(24)) {
@@ -148,9 +177,11 @@ std::optional<SnapshotCache::Loaded> DeviceCache::Load(std::int64_t now_ms) {
         std::error_code ec;
         const auto size = fs::file_size(path_, ec);
         if (ec) {
-            // Only a missing file is the normal first run; a permission, I/O or path error is reported.
-            if (ec != std::errc::no_such_file_or_directory) {
-                logger_.Warning("could not read the cache file (" + ec.message() + "); starting without it");
+            // Windows can report a path beneath a regular file as "not found" rather than "not a directory".
+            // Confirmed absence is silent; nested blockers and probe failures retain their actual error.
+            const auto load_error = detail::CacheLoadError(fs::path(path_), ec, &fs::status);
+            if (load_error) {
+                logger_.Warning("could not read the cache file (" + load_error->message() + "); starting without it");
             }
             return std::nullopt;
         }

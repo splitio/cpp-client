@@ -7,6 +7,7 @@
 
 #include "check.hpp"
 #include "junit.hpp"
+#include "runtime/environment.hpp"
 
 namespace split_test {
 
@@ -21,7 +22,7 @@ std::set<std::string> consulted;
 
 std::set<std::string> RequiredFixtures() {
     std::set<std::string> out;
-    const char* raw = std::getenv("SPLIT_TEST_REQUIRE_FIXTURES");
+    const char* raw = split::runtime::GetEnv("SPLIT_TEST_REQUIRE_FIXTURES");
     if (raw == nullptr) return out;
     const std::string text(raw);
     std::size_t start = 0;
@@ -40,7 +41,7 @@ std::set<std::string> RequiredFixtures() {
 
 const char* Fixture(const char* env) {
     consulted.insert(env);
-    const char* value = std::getenv(env);
+    const char* value = split::runtime::GetEnv(env);
     return value != nullptr && *value != '\0' ? value : nullptr;
 }
 
@@ -84,7 +85,7 @@ constexpr char kSuiteName[] = "split_tests";
 // separated by commas.
 Options ParseOptions(int argc, char** argv) {
     Options options;
-    const char* env = std::getenv("SPLIT_TEST_JUNIT");
+    const char* env = split::runtime::GetEnv("SPLIT_TEST_JUNIT");
     if (env != nullptr) options.junit_path = env;
     std::string filter;
     for (int i = 1; i < argc; ++i) {
@@ -159,7 +160,7 @@ split_test::CaseResult RunCase(const split_test::Case& c) {
 std::string MissingFixtures(const std::set<std::string>& required) {
     std::string problems;
     for (const auto& name : required) {
-        const char* value = std::getenv(name.c_str());
+        const char* value = split::runtime::GetEnv(name.c_str());
         if (value == nullptr || *value == '\0') {
             std::cerr << "FAIL required fixture " << name << " is not set\n";
             problems += "required fixture " + name + " is not set\n";

@@ -677,8 +677,7 @@ SPLIT_TEST(push_occupancy_and_control_switch_between_streaming_and_polling) {
     env.hub.Send(MakeOccupancy("control_sec", 0, 11));
     CHECK(Until([&] { return env.Mode() == SyncMode::kPolling; }));
     const auto before = env.Requests("/splitChanges");
-    std::this_thread::sleep_for(std::chrono::milliseconds(350));
-    CHECK(env.Requests("/splitChanges") >= before + 2);
+    CHECK(Until([&] { return env.Requests("/splitChanges") >= before + 2; }));
 
     env.hub.Send(MakeOccupancy("control_sec", 1, 12));
     CHECK(Until([&] { return env.Mode() == SyncMode::kStreaming; }));

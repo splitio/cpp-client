@@ -1,3 +1,9 @@
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "server_side/redis.hpp"
 
 #include <algorithm>
@@ -9,10 +15,21 @@
 #include <type_traits>
 #include <utility>
 
+#ifdef _WIN32
+// Winsock provides the timeval definition that hiredis otherwise only forward-declares on Windows.
+#include <winsock2.h>
+#else
+#include <poll.h>
+#include <sys/socket.h>
+#endif
+
 // hiredis headers use C99 flexible array members.
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wpedantic"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4200)
 #endif
 #include <hiredis/hiredis.h>
 #ifdef SPLIT_REDIS_TLS
@@ -20,11 +37,8 @@
 #endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
-#endif
-
-#ifndef _WIN32
-#include <poll.h>
-#include <sys/socket.h>
+#elif defined(_MSC_VER)
+#pragma warning(pop)
 #endif
 
 #include "core/pycompat.hpp"
@@ -734,12 +748,12 @@ void RedisBackend::write(const std::vector<Write>& writes) {
     try {
         // A refused command (NOPERM, READONLY, ...) comes back as an error reply, not an exception, and would
         // otherwise leave the key without a TTL.
-        const auto replies = Pipeline(expire, true);
+        const auto expire_replies = Pipeline(expire, true);
         for (std::size_t i = 0; i < keys.size(); ++i) {
-            if (i >= replies.size()) {
+            if (i >= expire_replies.size()) {
                 logger_.Warning("Could not set the TTL of " + keys[i] + ": no reply from Redis");
-            } else if (replies[i].type == RedisReply::Type::kError) {
-                logger_.Warning("Could not set the TTL of " + keys[i] + ": " + replies[i].str);
+            } else if (expire_replies[i].type == RedisReply::Type::kError) {
+                logger_.Warning("Could not set the TTL of " + keys[i] + ": " + expire_replies[i].str);
             }
         }
     } catch (const StoreError& e) {

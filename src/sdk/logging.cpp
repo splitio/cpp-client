@@ -1,5 +1,7 @@
 #include "sdk/logging.hpp"
 
+#include "runtime/environment.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -216,7 +218,7 @@ namespace {
 
 // SPLIT_LOG_LEVEL when it holds a valid level, else the configured one; `invalid` receives an unrecognized value.
 LogLevel EffectiveLevel(const CommonSettings& config, std::optional<std::string>* invalid) {
-    if (const char* env = std::getenv(kEnvironmentVariable); env != nullptr && *env != '\0') {
+    if (const char* env = runtime::GetEnv(kEnvironmentVariable); env != nullptr && *env != '\0') {
         if (const auto parsed = ParseLogLevel(env)) return *parsed;
         if (invalid != nullptr) *invalid = env;
     }

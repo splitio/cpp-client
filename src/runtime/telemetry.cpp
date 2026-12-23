@@ -1,4 +1,5 @@
 #include "runtime/telemetry.hpp"
+#include "runtime/environment.hpp"
 #include "runtime/flavor.hpp"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ std::int64_t MillisToMicros(std::int64_t ms) {
 }
 
 bool EnvSet(const char* name) {
-    const char* v = std::getenv(name);
+    const char* v = GetEnv(name);
     return v != nullptr;
 }
 

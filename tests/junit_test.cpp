@@ -109,6 +109,7 @@ SPLIT_TEST(junit_writes_the_document_to_a_file) {
     std::ifstream in(path);
     std::stringstream text;
     text << in.rdbuf();
+    in.close();
     CHECK_EQ(text.str(), split_test::FormatJunit("suite", {Passed("only", 0.25)}));
     std::filesystem::remove(path);
     CHECK(!split_test::WriteJunit("/nonexistent-directory/junit.xml", "suite", {}));

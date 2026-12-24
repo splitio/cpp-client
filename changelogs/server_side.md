@@ -4,6 +4,11 @@ The server-side product: a server-side SDK key, any key evaluated, the key passe
 Redis and storage-wrapper consumer modes, segment definitions. Versioned in
 `versions/server_side`; reports `cpp_mt-<version>` to the service. Requires `split-commons`.
 
+## 0.3.1-beta
+
+- Requires `split-commons` 0.3.1-beta. Soname remains `0.3`. No public API or ABI changes.
+- Preserve Redis runtime behavior while fixing MSVC compilation for Winsock and hiredis headers.
+
 ## 0.3.0-beta
 
 - Requires `split-commons` 0.3.0. Soname `0.3`. Logging for production: log level, structured log handler, runtime

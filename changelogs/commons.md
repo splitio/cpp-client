@@ -3,6 +3,12 @@
 The core both products share: evaluation, synchronization, streaming, impression and event recording, and the
 factory machinery. Versioned in `versions/commons`. A product requires the commons version it was built with.
 
+## 0.3.1-beta
+
+- Preserve encoded dot segments in request paths so a device key cannot be normalized into a different route.
+- Preserve behavior while fixing MSVC and Clang/libstdc++ compilation, environment access, and timed delivery waits.
+- No public API or ABI changes. The soname remains `0.3`.
+
 ## 0.3.0-beta
 
 - Logging for production. New in the public API: `Config::set_log_level` with `split::LogLevel` (`kNone` added after

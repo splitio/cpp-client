@@ -4,6 +4,12 @@ The client-side product: a client-side SDK key, a client bound to one key, sever
 readiness and events, persistent cache. Versioned in `versions/client_side`; reports `cpp_st-<version>` to the
 service. Requires `split-commons`.
 
+## 0.3.1-beta
+
+- Requires `split-commons` 0.3.1-beta. Soname remains `0.3`. No public API or ABI changes.
+- Cache loading now warns when a non-directory ancestor blocks the configured path or a filesystem probe fails.
+  An ordinarily absent cache hierarchy remains silent, and cache behavior is otherwise unchanged.
+
 ## 0.3.0-beta
 
 - Requires `split-commons` 0.3.0. Soname `0.3`. Logging for production: log level, structured log handler, runtime
